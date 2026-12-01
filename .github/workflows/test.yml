@@ -16,16 +16,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
           ffmpeg -version
           ffprobe -version
-      - name: Require real H264 conversion test
+      - name: Full suite including required real conversion
         run: |
           PYTHONPATH=. python - <<'PY'
           import shutil, unittest
           assert shutil.which('ffmpeg') and shutil.which('ffprobe')
-          suite = unittest.defaultTestLoader.discover('tests', pattern='test_media_save.py')
-          result = unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and not result.skipped, 'media tests must run without skips'
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests'))
+          assert result.wasSuccessful() and not result.skipped, 'full suite must run without skips'
           PY
-      - run: PYTHONPATH=. python -m unittest discover -s tests -v
       - run: python -m compileall -q tumblrkit tests
       - uses: actions/setup-node@v4
         with:
@@ -37,3 +35,14 @@ jobs:
           name: tumblr-operation-app
           path: dist
           if-no-files-found: error
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0
+      - run: python -m playwright install --with-deps chromium
+      - run: PYTHONPATH=. python scripts/tumblr_browser_acceptance.py

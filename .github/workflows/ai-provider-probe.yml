@@ -1,8 +1,12 @@
 name: AI provider probe
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/initial-modular-core]
+    paths: ['.github/workflows/ai-provider-probe.yml']
 jobs:
   openrouter-free:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-free-authoring-once]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -17,8 +21,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: PYTHONPATH=. python -m unittest tests.test_ai_probe -v
-      - run: PYTHONPATH=. python scripts/tumblr_ai_probe.py
+      - run: PYTHONPATH=. python scripts/tumblr_ai_authoring_probe.py
   groq-gemini:
+    if: github.event_name == 'workflow_dispatch'
     needs: openrouter-free
     runs-on: ubuntu-latest
     timeout-minutes: 5
