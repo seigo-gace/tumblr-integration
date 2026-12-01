@@ -65,9 +65,9 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `campaign.12` | 企画結果を見る | UI `campaign` | Existing conversation result view; Source, runtime unverified |
 | `referral.01` | 紹介リンクを発行 | UI `referral` | Navigation only; individual action unverified |
 | `referral.02` | ワンタッチ共有文を作る | UI `referral`, owner `POST /catalog-operations` | Existing AI authoring + authoritative local facts; Source, live provider unverified |
-| `referral.03` | リンクを共有 | UI `referral`, owner `POST /catalog-operations` | Source only; opaque link reference, Telegram send only after confirmation; runtime verification pending |
+| `referral.03` | リンクを共有 | UI `referral`, owner `POST /catalog-operations` | Source: opaque reference preparation only; actual public GATE URL and attribution contract required before sending |
 | `referral.04` | 紹介キャンペーンを設定 | UI `referral`, owner `POST /catalog-operations` | Source only; existing campaign ledger, tiers remain referral.06; runtime verification pending |
-| `referral.05` | 紹介成立を確認 | UI `referral` | Navigation only; individual action unverified |
+| `referral.05` | 紹介成立を確認 | existing conversation + ReferralManager.check_attribution | GATE membership recheck and existing attribution lookup; no uncredited member insertion; live owner verification pending |
 | `referral.06` | 段階特典を設定 | UI `referral`, `POST /referrals` set_tier (before first code) | Source only; runtime verification pending |
 | `referral.07` | 特典達成を確認 | UI `referral` | Existing conversation result view; Source, runtime unverified |
 | `referral.08` | 付与履歴を見る | UI `referral` | Existing conversation result view; Source, runtime unverified |

@@ -458,10 +458,13 @@ def _referral_issue(services, payload):
 
 def _referral_member(services, payload):
     try:
-        result = _referrals(services).confirm(payload["campaign_id"], payload["member_id"])
+        result = _referrals(services).check_attribution(payload["campaign_id"], payload["member_id"])
     except PermissionError as exc:
         raise ValueError(str(exc) or "referral_gate_not_connected") from None
-    return _done("紹介成立の確認結果です。状態: " + str(result.get("state", "")) + "。")
+    summary = ("GATE会員確認と紹介成立記録を確認しました。" if result["attribution_verified"]
+               else "GATE会員は確認できましたが、紹介成立の記録はありません。新規の成立・特典付与はしていません。")
+    return _done(summary, state=result["state"], membership_verified=True,
+                 attribution_verified=result["attribution_verified"])
 
 
 def _referral_tier(services, payload):

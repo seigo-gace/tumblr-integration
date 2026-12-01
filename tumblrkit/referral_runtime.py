@@ -96,6 +96,20 @@ class ReferralManager:
             referral_code=referral_code)
         return {"state":"verified","new_rewards":grants}
 
+    def check_attribution(self,campaign_id,member_id):
+        """Owner lookup, not a new referral claim or uncredited membership."""
+        self._ident(campaign_id)
+        self._ident(member_id)
+        if self.gate is None:
+            raise PermissionError("referral_gate_not_connected")
+        if self.gate(campaign_id,member_id) is not True:
+            raise PermissionError("referral_gate_not_verified")
+        row=self.db.execute(
+            "SELECT referrer_id FROM memberships WHERE campaign_id=? AND member_id=?",
+            (campaign_id,member_id)).fetchone()
+        return {"state":"attributed" if row and row[0] is not None else "not_attributed",
+                "membership_verified":True,"attribution_verified":bool(row and row[0] is not None)}
+
     def report(self,campaign_id):
         """Observed click/verified member/claimed tier counts only, no estimates."""
         self._ident(campaign_id)

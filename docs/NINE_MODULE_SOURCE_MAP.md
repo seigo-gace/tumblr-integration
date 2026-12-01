@@ -95,3 +95,9 @@ All these entries are Source modifications. Actual Host release, external Tumblr
 - `publisher.06`: `DraftStore.preview(id)` reuses private saved draft row and sha256 digest; authenticated `GET /drafts/{id}/preview` and an original draft-card control show exact saved text plus stored attachment ids, media job ids and applied tags. The preview does not upload to Tumblr. Distinct provider-confirmed publish still requires separate approval and readback.
 
 - `analytics.06`: `AnalyticsAdapter.post_reactions(candidate_id)` joins one verified Discovery candidate with latest locally observed mixed Tumblr notes and the app's own verified engagements. Authenticated `GET /analytics/post` and the existing 集計 panel provide the input. No provider-side likes-only total, reach or freshness beyond the saved observation is asserted.
+
+## Referral and notification boundary correction
+
+- `campaign.08`: retained pending outbox; public MPB announcement cannot deliver a winner DM. Existing recipient-specific messenger and readback contract still required.
+- `referral.03`: retain opaque ledger preparation; public URL and owner attribution binding required before send.
+- `referral.05`: `conversation_ops._referral_member` → `ReferralManager.check_attribution`; distinguish GATE membership from actual recorded referral, no write on lookup. `core.confirm_membership` alone records verified attribution/rewards in the existing ledger, with atomic revocation and first attribution protection.

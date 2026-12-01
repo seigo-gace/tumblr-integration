@@ -88,6 +88,18 @@ class ReferralRuntimeTests(unittest.TestCase):
             self.owner.confirm("launch","bob",code)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM memberships").fetchone()[0],0)
 
+    def test_attribution_lookup_does_not_claim_membership_or_prevent_valid_referral(self):
+        code=self.owner.issue("launch","alice")["referral_code"]
+        before=self.owner.check_attribution("launch","bob")
+        self.assertTrue(before["membership_verified"])
+        self.assertFalse(before["attribution_verified"])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM memberships").fetchone()[0],0)
+        self.owner.confirm("launch","bob",code)
+        after=self.owner.check_attribution("launch","bob")
+        self.assertEqual(after["state"],"attributed")
+        self.assertTrue(after["attribution_verified"])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM memberships").fetchone()[0],1)
+
     def test_all_membership_paths_enforce_revocation_and_fixed_attribution(self):
         alice=self.owner.issue("launch","alice")["referral_code"]
         other=self.owner.issue("launch","other")["referral_code"]
