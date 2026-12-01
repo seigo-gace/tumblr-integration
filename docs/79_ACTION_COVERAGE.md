@@ -39,7 +39,7 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `engagement.05` | フォローする | Bridge `engagement.follow` | Bridge adapter contract only |
 | `engagement.06` | 交流履歴を見る | UI `engagement_history` | UI + owned operation (Source; CI pending/readback) |
 | `engagement.07` | 操作を取り消す | UI `engagement_history`, owner `POST /catalog-operations` | Source only; verified like/reblog/follow undo; runtime verification pending |
-| `publisher.01` | 投稿文をゼロから作る | UI `drafts`, existing `POST /drafts` and owner compose | Source only; runtime verification pending |
+| `publisher.01` | 投稿文をゼロから作る | UI `drafts`, existing `POST /drafts` and owner compose | Existing store + explicit AI composition route; live provider acceptance pending |
 | `publisher.02` | 元文を手直しする | UI `drafts`, existing `PUT /drafts` | Source only; runtime verification pending |
 | `publisher.03` | 過去文から作り直す | UI `drafts`, owner `POST /catalog-operations` | Source only; new local draft, no publish; runtime verification pending |
 | `publisher.04` | 画像・動画を添付 | UI `drafts`, owner `POST /catalog-operations` | Source only; binds saved image or completed MP4, no Tumblr upload; runtime verification pending |

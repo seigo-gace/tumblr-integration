@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 from tumblrkit.bridge import ALLOWED, CONFIRM, Bridge, ActionRequest
 from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, blank_dialog, choice_prompt,
-    everyday, find_actions, ingest, operation_names, pick_waiting,
+    everyday, extract, find_actions, ingest, operation_names, pick_waiting,
     registered_patrol, step,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
@@ -551,7 +551,7 @@ class Assistant:
             response["plan"]=self._goal_plan(goals)
         return response
 
-    def _ask(self, cleaned, goals=None):
+    def _ask(self, cleaned, goals=None, compose=False):
         providers = _order(cleaned, self._available())
         if not providers:
             return None, "none"
@@ -566,6 +566,10 @@ class Assistant:
             + operation_names()
             + "。選択目的: " + "・".join(goals or [])
             + "。複数の目的は必ず考慮するが、未接続操作は実行済みと主張しない。"
+            + ("。今回は投稿下書きの文章生成だけを行う。完成した本文をfields.textに入れ、"
+               "actionをpublisher.01にする。指示文をそのまま本文にせず、与えられた情報に基づき文章を作る。"
+               "必要な事実が不足する場合はquestionを返し、本文を作らない。公開や他の操作を提案しない。"
+               if compose else "")
             + "。利用者の文: " + cleaned
         )
         primary = providers[0]
@@ -639,11 +643,58 @@ class Assistant:
         patrol = registered_patrol(text)
         if patrol and not self.dialog.get("paused"):
             return self._start_registered_patrol(patrol["follow"], goals)
+        named = find_actions(text)
+        current = self.dialog.get("current")
+        brief = self.dialog.get("draft_brief", "")
+        explicit_compose = bool(
+            re.search(r"(?:投稿文|下書き|文章|本文).{0,80}(?:作って|書いて|生成して|作成して|考えて)", text)
+            or (current == "publisher.01" and re.search(r"AI.{0,40}(?:作って|書いて|生成して|作成して|考えて)", text)))
+        if (text and not self.dialog.get("queue") and current in (None, "publisher.01")
+                and all(action == "publisher.01" for action in named)
+                and "text" not in extract(text) and (explicit_compose or brief)):
+            return self._compose_draft(text, goals)
+        if brief and (named or "text" in extract(text)):
+            self.dialog.pop("draft_brief", None)
         if pick_waiting(self.dialog, text):
             return self._drain(goals)
         if ingest(self.dialog, text) == "passthrough" and not everyday(self.dialog, text, goals):
             return None
         return self._drain(goals)
+
+    def _compose_draft(self, text, goals):
+        """Generate a local draft, never publish or save the instruction as text."""
+        if self.catalog_perform is None:
+            return self._pack("not_connected", "下書き保存先が未接続です。保存していません。",
+                              False, recovery=True, action="publisher.01")
+        brief = self.dialog.get("draft_brief", "")
+        brief = (brief + "\n" + text).strip()
+        if len(brief) > 4000:
+            self.dialog = blank_dialog()
+            return self._pack("invalid_response", "依頼が長すぎます。短くして再度指定してください。",
+                              False, recovery=True, action="publisher.01")
+        self.dialog = blank_dialog()
+        try:
+            plan, provider = self._ask(brief, goals, compose=True)
+        except ProviderError as exc:
+            return self._pack(exc.code, self._failure_text(exc.code), False, recovery=True,
+                              action="publisher.01")
+        if plan is None:
+            return self._pack("not_connected", "文章生成AIが未接続です。指示文は保存していません。",
+                              False, recovery=True, action="publisher.01")
+        if isinstance(plan, dict) and plan.get("action") in ("publisher.01", "", None):
+            question = plan.get("question")
+            if isinstance(question, str) and question.strip() and len(question) <= 2000:
+                self.dialog["current"] = "publisher.01"
+                self.dialog["draft_brief"] = brief
+                return self._pack("guidance", redact(question), False, recovery=True,
+                                  action="publisher.01", provider=provider)
+            fields = plan.get("fields")
+            body = fields.get("text") if isinstance(fields, dict) else None
+            if (plan.get("action") == "publisher.01" and isinstance(body, str)
+                    and 0 < len(body.strip()) <= 2000 and body.strip() != brief):
+                return self._execute_owner("publisher.01", {"text": redact(body.strip())})
+        return self._pack("invalid_response", "投稿本文を生成できませんでした。保存・公開していません。",
+                          False, recovery=True, action="publisher.01", provider=provider)
 
     def _drain(self, goals):
         prompt = choice_prompt(self.dialog)

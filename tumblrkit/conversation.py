@@ -253,7 +253,7 @@ _ASK = {
     ("discovery.01", "target"): "どのタグ、またはどのブログを巡回しますか。例: cats。",
     ("discovery.04", "target"): "探すブログ名を書いてください。",
     ("discovery.05", "target"): "探すタグを書いてください。例: cats。",
-    ("publisher.01", "text"): "投稿する本文を書いてください。",
+    ("publisher.01", "text"): "投稿する本文を書いてください。AIで作る場合は、内容を指定して投稿文を書いてと依頼してください。",
     ("campaign.04", "campaign_id"): "状況を見る企画IDを書いてください。",
     ("referral.08", "campaign_id"): "履歴を見る企画IDを書いてください。",
 }

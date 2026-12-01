@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tumblrkit.action_catalog import BRIDGE_ROUTES, BY_ID, CATALOG
-from tumblrkit.assistant import Assistant
+from tumblrkit.assistant import Assistant, ScriptedProvider
 from tumblrkit.bridge import CONFIRM, Bridge
 from tumblrkit.conversation import FIELDS, LOCAL_CONFIRM, blank_dialog, find_actions
 from tumblrkit.conversation_ops import HANDLERS, perform
@@ -287,6 +287,42 @@ class ConversationTests(unittest.TestCase):
             with self.subTest(action=action):
                 with self.assertRaises(ValueError):
                     perform(action, {}, {})
+
+    def test_ai_composition_saves_generated_body_not_instruction(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DraftStore(Path(folder) / "drafts.sqlite3")
+            provider = ScriptedProvider("openrouter", {"action": "publisher.01",
+                "fields": {"text": "猫の写真をお届けします。"}}, paid=False)
+            assistant = Assistant(providers=[provider], catalog_perform=lambda action, payload:
+                                  perform(action, payload, {"drafts": store}))
+            result = assistant.turn("猫の写真を紹介する投稿文を書いて", goals=["投稿"])
+            self.assertEqual(result["state"], "completed")
+            self.assertFalse(result["executed"])
+            self.assertEqual(store.list()[0]["text"], "猫の写真をお届けします。")
+            self.assertIn("文章生成だけ", provider.prompts[0])
+
+    def test_ai_composition_questions_keep_brief_without_saving_it(self):
+        seen = []
+        provider = ScriptedProvider("openrouter", {"action": "publisher.01",
+            "question": "どんな写真ですか？"}, paid=False)
+        assistant = Assistant(providers=[provider], catalog_perform=lambda action, payload:
+                              seen.append(payload) or {"verified": True, "summary": payload["text"]})
+        first = assistant.turn("投稿文を書いて", session_id="owner")
+        self.assertEqual(first["state"], "input_required")
+        self.assertEqual(seen, [])
+        provider.payload = {"action": "publisher.01", "fields": {"text": "猫の写真です。"}}
+        done = assistant.turn("猫です", request_id=first["request_id"], session_id="owner")
+        self.assertEqual(done["state"], "completed")
+        self.assertEqual(seen, [{"text": "猫の写真です。"}])
+        self.assertIn("投稿文を書いて", provider.prompts[-1])
+        self.assertIn("猫です", provider.prompts[-1])
+
+    def test_ai_composition_without_provider_does_not_save_instruction(self):
+        seen = []
+        assistant = Assistant(providers=[], catalog_perform=lambda action, payload: seen.append(payload))
+        result = assistant.turn("猫の投稿文を書いて")
+        self.assertEqual(result["state"], "not_connected")
+        self.assertEqual(seen, [])
 
     def test_conversation_preview_keeps_entire_saved_text_and_authoring(self):
         with tempfile.TemporaryDirectory() as folder:
