@@ -226,7 +226,7 @@ class IntegrationTests(unittest.TestCase):
             code=issue_referral(db,"c1","alice")
             flow=CampaignHandoff(Links(),Gate(),self.publisher,
                                  campaign_group=lambda _: "g1")
-            with self.assertRaisesRegex(ValueError,"self referral"):
+            with self.assertRaisesRegex(ValueError,"referral_self_entry"):
                 # Fake GATE marks 'verified-user' as verified, and that user
                 # must never refer themselves under an identical account ID.
                 db.execute("UPDATE referrals SET referrer_id='verified-user' WHERE code=?",
