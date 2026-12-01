@@ -50,6 +50,10 @@ class LocalTelegramOwner:
         return self.transport({"action":"entry_events","destination":topic,
                                "link_id":link,"after":str(after)})
 
+    def entry_join_status(self,topic,link,user):
+        return self.transport({"action":"entry_join_status","destination":topic,
+                               "link_id":link,"user_id":user})
+
     def winner_dm(self,topic,user,event,text):
         return self.transport({"action":"winner_dm","destination":topic,
                                "user_id":user,"operation_key":event,"text":text})

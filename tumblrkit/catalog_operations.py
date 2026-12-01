@@ -172,6 +172,8 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
             f"受取期限: {row['claim_seconds']}秒\n"
             "この文面は保存済みの企画条件から作成した下書きです。"
             "公開と当選通知は別の操作です。")
+    if row["entry_mode"]=="new_join":
+        text+="\n応募条件：この応募リンクから新規にGATE参加を完了すること（既存会員は対象外）。"
     from tumblrkit.gate_entry_runtime import GateEntry
     public=GateEntry(db,telegram).prepare(campaign_id,"campaign-entry",local_only=False)
     if public["public_url"]:

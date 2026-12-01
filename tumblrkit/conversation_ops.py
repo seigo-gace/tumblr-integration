@@ -11,7 +11,7 @@ from tumblrkit.conversation import FIELDS
 _BLANK = frozenset({"なし", "なし。", "ない", "-"})
 _INTS = frozenset({"deadline", "winners", "claim_seconds", "publish_at", "media_index", "threshold"})
 _LISTS = frozenset({"attachment_ids", "media_job_ids", "apply"})
-_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id"})
+_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id", "entry_mode"})
 
 
 def _need(services, name):
@@ -60,6 +60,10 @@ def normalize(action, payload):
             value = _integer(value)
         elif key in _LISTS:
             value = _strings(value)
+        elif key == "entry_mode":
+            value={"新規参加":"new_join","既存会員も対象":"member"}.get(value,value)
+            if value not in ("member","new_join"):
+                raise ValueError("campaign_entry_mode_invalid")
         elif key == "rights":
             if value != "承諾":
                 raise ValueError("media_rights_required")
@@ -382,7 +386,7 @@ def _campaign_create(services, payload):
     result = _contest(services).create(
         payload["campaign_id"], payload["prize"], deadline=payload["deadline"],
         winners=payload["winners"], claim_seconds=payload["claim_seconds"],
-        gate_topic_id=payload.get("gate_topic_id"))
+        gate_topic_id=payload.get("gate_topic_id"),entry_mode=payload.get("entry_mode","member"))
     return _done("企画を台帳に作成しました。公開と抽選は別の操作です。", **{
         key: result[key] for key in ("campaign_id", "deadline", "winners") if key in result
     })
@@ -391,7 +395,8 @@ def _campaign_create(services, payload):
 def _campaign_terms(services, payload):
     _contest(services).configure_entry_terms(
         payload["campaign_id"], deadline=payload["deadline"], winners=payload["winners"],
-        claim_seconds=payload["claim_seconds"], gate_topic_id=payload.get("gate_topic_id"))
+        claim_seconds=payload["claim_seconds"], gate_topic_id=payload.get("gate_topic_id"),
+        entry_mode=payload.get("entry_mode"))
     return _done("応募条件を保存しました。応募者へは通知していません。")
 
 

@@ -23,6 +23,7 @@ class GateEntryTests(unittest.TestCase):
         if a=="entry_link":return {"verified":True,"public_url":"https://t.me/GayBBS_bot?start=tc_"+p["link_id"]}
         if a=="entry_events":return {"verified":True,"events":[e for e in self.events if int(e["seq"])>int(p["after"])]}
         if a=="member":return {"verified":self.allowed}
+        if a=="entry_join_status":return getattr(self,"join_evidence",{}).get(p["user_id"],{"verified":False,"join_status":"unknown"})
         if a=="winner_dm":
             self.messages[p["operation_key"]]=(p["user_id"],"27")
             return {"verified":True,"message_id":"27"}
@@ -130,5 +131,49 @@ class GateEntryTests(unittest.TestCase):
             contest.authorize_winner_notices("contest",ids)
         self.assertIsNone(contest.next_authorized_notice())
         self.assertEqual(len([p for p in self.calls if p["action"]=="winner_dm"]),1)
+
+    def test_new_join_contest_rejects_member_only_and_accepts_later_bound_receipt(self):
+        import time
+        from tumblrkit.campaign_runtime import GateEligibility
+        now=int(time.time())
+        contest=CampaignContest(self.db,clock=lambda:now-5,eligibility=GateEligibility(self.db,self.owner))
+        contest.create("new","賞品",deadline=now+60,winners=3,gate_topic_id="100",entry_mode="new_join")
+        self.allowed=True
+        with self.assertRaises(PermissionError):
+            contest.enter("new","43")
+        sync=GateEntry(self.db,self.owner)
+        link=sync.prepare("new","campaign-entry")["link_id"]
+        self.events=[{"seq":str(i),"user_id":str(40+i),"opened_at":now-2} for i in range(1,6)]
+        sync._receive(link,"100",0)
+        self.join_evidence={
+            "41":{"verified":False,"join_status":"existing"},
+            "42":{"verified":False,"join_status":"unknown"},
+            "43":{"verified":True,"join_status":"verified","joined_at":now-3},
+            "44":{"verified":True,"join_status":"verified","joined_at":now+60},
+            "45":{"verified":True,"join_status":"verified","joined_at":now-1},
+        }
+        for _ in range(5):
+            sync.sync_once()
+        self.assertEqual([x["applicant_id"] for x in contest.entries("new")],["45"])
+        with self.assertRaisesRegex(ValueError,"campaign_entry_mode_locked"):
+            contest.configure_entry_terms("new",deadline=now+70,winners=3,claim_seconds=60,gate_topic_id="100",entry_mode="member")
+        self.assertEqual(contest.list_campaigns()[0]["entry_mode"],"new_join")
+        self.assertTrue(all(p["link_id"]==link for p in self.calls if p["action"]=="entry_join_status"))
+
+    def test_new_join_terms_are_explicit_in_owner_conversation(self):
+        import time
+        from tumblrkit.conversation_ops import perform
+        from tumblrkit.assistant import Assistant
+        now=int(time.time())
+        assistant=Assistant()
+        assistant.catalog_perform=lambda action,payload:perform(action,payload,{"campaign_db":self.db,"telegram":self.owner})
+        text="企画を作成する\n企画ID: new\n景品: 賞品\n締切: "+str(now+120)+"\n当選人数: 3\n受取秒数: 60\nGATE話題: 100\n応募条件: 新規参加"
+        from tumblrkit.action_catalog import BY_ID
+        text=text.replace("企画を作成する",BY_ID["campaign.01"].name,1)
+        result=assistant.turn(text)
+        if result["state"]=="confirmation_required":
+            result=assistant.turn(confirm=True,request_id=result["request_id"])
+        self.assertEqual(result["state"],"completed",result)
+        self.assertEqual(CampaignContest(self.db).list_campaigns()[0]["entry_mode"],"new_join")
 
 if __name__=="__main__":unittest.main()

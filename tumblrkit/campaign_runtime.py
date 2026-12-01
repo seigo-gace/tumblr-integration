@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS campaign_gate_topics(
  campaign_id TEXT PRIMARY KEY REFERENCES campaign_contests(campaign_id),
  posting_topic_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS campaign_entry_modes(
+ campaign_id TEXT PRIMARY KEY REFERENCES campaign_contests(campaign_id),
+ mode TEXT NOT NULL CHECK(mode IN ('member','new_join')),
+ starts_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS campaign_entries(
  campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
  applicant_id TEXT NOT NULL,
@@ -109,7 +114,37 @@ class GateEligibility:
                 topic+":"+telegram_user_id,{})
         except (OSError,ValueError,TypeError,PermissionError):
             return False
-        return isinstance(result,dict) and result.get("verified") is True
+        if not isinstance(result,dict) or result.get("verified") is not True:
+            return False
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_entry_modes'").fetchone():
+            return True
+        terms=self.db.execute(
+            "SELECT m.mode,m.starts_at,c.deadline FROM campaign_entry_modes m "
+            "JOIN campaign_contests c ON c.campaign_id=m.campaign_id WHERE m.campaign_id=?",
+            (campaign_id,)).fetchone()
+        if not terms or terms[0]=="member":
+            return True
+        check=getattr(self.telegram_owner,"entry_join_status",None)
+        if not callable(check):
+            return False
+        visits=self.db.execute(
+            "SELECT i.link_id,i.opened_at FROM gate_entry_inbox i "
+            "JOIN campaign_links l ON l.link_id=i.link_id "
+            "JOIN gate_entry_links g ON g.link_id=i.link_id "
+            "WHERE l.campaign_id=? AND i.user_id=? AND g.posting_topic_id=? "
+            "AND i.opened_at>=? AND i.opened_at<? AND i.state!='rejected'",
+            (campaign_id,telegram_user_id,topic,terms[1],terms[2])).fetchall()
+        for link,opened in visits:
+            try:
+                evidence=check(topic,link,telegram_user_id)
+            except (OSError,ValueError,TypeError,PermissionError):
+                continue
+            if (isinstance(evidence,dict) and evidence.get("verified") is True
+                    and evidence.get("join_status")=="verified"
+                    and type(evidence.get("joined_at")) is int
+                    and opened<=evidence["joined_at"]<terms[2]):
+                return True
+        return False
 
 
 class CampaignContest:
@@ -128,7 +163,7 @@ class CampaignContest:
             raise ValueError("campaign_identifier_invalid")
         return value
 
-    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None):
+    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member"):
         self._ident(campaign_id)
         if not isinstance(prize, str) or not 1 <= len(prize.strip()) <= 200:
             raise ValueError("campaign_prize_invalid")
@@ -143,6 +178,8 @@ class CampaignContest:
                 not gate_topic_id.isdecimal() or
                 not 1<=len(gate_topic_id)<=13 or gate_topic_id[0]=="0"):
             raise ValueError("campaign_gate_topic_invalid")
+        if entry_mode not in ("member","new_join") or (entry_mode=="new_join" and gate_topic_id is None):
+            raise ValueError("campaign_entry_mode_invalid")
         seed = secrets.token_hex(32)
         commitment = hashlib.sha256(bytes.fromhex(seed)).hexdigest()
         with self.db:
@@ -152,6 +189,8 @@ class CampaignContest:
                 "INSERT INTO campaign_contests VALUES(?,?,?,?,?,?,?,?,?)",
                 (campaign_id,prize.strip(),deadline,winners,claim_seconds,
                  seed,commitment,"open",None))
+            self.db.execute("INSERT INTO campaign_entry_modes VALUES(?,?,?)",
+                            (campaign_id,entry_mode,now))
             if gate_topic_id is not None:
                 self.db.execute(
                     "INSERT INTO campaign_gate_topics VALUES(?,?)",
@@ -159,7 +198,7 @@ class CampaignContest:
         return {"campaign_id":campaign_id,"seed_commitment":commitment,
                 "deadline":deadline,"winners":winners}
 
-    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id):
+    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None):
         """Edit only the original adopted terms, before the first entry.
 
         Preserve the draw seed and commitment. After an entrant appears the
@@ -175,7 +214,19 @@ class CampaignContest:
             or not gate_topic_id.isdecimal() or not 1<=len(gate_topic_id)<=13
             or gate_topic_id[0]=="0"):
             raise ValueError("campaign_gate_topic_invalid")
+        if entry_mode is not None and entry_mode not in ("member","new_join"):
+            raise ValueError("campaign_entry_mode_invalid")
         with self.db:
+            if not self.db.in_transaction:
+                self.db.execute("BEGIN IMMEDIATE")
+            current=self.db.execute("SELECT mode FROM campaign_entry_modes WHERE campaign_id=?",(campaign_id,)).fetchone()
+            previous=current[0] if current else "member"
+            if entry_mode is not None and entry_mode!=previous:
+                if self.db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=?",(campaign_id,)).fetchone():
+                    raise ValueError("campaign_entry_mode_locked")
+                self.db.execute("INSERT INTO campaign_entry_modes VALUES(?,?,?) "
+                                "ON CONFLICT(campaign_id) DO UPDATE SET mode=excluded.mode,starts_at=excluded.starts_at",
+                                (campaign_id,entry_mode,now))
             changed=self.db.execute(
                 "UPDATE campaign_contests SET deadline=?,winner_count=?,claim_seconds=? "
                 "WHERE campaign_id=? AND state='open' AND deadline>? "
@@ -685,13 +736,14 @@ class CampaignContest:
             "SELECT c.campaign_id,c.prize,c.deadline,c.winner_count,"
             "c.claim_seconds,c.seed_commitment,c.state,"
             "(SELECT COUNT(*) FROM campaign_entries e "
-            "WHERE e.campaign_id=c.campaign_id) "
-            "FROM campaign_contests c ORDER BY c.deadline,c.campaign_id"
+            "WHERE e.campaign_id=c.campaign_id),COALESCE(m.mode,'member') "
+            "FROM campaign_contests c LEFT JOIN campaign_entry_modes m ON m.campaign_id=c.campaign_id "
+            "ORDER BY c.deadline,c.campaign_id"
         ).fetchall()
         return [
             {"campaign_id":r[0],"prize":r[1],"deadline":r[2],
              "winner_count":r[3],"claim_seconds":r[4],
-             "commitment":r[5],"state":r[6],"entries":r[7]}
+             "commitment":r[5],"state":r[6],"entries":r[7],"entry_mode":r[8]}
             for r in rows
         ]
 
