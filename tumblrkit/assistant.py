@@ -647,7 +647,7 @@ class Assistant:
         current = self.dialog.get("current")
         brief = self.dialog.get("draft_brief", "")
         explicit_compose = bool(
-            re.search(r"(?:投稿文|下書き|文章|本文).{0,80}(?:作って|書いて|生成して|作成して|考えて)", text)
+            re.search(r"(?:投稿文|下書き|本文).{0,80}(?:作って|書いて|生成して|作成して)", text)
             or (current == "publisher.01" and re.search(r"AI.{0,40}(?:作って|書いて|生成して|作成して|考えて)", text)))
         if (text and not self.dialog.get("queue") and current in (None, "publisher.01")
                 and all(action == "publisher.01" for action in named)
