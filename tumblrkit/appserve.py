@@ -362,6 +362,35 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(403, "forbidden\n", "text/plain; charset=utf-8")
             return
         parts = urlsplit(self.path)
+        from tumblrkit.campaign_participant import handle_get
+        if handle_get(self,parts):
+            return
+        if parts.path=="/campaigns/shipping":
+            if not _authorized(self):
+                self._unauthorized();return
+            try:
+                import html
+                from contextlib import closing
+                from tumblrkit.core import connect
+                from tumblrkit.campaign_runtime import CampaignContest
+                from tumblrkit.campaign_participant import _query,_page
+                campaign=_query(parts.query,{"campaign"})["campaign"]
+                with closing(connect(str(self.server.draft_store.path))) as db:
+                    owner=CampaignContest(db);owner._ident(campaign)
+                    if not db.execute("SELECT 1 FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone():
+                        raise ValueError("campaign_missing")
+                    records=db.execute("SELECT s.applicant_id,s.recipient,s.postal_code,s.address,COALESCE(a.quantity,1) "
+                                       "FROM campaign_shipping_claims s LEFT JOIN campaign_channel_awards a "
+                                       "ON a.campaign_id=s.campaign_id AND a.applicant_id=s.applicant_id "
+                                       "WHERE s.campaign_id=? ORDER BY s.submitted_at",(campaign,)).fetchall()
+                body="<h1>発送先一覧</h1><p>運営者専用・賞品発送以外に使用しないでください。</p>"
+                body+="<table><thead><tr><th>応募者</th><th>氏名</th><th>郵便番号</th><th>住所</th><th>賞品数</th></tr></thead><tbody>"
+                for row in records:
+                    body+="<tr>"+"".join("<td>"+html.escape(str(x))+"</td>" for x in row)+"</tr>"
+                _page(self,body+"</tbody></table><p><a href='/'>操作画面に戻る</a></p>")
+            except (ValueError,TypeError,sqlite3.Error,OSError):
+                self._send(400,"campaign unavailable","text/plain; charset=utf-8")
+            return
         # Browser entry URLs can include harmless query parameters.
         # They must never obscure the login page with a plain-text 400.
         if (parts.query and not parts.path.startswith("/media/file/")
@@ -369,6 +398,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
         if parts.path == "/oauth/callback":
+            from tumblrkit.campaign_participant import callback_if_participant
+            if callback_if_participant(self,parts.query):
+                return
             if self.server.owner_oauth is None:
                 self._send(503, "Tumblr連携は未設定です。", "text/plain; charset=utf-8")
                 return
@@ -765,6 +797,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(403, "forbidden\n", "text/plain; charset=utf-8")
             return
         parts = urlsplit(self.path)
+        from tumblrkit.campaign_participant import handle_post
+        if handle_post(self,parts,_same_origin):
+            return
         if parts.query:
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
@@ -893,12 +928,17 @@ class _Handler(BaseHTTPRequestHandler):
                 with closing(campaign_connect(str(self.server.draft_store.path))) as db:
                     gate=GateEligibility(db,self.server.assistant.bridge.adapters.get("telegram"))
                     owner=CampaignContest(db,eligibility=gate)
+                    from tumblrkit import campaign_channels as channels
+                    if action in ("create","configure") and "channel_counts" in data and "winners" not in data:
+                        data["winners"]=sum(channels.counts(data["channel_counts"]))
                     create_fields={"action","campaign_id","prize","deadline","winners","claim_seconds"}
-                    if action=="create" and create_fields<=set(data)<=create_fields|{"gate_topic_id","entry_mode"}:
+                    if action=="create" and create_fields<=set(data)<=create_fields|{"gate_topic_id","entry_mode","channel_counts"}:
                         response=owner.create(data["campaign_id"],data["prize"],
                                               deadline=data["deadline"],winners=data["winners"],
                                               claim_seconds=data["claim_seconds"],
-                                              gate_topic_id=data.get("gate_topic_id"),entry_mode=data.get("entry_mode","member"))
+                                              gate_topic_id=data.get("gate_topic_id"),entry_mode=data.get("entry_mode","member"),
+                                              channel_counts=data.get("channel_counts"),
+                                              owner_blog=getattr(self.server.assistant.bridge.adapters.get("tumblr"),"blog",None))
                     elif action=="enter" and set(data)=={"action","campaign_id","applicant_id"}:
                         response={"state":owner.enter(data["campaign_id"],data["applicant_id"])}
                     elif action=="draw" and set(data)=={"action","campaign_id"}:
@@ -906,11 +946,12 @@ class _Handler(BaseHTTPRequestHandler):
                         response={"campaign_id":result.campaign_id,"commitment":result.commitment,
                                   "winners":list(result.winners),"participants":result.participants,
                                   "winner_count":result.winner_count}
-                    elif action=="configure" and {"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id"}<=set(data)<={"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id","entry_mode"}:
+                    elif action=="configure" and {"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id"}<=set(data)<={"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id","entry_mode","channel_counts"}:
                         response=owner.configure_entry_terms(
                             data["campaign_id"],deadline=data["deadline"],
                             winners=data["winners"],claim_seconds=data["claim_seconds"],
-                            gate_topic_id=data["gate_topic_id"],entry_mode=data.get("entry_mode"))
+                            gate_topic_id=data["gate_topic_id"],entry_mode=data.get("entry_mode"),
+                            channel_counts=data.get("channel_counts"))
                     elif action=="reschedule" and set(data)=={"action","campaign_id","deadline"}:
                         response=owner.change_deadline(data["campaign_id"],data["deadline"])
                     elif action=="entries" and set(data)=={"action","campaign_id"}:
@@ -926,6 +967,14 @@ class _Handler(BaseHTTPRequestHandler):
                     elif action=="redeem_claim" and set(data)=={"action","campaign_id","applicant_id","claim_ticket"}:
                         response=owner.redeem_claim_ticket(
                             data["campaign_id"],data["applicant_id"],data["claim_ticket"])
+                    elif action=="shipping" and set(data)=={"action","campaign_id"}:
+                        # Only the existing authenticated owner route can read shipping details.
+                        owner._ident(data["campaign_id"])
+                        response={"claims":[{"applicant_id":r[0],"recipient":r[1],"postal_code":r[2],
+                                            "address":r[3],"submitted_at":r[4]}
+                                            for r in db.execute("SELECT applicant_id,recipient,postal_code,address,submitted_at "
+                                                "FROM campaign_shipping_claims WHERE campaign_id=? ORDER BY submitted_at",
+                                                (data["campaign_id"],))]}
                     elif action=="expiries" and set(data)=={"action","campaign_id"}:
                         response=owner.expiry_preview(data["campaign_id"])
                     elif action=="promote" and set(data)=={"action","campaign_id"}:

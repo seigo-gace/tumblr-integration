@@ -1,0 +1,224 @@
+"""Campaign-specific consent, channel evidence and prize allocation.
+Uses the existing contest/entry ledger. No user OAuth token is retained.
+Only the authenticated participant and the existing GATE owner supply evidence.
+"""
+import hashlib
+import re
+import time
+from urllib.parse import urlencode
+from tumblrkit.tumblr_read import normalize_blog, OfficialTransport
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS campaign_channel_terms(
+ campaign_id TEXT PRIMARY KEY REFERENCES campaign_contests(campaign_id),
+ owner_blog TEXT NOT NULL,
+ tumblr_winners INTEGER NOT NULL CHECK(tumblr_winners>=0),
+ telegram_winners INTEGER NOT NULL CHECK(telegram_winners>=0),
+ both_winners INTEGER NOT NULL CHECK(both_winners>=0)
+);
+CREATE TABLE IF NOT EXISTS campaign_channel_evidence(
+ campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
+ channel TEXT NOT NULL CHECK(channel IN ('tumblr','telegram')),
+ subject TEXT NOT NULL,
+ applicant_id TEXT NOT NULL,
+ observed_at INTEGER NOT NULL,
+ evidence_at INTEGER NOT NULL,
+ PRIMARY KEY(campaign_id,channel,subject),
+ UNIQUE(campaign_id,applicant_id,channel)
+);
+CREATE TABLE IF NOT EXISTS campaign_channel_links(
+ link_id TEXT PRIMARY KEY REFERENCES campaign_links(link_id),
+ campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
+ tumblr_subject TEXT NOT NULL,
+ expires_at INTEGER NOT NULL,
+ used_by TEXT
+);
+CREATE TABLE IF NOT EXISTS campaign_channel_awards(
+ campaign_id TEXT NOT NULL,
+ applicant_id TEXT NOT NULL,
+ cohort TEXT NOT NULL CHECK(cohort IN ('tumblr','telegram','both')),
+ quantity INTEGER NOT NULL CHECK(quantity IN (1,2)),
+ initial_winner INTEGER NOT NULL CHECK(initial_winner IN (0,1)),
+ PRIMARY KEY(campaign_id,applicant_id),
+ FOREIGN KEY(campaign_id,applicant_id) REFERENCES campaign_entries(campaign_id,applicant_id)
+);
+CREATE TABLE IF NOT EXISTS campaign_participant_sessions(
+ session_digest TEXT PRIMARY KEY,
+ campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
+ tumblr_subject TEXT,
+ expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_participant_oauth(
+ state_digest TEXT PRIMARY KEY,
+ session_digest TEXT NOT NULL REFERENCES campaign_participant_sessions(session_digest) ON DELETE CASCADE,
+ expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_shipping_claims(
+ campaign_id TEXT NOT NULL,
+ applicant_id TEXT NOT NULL,
+ recipient TEXT NOT NULL,
+ postal_code TEXT NOT NULL,
+ address TEXT NOT NULL,
+ submitted_at INTEGER NOT NULL,
+ PRIMARY KEY(campaign_id,applicant_id),
+ FOREIGN KEY(campaign_id,applicant_id) REFERENCES campaign_entries(campaign_id,applicant_id)
+);
+"""
+UUID=re.compile(r"t:[A-Za-z0-9_-]{10,100}\Z")
+USER=re.compile(r"[1-9][0-9]{0,12}\Z")
+COHORTS=("tumblr","telegram","both")
+
+def digest(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_-]{30,100}",value):
+        raise ValueError("campaign_capability_invalid")
+    return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+def counts(value):
+    if not isinstance(value,dict) or set(value)!=set(COHORTS):
+        raise ValueError("campaign_channel_counts_required")
+    if any(type(value[k]) is not int or not 0<=value[k]<=10000 for k in COHORTS):
+        raise ValueError("campaign_channel_counts_invalid")
+    result=tuple(value[k] for k in COHORTS)
+    if not 1<=sum(result)<=10000:
+        raise ValueError("campaign_channel_counts_invalid")
+    return result
+
+def terms(db,campaign):
+    # Older referral-only connections may not have initialized the contest schema.
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_channel_terms'").fetchone():
+        return None
+    row=db.execute("SELECT owner_blog,tumblr_winners,telegram_winners,both_winners "
+                   "FROM campaign_channel_terms WHERE campaign_id=?",(campaign,)).fetchone()
+    return {"owner_blog":row[0],"counts":dict(zip(COHORTS,row[1:]))} if row else None
+
+def open_window(db,campaign,now):
+    row=db.execute("SELECT m.starts_at,c.deadline,c.state,a.active FROM campaign_contests c "
+                   "JOIN campaign_entry_modes m ON m.campaign_id=c.campaign_id "
+                   "JOIN campaigns a ON a.id=c.campaign_id WHERE c.campaign_id=?",(campaign,)).fetchone()
+    if not row or row[2]!="open" or row[3]!=1 or not row[0]<=now<row[1] or not terms(db,campaign):
+        raise ValueError("campaign_not_accepting_entries")
+    return row[:2]
+
+def _response(value):
+    if (not isinstance(value,dict) or not isinstance(value.get("meta"),dict)
+            or value["meta"].get("status")!=200 or not isinstance(value.get("response"),dict)):
+        raise ValueError("campaign_tumblr_response_unverified")
+    return value["response"]
+
+def read_tumblr_identity(transport,token,owner_blog,clock=time.time):
+    """Official authenticated primary blog UUID and documented follow duration.
+    The username/UUID are never accepted from a form. An absent optional duration
+    is UNKNOWN, not proof of a new follow. No automatic follow or token retention.
+    """
+    owner=normalize_blog(owner_blog)
+    if isinstance(transport,OfficialTransport):
+        transport.budget.reserve(2)
+    identity=_response(transport.get("/v2/user/info",token)).get("user")
+    blogs=identity.get("blogs") if isinstance(identity,dict) else None
+    primary=[x for x in blogs if isinstance(x,dict) and x.get("primary") is True] if isinstance(blogs,list) else []
+    if len(primary)!=1 or not isinstance(primary[0].get("uuid"),str) or not UUID.fullmatch(primary[0]["uuid"]):
+        raise ValueError("campaign_tumblr_identity_unverified")
+    # Request start time gives a conservative lower bound on follow time.
+    began=int(clock())
+    result=_response(transport.get("/v2/blog/"+owner+".tumblr.com/info?"+
+        urlencode({"fields[blogs]":"name,followed,?duration_following_blog"}),token)).get("blog")
+    ended=int(clock())
+    if not isinstance(result,dict) or normalize_blog(result.get("name"))!=owner:
+        raise ValueError("campaign_tumblr_blog_unverified")
+    duration=result.get("duration_following_blog")
+    earliest=began-duration if result.get("followed") is True and type(duration) is int and duration>=0 else None
+    return {"subject":primary[0]["uuid"],"followed":result.get("followed") is True,
+            "earliest_follow_at":earliest,"observed_at":ended}
+
+def _entry(db,campaign,applicant,now):
+    db.execute("INSERT OR IGNORE INTO campaign_entries(campaign_id,applicant_id,entered_at,status) "
+               "VALUES(?,?,?,'entered')",(campaign,applicant,now))
+
+def record_tumblr(db,campaign,evidence,now):
+    subject=evidence.get("subject") if isinstance(evidence,dict) else None
+    if not isinstance(subject,str) or not UUID.fullmatch(subject):
+        raise ValueError("campaign_tumblr_identity_unverified")
+    with db:
+        if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+        starts,deadline=open_window(db,campaign,now)
+        observed=evidence.get("observed_at"); earliest=evidence.get("earliest_follow_at")
+        if (evidence.get("followed") is not True or type(observed) is not int or type(earliest) is not int
+                or not starts<=earliest<=observed<=now<deadline):
+            return {"qualified":False,"reason":"new_follow_not_verified"}
+        row=db.execute("SELECT applicant_id FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND subject=?",
+                       (campaign,subject)).fetchone()
+        applicant=row[0] if row else "tumblr:"+subject
+        db.execute("INSERT INTO campaign_channel_evidence VALUES(?,'tumblr',?,?,?,?) "
+                   "ON CONFLICT(campaign_id,channel,subject) DO UPDATE SET observed_at=excluded.observed_at,evidence_at=excluded.evidence_at",
+                   (campaign,subject,applicant,observed,earliest))
+        _entry(db,campaign,applicant,now)
+        return {"qualified":True,"reason":"new_follow_verified"}
+
+def bind_link(db,campaign,link,subject,expires,now):
+    # Only a verified participant session may call this after explicit consent.
+    with db:
+        if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+        _,deadline=open_window(db,campaign,now)
+        if not isinstance(subject,str) or not UUID.fullmatch(subject) or not now<expires<=min(now+600,deadline):
+            raise ValueError("campaign_link_invalid")
+        if not db.execute("SELECT 1 FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND subject=?",(campaign,subject)).fetchone():
+            raise ValueError("campaign_tumblr_not_qualified")
+        if not db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=? AND link_id=?",(campaign,link)).fetchone():
+            raise ValueError("campaign_link_invalid")
+        db.execute("INSERT INTO campaign_channel_links VALUES(?,?,?,?,NULL)",(link,campaign,subject,expires))
+
+def record_telegram(db,campaign,link,seq,user,evidence,now):
+    """Called only after actual GATE new-join proof; not a browser input."""
+    if not isinstance(user,str) or not USER.fullmatch(user):
+        raise ValueError("campaign_telegram_identity_invalid")
+    with db:
+        if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+        starts,deadline=open_window(db,campaign,now)
+        if (not isinstance(evidence,dict) or evidence.get("mode")!="new_join"
+                or type(evidence.get("joined_at")) is not int or not starts<=evidence["joined_at"]<deadline
+                or not db.execute("SELECT 1 FROM gate_entry_inbox i JOIN campaign_links l ON l.link_id=i.link_id "
+                                  "WHERE i.link_id=? AND l.campaign_id=? AND i.user_id=? AND i.opened_at<=?",
+                                  (evidence.get("link_id"),campaign,user,evidence["joined_at"])).fetchone()):
+            raise ValueError("campaign_gate_join_unverified")
+        visit=db.execute("SELECT opened_at FROM gate_entry_inbox WHERE link_id=? AND event_seq=? AND user_id=?",
+                         (link,seq,user)).fetchone()
+        if not visit or not starts<=visit[0]<deadline:
+            raise ValueError("campaign_gate_visit_invalid")
+        binding=db.execute("SELECT tumblr_subject,expires_at,used_by FROM campaign_channel_links WHERE campaign_id=? AND link_id=?",
+                           (campaign,link)).fetchone()
+        if binding:
+            subject,expires,used=binding
+            first=db.execute("SELECT user_id FROM gate_entry_inbox WHERE link_id=? ORDER BY event_seq LIMIT 1",(link,)).fetchone()
+            if visit[0]>=expires or first!=(user,) or used not in (None,user):
+                raise ValueError("campaign_identity_link_invalid")
+            existing=db.execute("SELECT applicant_id FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND subject=?",
+                                (campaign,subject)).fetchone()
+            if not existing or existing[0] not in (user,"tumblr:"+subject):
+                raise ValueError("campaign_identity_already_linked")
+            other=db.execute("SELECT subject FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND applicant_id=?",
+                             (campaign,user)).fetchone()
+            if other and other[0]!=subject:
+                raise ValueError("campaign_identity_already_linked")
+            _entry(db,campaign,user,now)
+            db.execute("UPDATE campaign_channel_evidence SET applicant_id=? WHERE campaign_id=? AND channel='tumblr' AND subject=?",
+                       (user,campaign,subject))
+            if existing[0]!=user:
+                db.execute("DELETE FROM campaign_entries WHERE campaign_id=? AND applicant_id=? AND status='entered'",(campaign,existing[0]))
+            db.execute("UPDATE campaign_channel_links SET used_by=? WHERE link_id=?",(user,link))
+        db.execute("INSERT OR IGNORE INTO campaign_channel_evidence VALUES(?,'telegram',?,?,?,?)",
+                   (campaign,user,user,now,evidence["joined_at"]))
+        _entry(db,campaign,user,now)
+
+def cohort(db,campaign,applicant):
+    found={r[0] for r in db.execute("SELECT channel FROM campaign_channel_evidence WHERE campaign_id=? AND applicant_id=?",(campaign,applicant))}
+    if found=={"tumblr","telegram"}:return "both"
+    if len(found)==1:return next(iter(found))
+    raise ValueError("campaign_entry_channel_missing")
+
+def applicant_for_tumblr(db,campaign,subject):
+    row=db.execute("SELECT applicant_id FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND subject=?",(campaign,subject)).fetchone()
+    return row[0] if row else None
+
+def award(db,campaign,applicant):
+    row=db.execute("SELECT cohort,quantity,initial_winner FROM campaign_channel_awards WHERE campaign_id=? AND applicant_id=?",(campaign,applicant)).fetchone()
+    return {"cohort":row[0],"quantity":row[1],"initial_winner":bool(row[2])} if row else None

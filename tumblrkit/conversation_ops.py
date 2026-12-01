@@ -11,7 +11,7 @@ from tumblrkit.conversation import FIELDS
 _BLANK = frozenset({"なし", "なし。", "ない", "-"})
 _INTS = frozenset({"deadline", "winners", "claim_seconds", "publish_at", "media_index", "threshold"})
 _LISTS = frozenset({"attachment_ids", "media_job_ids", "apply"})
-_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id", "entry_mode"})
+_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id", "entry_mode", "channel_counts"})
 
 
 def _need(services, name):
@@ -61,15 +61,29 @@ def normalize(action, payload):
         elif key in _LISTS:
             value = _strings(value)
         elif key == "entry_mode":
-            value={"新規参加":"new_join","既存会員も対象":"member"}.get(value,value)
-            if value not in ("member","new_join"):
+            value={"新規参加":"new_join","既存会員も対象":"member","Tumblr・Telegramの条件別":"channels"}.get(value,value)
+            if value not in ("member","new_join","channels"):
                 raise ValueError("campaign_entry_mode_invalid")
+        elif key == "channel_counts":
+            from tumblrkit.campaign_channels import counts,COHORTS
+            if isinstance(value,str):
+                parts=value.replace("、",",").split(",")
+                if len(parts)!=3:raise ValueError("campaign_channel_counts_invalid")
+                value=dict(zip(COHORTS,(_integer(x) for x in parts)))
+            counts(value)
         elif key == "rights":
             if value != "承諾":
                 raise ValueError("media_rights_required")
         elif not isinstance(value, str) or not value or len(value) > 2000:
             raise ValueError("operation_input_invalid")
         clean[key] = value
+    if clean.get("entry_mode")=="channels":
+        if "channel_counts" not in clean:
+            raise ValueError("campaign_channel_counts_required")
+        total=sum(clean["channel_counts"].values())
+        if "winners" in clean and clean["winners"]!=total:
+            raise ValueError("campaign_channel_counts_invalid")
+        clean["winners"]=total
     missing = [key for key in FIELDS[action] if key not in clean and key not in _OPTIONAL]
     if missing:
         raise ValueError("operation_input_invalid")
@@ -386,7 +400,8 @@ def _campaign_create(services, payload):
     result = _contest(services).create(
         payload["campaign_id"], payload["prize"], deadline=payload["deadline"],
         winners=payload["winners"], claim_seconds=payload["claim_seconds"],
-        gate_topic_id=payload.get("gate_topic_id"),entry_mode=payload.get("entry_mode","member"))
+        gate_topic_id=payload.get("gate_topic_id"),entry_mode=payload.get("entry_mode","member"),
+        channel_counts=payload.get("channel_counts"),owner_blog=getattr(services.get("tumblr"),"blog",None))
     return _done("企画を台帳に作成しました。公開と抽選は別の操作です。", **{
         key: result[key] for key in ("campaign_id", "deadline", "winners") if key in result
     })
@@ -396,7 +411,7 @@ def _campaign_terms(services, payload):
     _contest(services).configure_entry_terms(
         payload["campaign_id"], deadline=payload["deadline"], winners=payload["winners"],
         claim_seconds=payload["claim_seconds"], gate_topic_id=payload.get("gate_topic_id"),
-        entry_mode=payload.get("entry_mode"))
+        entry_mode=payload.get("entry_mode"),channel_counts=payload.get("channel_counts"))
     return _done("応募条件を保存しました。応募者へは通知していません。")
 
 
@@ -568,11 +583,13 @@ def _campaign_outcome(services, payload):
     rows = contest.outcomes(payload["campaign_id"])
     notices={item["event_id"]:item["label"] for item in
              contest.winner_notice_preview(payload["campaign_id"])["items"]}
-    return _done("企画結果の台帳です。件数: " + str(len(rows)) + "。当選通知は実際の配送記録と区別して表示します。",
-                 view=_records_view("企画結果", ["name", "status", "label", "value"], [
+    view=_records_view("企画結果", ["name", "status", "label", "value"], [
                      {"name": row["applicant_id"], "status": row["state"],
                       "label":notices.get(row["event_id"],""), "value": row["event_id"]}
-                     for row in rows]))
+                     for row in rows])
+    # No shipping address flows through the conversational/AI layer.
+    view["shipping_campaign"]=payload["campaign_id"]
+    return _done("企画結果の台帳です。件数: " + str(len(rows)) + "。当選通知は実際の配送記録と区別して表示します。",view=view)
 
 
 def _report_csv(services, payload):

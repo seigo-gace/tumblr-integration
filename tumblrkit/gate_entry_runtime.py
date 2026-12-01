@@ -122,14 +122,19 @@ class GateEntry:
             # Already admitted records survive a restart between ledger write and inbox completion.
             if not self.db.execute("SELECT 1 FROM campaign_entries WHERE campaign_id=? AND applicant_id=?",(campaign,user)).fetchone():
                 finish("rejected","campaign_not_accepting_entries");return
-        if not GateEligibility(self.db,self.telegram)(campaign,user):return
+        evidence=GateEligibility(self.db,self.telegram).verified_evidence(campaign,user)
+        if evidence is None:return
         proof=lambda c,u:c==campaign and u==user
         try:
             if code:
                 ReferralManager(self.db,gate=proof).confirm(campaign,user,code)
             if contest:
                 if contest[0]=="open" and now<contest[1]:
-                    CampaignContest(self.db,eligibility=proof).enter(campaign,user)
+                    from tumblrkit import campaign_channels as channels
+                    if channels.terms(self.db,campaign):
+                        channels.record_telegram(self.db,campaign,link,seq,user,evidence,now)
+                    else:
+                        CampaignContest(self.db,eligibility=proof).enter(campaign,user)
             event_id=hashlib.sha256(f"gate-verified:{link}:{seq}".encode()).hexdigest()
             record_event(self.db,event_id,"member_verified",link)
             finish("verified","gate_member_verified")
@@ -137,12 +142,25 @@ class GateEntry:
             finish("rejected",str(exc)[:100])
 
 class WinnerNotice:
-    def __init__(self,telegram,topic,user):
-        self.telegram,self.topic,self.user=telegram,topic,user
+    def __init__(self,telegram,topic,user,db=None):
+        self.telegram,self.topic,self.user,self.db=telegram,topic,user,db
     def publish(self,event,campaign,user,outcome):
         if user!=self.user:raise ValueError("campaign_recipient_mismatch")
         labels={"winner":"当選","waitlisted":"補欠","claimed":"受取済み","expired":"受取期限切れ"}
         text="企画「"+campaign+"」の結果："+labels.get(outcome,outcome)
+        if self.db is not None and outcome=="winner":
+            from tumblrkit.campaign_participant import ORIGIN
+            from tumblrkit import campaign_channels as channels
+            from urllib.parse import urlencode
+            row=self.db.execute("SELECT prize FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+            info=channels.award(self.db,campaign,user)
+            if row:text+="\n賞品："+row[0]+("（"+str(info["quantity"])+"点）" if info else "")
+            existing=self.db.execute("SELECT 1 FROM campaign_claim_tickets WHERE campaign_id=? AND applicant_id=?",(campaign,user)).fetchone()
+            if not existing:
+                ticket=CampaignContest(self.db).issue_claim_ticket(campaign,user)
+                text+="\n受取フォーム："+ORIGIN+"/participate/claim?"+urlencode({"ticket":ticket["claim_ticket"]})
+            else:
+                text+="\n受取案内は発行済みです。元の受取案内をご確認ください。"
         reply=self.telegram.winner_dm(self.topic,user,event,text)
         return {"message_ref":self._reference(reply)}
     @staticmethod
@@ -162,7 +180,9 @@ def deliver_notice(db,telegram,campaign,event):
         return {"verified":True,"state":"verified","event_id":event,"message_ref":item["message_ref"]}
     topic=campaign_topic(db,campaign)
     if not capable(telegram,topic):raise ValueError("campaign_messenger_not_connected")
-    messenger=WinnerNotice(telegram,topic,item["applicant_id"])
+    if item["applicant_id"].startswith("tumblr:"):
+        raise ValueError("campaign_tumblr_dm_not_connected")
+    messenger=WinnerNotice(telegram,topic,item["applicant_id"],db)
     if item["state"]=="pending":
         result=owner.dispatch_notification(event,messenger)
     else:

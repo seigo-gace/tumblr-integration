@@ -172,12 +172,18 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
             f"受取期限: {row['claim_seconds']}秒\n"
             "この文面は保存済みの企画条件から作成した下書きです。"
             "公開と当選通知は別の操作です。")
-    if row["entry_mode"]=="new_join":
+    if row["entry_mode"]=="channels":
+        from tumblrkit.campaign_participant import public_url
+        counts=row["channel_counts"]
+        text+="\n応募条件：期間内のTumblr新規フォロー、Telegram新規参加、または両方。"
+        text+=f"\nTumblrのみ：{counts['tumblr']}名（1点）／Telegramのみ：{counts['telegram']}名（1点）／両方：{counts['both']}名（2点）"
+        text+="\nTumblr応募・両方の本人確認・結果確認："+public_url(db,campaign_id)
+    elif row["entry_mode"]=="new_join":
         text+="\n応募条件：この応募リンクから新規にGATE参加を完了すること（既存会員は対象外）。"
     from tumblrkit.gate_entry_runtime import GateEntry
     public=GateEntry(db,telegram).prepare(campaign_id,"campaign-entry",local_only=False)
     if public["public_url"]:
-        text+="\n応募はこちら："+public["public_url"]
+        text+=("\nTelegram応募はこちら：" if row["entry_mode"]=="channels" else "\n応募はこちら：")+public["public_url"]
     else:
         text+="\n応募URLはGATE未接続のため未発行です。"
     saved = drafts.save(text)

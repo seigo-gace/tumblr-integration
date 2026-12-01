@@ -835,6 +835,12 @@
     const heading=document.createElement("h3");
     heading.textContent=String(view.title||"取得結果").slice(0,100);
     section.appendChild(heading);
+    if(typeof view.shipping_campaign==="string"&&view.shipping_campaign.length>=1&&view.shipping_campaign.length<=100){
+      const shipping=document.createElement("a");
+      shipping.href="/campaigns/shipping?"+new URLSearchParams({campaign:view.shipping_campaign});
+      shipping.textContent="発送先を確認（運営者専用）";shipping.rel="noopener noreferrer";
+      section.appendChild(shipping);
+    }
     const rows=view.rows.slice(0,100).filter(function(item){return item&&typeof item==="object"&&!Array.isArray(item);});
     if(!rows.length){
       const empty=document.createElement("p");
