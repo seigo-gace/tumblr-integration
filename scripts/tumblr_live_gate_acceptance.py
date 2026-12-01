@@ -23,7 +23,7 @@ from tumblrkit.referral_runtime import ReferralManager
 from tumblrkit.telegram_bridge_client import telegram_owner_from_env
 
 
-def run(gate_root):
+def run(gate_root, gate_topic, referrer_id=None):
     gate_root=Path(gate_root).resolve()
     expected=(Path.home()/"Project/Gserver/projects/TGtumbler/GateApp-Bot").resolve()
     if gate_root!=expected:
@@ -38,22 +38,20 @@ def run(gate_root):
     bridge=telegram_owner_from_env()
     if bridge is None:
         raise ValueError("TEST_BRIDGE_NOT_CONNECTED")
-    sql=("SELECT DISTINCT p.topic_id FROM posting_topics p JOIN targets t "
-         "ON t.chat_id=p.chat_id WHERE p.purpose='announcement' AND p.enabled "
-         "AND p.verified_at IS NOT NULL AND p.verified_by IS NOT NULL "
-         "AND t.target_type='entry_group' ORDER BY p.topic_id")
-    topics=subprocess.check_output(["docker","exec","deploy-postgres-1","psql",
-        "-U","gace","-d","gaybbs","-At","-c",sql],text=True,timeout=20).splitlines()
-    topic=None
-    for candidate in topics:
-        if not re.fullmatch(r"[1-9][0-9]{0,12}",candidate):
-            continue
-        if bridge.campaign_capabilities(candidate) and bridge.perform(
-                "telegram.check_membership",candidate+":"+user,{}).get("verified") is True:
-            topic=candidate
-            break
-    if topic is None:
+    # The GATE owner chooses its registered topic; Tumblr only uses the
+    # authenticated owner contract and never queries the provider database.
+    topic=gate_topic
+    if not isinstance(topic,str) or not re.fullmatch(r"[1-9][0-9]{0,12}",topic):
+        raise ValueError("TEST_GATE_TOPIC_INVALID")
+    if not bridge.campaign_capabilities(topic) or bridge.perform(
+            "telegram.check_membership",topic+":"+user,{}).get("verified") is not True:
         raise ValueError("TEST_ACCOUNT_NOT_APPROVED_MEMBER")
+    # A referral test needs a distinct actual authorized GATE identity.
+    # A made-up referrer must never become evidence of real attribution.
+    if referrer_id is not None and (
+            not re.fullmatch(r"[1-9][0-9]{0,12}",referrer_id) or referrer_id==user
+            or bridge.perform("telegram.check_membership",topic+":"+referrer_id,{}).get("verified") is not True):
+        raise ValueError("TEST_REFERRER_NOT_VERIFIED")
     manifest=secret_dir/"tumblr-e2e.json"
     if manifest.exists() or manifest.is_symlink():
         raise ValueError("TEST_MANIFEST_ALREADY_EXISTS")
@@ -71,12 +69,13 @@ def run(gate_root):
             contest.create(campaign,"検証専用・賞品なし",deadline=deadline,winners=1,
                            claim_seconds=300,gate_topic_id=topic)
             ref=ReferralManager(db,gate=GateEligibility(db,bridge))
-            # Synthetic referrer in isolated test ledger, not a real reward account.
-            referrer="test-referrer"
-            ref.set_tier(campaign,1,"検証専用・特典なし")
-            code=ref.issue(campaign,referrer)["referral_code"]
+            referrer=referrer_id
+            code=None
+            if referrer is not None:
+                ref.set_tier(campaign,1,"検証専用・特典なし")
+                code=ref.issue(campaign,referrer)["referral_code"]
             sync=GateEntry(db,bridge)
-            link=sync.prepare(campaign,"referral:"+code,referral_code=code)
+            link=sync.prepare(campaign,"referral:"+code if code else "campaign-entry",referral_code=code)
             if not link["public_url"]:
                 raise ValueError("TEST_PUBLIC_LINK_UNVERIFIED")
             item={"link":link["link_id"],"campaign":campaign,"expires":int(time.time())+300,"message_id":0}
@@ -91,10 +90,15 @@ def run(gate_root):
                     if db.execute("SELECT COUNT(*) FROM gate_entry_inbox WHERE state='verified'").fetchone()[0]==1:
                         break
                     time.sleep(1)
-                assert db.execute("SELECT member_id,referrer_id FROM memberships").fetchall()==[(user,referrer)]
-                assert db.execute("SELECT COUNT(*) FROM grants").fetchone()[0]==1
                 assert db.execute("SELECT applicant_id FROM campaign_entries").fetchall()==[(user,)]
-                print("REAL_GATE_ENTRY_AND_REFERRAL_ATTRIBUTION=PASS",flush=True)
+                print("REAL_GATE_ENTRY_EXISTING_MEMBER=PASS",flush=True)
+                if referrer is not None:
+                    assert db.execute("SELECT member_id,referrer_id FROM memberships").fetchall()==[(user,referrer)]
+                    assert db.execute("SELECT COUNT(*) FROM grants").fetchone()[0]==1
+                    print("REAL_VERIFIED_REFERRER_ATTRIBUTION=PASS",flush=True)
+                else:
+                    assert db.execute("SELECT COUNT(*) FROM memberships").fetchone()[0]==0
+                    print("REAL_REFERRER_ATTRIBUTION=NOT_VERIFIED_NO_DISTINCT_IDENTITY",flush=True)
                 contest.clock=lambda:deadline+1
                 result=contest.draw(campaign)
                 assert list(result.winners)==[user] and result.participants==1
@@ -113,17 +117,19 @@ def run(gate_root):
                 assert contest.notification_history(campaign)[0]["state"]=="verified"
                 ticket=contest.issue_claim_ticket(campaign,user)
                 assert contest.redeem_claim_ticket(campaign,user,ticket["claim_ticket"])["status"]=="claimed"
-                print("ISOLATED_CLAIM_LEDGER=PASS",flush=True)
-                print("LIVE_GATE_ACCEPTANCE=PASS",flush=True)
+                print("ISOLATED_CLAIM_LEDGER=PASS; CLAIMANT_SIDE_FORM=NOT_VERIFIED",flush=True)
+                print("BOUNDED_EXISTING_MEMBER_GATE_AND_DM=PASS",flush=True)
             finally:
                 manifest.unlink(missing_ok=True)
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--gate-root",required=True)
+    parser.add_argument("--gate-topic",required=True)
+    parser.add_argument("--referrer-id")
     args=parser.parse_args()
     try:
-        run(args.gate_root)
+        run(args.gate_root,args.gate_topic,args.referrer_id)
     except (OSError,ValueError,RuntimeError,AssertionError,sqlite3.Error) as error:
         safe=str(error)
         print("LIVE_GATE_ACCEPTANCE=FAIL reason="+(safe if re.fullmatch(r"[A-Z0-9_]{1,120}",safe) else type(error).__name__))
