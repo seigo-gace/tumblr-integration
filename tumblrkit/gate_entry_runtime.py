@@ -160,7 +160,7 @@ class WinnerNotice:
                 ticket=CampaignContest(self.db).issue_claim_ticket(campaign,user)
                 text+="\n受取フォーム："+ORIGIN+"/participate/claim?"+urlencode({"ticket":ticket["claim_ticket"]})
             else:
-                text+="\n受取案内は発行済みです。元の受取案内をご確認ください。"
+                text+="\n受取用リンクは発行済みです。運営にお問い合わせください。"
         reply=self.telegram.winner_dm(self.topic,user,event,text)
         return {"message_ref":self._reference(reply)}
     @staticmethod

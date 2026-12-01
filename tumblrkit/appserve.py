@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import stat
 import shutil
 import threading
 import time
@@ -1593,7 +1594,19 @@ class AppServer:
         # Campaign/Referral schema is kept in the existing private drafts DB.
         # There is no new database or second posting service.
         from tumblrkit.core import connect as campaign_connect
-        campaign_db = campaign_connect(str(self.httpd.draft_store.path))
+        # The existing ledger now contains shipping information. Protect it
+        # before SQLite opens it, including databases created by older releases.
+        draft_path=self.httpd.draft_store.path
+        draft_path.parent.mkdir(parents=True,exist_ok=True)
+        fd=os.open(draft_path,os.O_RDONLY|os.O_CREAT|os.O_NOFOLLOW,0o600)
+        try:
+            info=os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid():
+                raise PermissionError("campaign_store_not_private")
+            os.fchmod(fd,0o600)
+        finally:
+            os.close(fd)
+        campaign_db = campaign_connect(str(draft_path))
         from tumblrkit.campaign_runtime import CampaignContest
         CampaignContest(campaign_db)
         campaign_db.close()

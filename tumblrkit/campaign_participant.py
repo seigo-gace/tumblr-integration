@@ -9,7 +9,7 @@ import secrets
 import sqlite3
 import time
 from contextlib import closing
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 from urllib.parse import parse_qs, urlencode
 from tumblrkit import campaign_channels as c
 from tumblrkit.account_runtime import CALLBACK
@@ -32,7 +32,7 @@ def _session_cookie(handler):
         jar=SimpleCookie()
         jar.load(handler.headers.get("Cookie",""))
         return c.digest(jar[COOKIE].value) if COOKIE in jar else None
-    except (ValueError,TypeError):return None
+    except (CookieError,ValueError,TypeError):return None
 def _session(db,handler,now):
     key=_session_cookie(handler)
     if not key:return None
@@ -145,7 +145,9 @@ def _view(handler,db,link,now,notice=""):
 
 def callback_if_participant(handler,query):
     """Existing OAuth callback dispatch; unrelated owner states remain untouched."""
-    params=parse_qs(query,keep_blank_values=True,max_num_fields=12)
+    if len(query)>4096:return False
+    try:params=parse_qs(query,keep_blank_values=True,max_num_fields=12)
+    except ValueError:return False
     states=params.get("state",[])
     if len(states)!=1:return False
     try: state_key=c.digest(states[0])
@@ -178,7 +180,7 @@ def callback_if_participant(handler,query):
                 raise ValueError("campaign_entry_missing")
             with db:
                 db.execute("UPDATE campaign_participant_sessions SET tumblr_subject=? WHERE session_digest=?",(subject,session[0]))
-            handler._send(303,"","text/plain; charset=utf-8",{"Location":"/participate?"+urlencode({"link":_public_link(db,campaign)})})
+            handler._send(303,"","text/plain; charset=utf-8",[("Location","/participate?"+urlencode({"link":_public_link(db,campaign)}))])
         except (ValueError,TypeError,OSError,PermissionError,sqlite3.Error):_error(handler)
     return True
 
@@ -219,7 +221,7 @@ def handle_post(handler,parts,same_origin):
                     db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,NULL,?)",(key,campaign,now+1800))
                     db.execute("INSERT INTO campaign_participant_oauth VALUES(?,?,?)",(c.digest(start.state),key,now+600))
                 handler._send(303,"","text/plain; charset=utf-8",
-                              {"Location":start.url,"Set-Cookie":COOKIE+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800"})
+                              [("Location",start.url),("Set-Cookie",COOKIE+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800")])
             elif parts.path=="/participate/link":
                 data=_form(handler,{"link","consent"});campaign,*_=_public_campaign(db,data["link"])
                 session=_session(db,handler,now)

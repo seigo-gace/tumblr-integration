@@ -149,6 +149,7 @@ class ParticipantHttpTests(unittest.TestCase):
             with AppServer(release,token,assistant=assistant) as server:
                 server.httpd.owner_oauth=Owner()
                 dbpath=str(server.httpd.draft_store.path)
+                self.assertEqual(Path(dbpath).stat().st_mode & 0o777,0o600)
                 now=int(time.time())
                 with closing(connect(dbpath)) as db:
                     contest=CampaignContest(db,clock=lambda:now-10)
@@ -173,6 +174,8 @@ class ParticipantHttpTests(unittest.TestCase):
                 status,_,headers=req("POST","/participate/start",{"link":link,"consent":"yes"})
                 self.assertEqual(status,303)
                 self.assertIn("Secure",headers["Set-Cookie"])
+                self.assertTrue(headers["Location"].startswith("https://www.tumblr.com/oauth2/authorize?"))
+                self.assertIn("HttpOnly",headers["Set-Cookie"])
                 cookie=headers["Set-Cookie"].split(";",1)[0]
                 query="/oauth/callback?state="+"s"*43+"&code=ci-test"
                 self.assertEqual(req("GET",query,cookie=cookie)[0],303)
