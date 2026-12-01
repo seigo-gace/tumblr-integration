@@ -221,6 +221,7 @@
           const choose=document.createElement("button");
           choose.type="button";choose.textContent="修正案へ添付";
           choose.addEventListener("click",function(){
+            if(sending||assistantBusy||saveDraft.disabled)return;
             if(!editingPublishedSourceId){display("先に下書き一覧から公開済み投稿の編集を選んでください。","system");return;}
             if(pendingRevisionJobs.some(item=>item.id===job.id))return;
             if(pendingRevisionJobs.length+pendingFiles.length>=5){display("添付は合計5件までです。","system");return;}
@@ -633,6 +634,7 @@
       remove.textContent="×";
       remove.setAttribute("aria-label",file.name+"を添付から外す");
       remove.addEventListener("click",function(){
+        if(sending||assistantBusy)return;
         pendingFiles.splice(index,1);
         refreshAttachmentList();
       });
@@ -644,12 +646,13 @@
       const title=document.createElement("span");title.textContent=job.name;
       const remove=document.createElement("button");remove.type="button";remove.textContent="×";
       remove.setAttribute("aria-label",job.name+"を添付から外す");
-      remove.addEventListener("click",function(){pendingRevisionJobs.splice(index,1);refreshAttachmentList();});
+      remove.addEventListener("click",function(){if(sending||assistantBusy)return;pendingRevisionJobs.splice(index,1);refreshAttachmentList();});
       chip.append(title,remove);attachmentList.appendChild(chip);
     });
     instruction.required=selectedGoals.size===0 && pendingFiles.length===0;
   }
   attachmentPicker.addEventListener("change",function(){
+    if(sending||assistantBusy){attachmentPicker.value="";return;}
     const chosen=Array.from(attachmentPicker.files||[]);
     for(const file of chosen){
       if(pendingFiles.length+pendingRevisionJobs.length>=5){display("添付は一度に5件までです。","system");break;}
@@ -1496,6 +1499,7 @@
         load.textContent=draft.publish_state==="published"?"投稿後編集":"編集する";
         load.disabled=draft.publish_state==="deleted"||draft.publish_state==="changing";
         load.addEventListener("click",function(){
+          if(sending||assistantBusy||saveDraft.disabled)return;
           if(draft.publish_state==="published"){
             resetDraftEdit();
             editingPublishedSourceId=draft.id;
@@ -1810,7 +1814,7 @@
     draftRequest(path,method,payload).then(function(saved){
       if(!wasEditing)draftOffset=0;
       resetDraftEdit();
-            display(wasEditing
+      display(wasEditing
         ?"元の下書きを更新しました。Tumblrへは送信していません。"
         :"新しい下書きを保存しました。Tumblrへは送信していません。","system");
       return refreshDrafts();

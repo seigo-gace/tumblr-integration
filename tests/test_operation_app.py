@@ -80,7 +80,9 @@ class OperationAppTests(unittest.TestCase):
     def test_published_draft_post_edit_delete_uses_real_owner_list(self):
         self.assertIn('draft.publish_state==="published"?"投稿後編集":"編集する"',self.js)
         self.assertIn('saveDraft.textContent="修正案を保存して確認"',self.js)
-        self.assertIn('sourcePost+":"+saved.id',self.js)
+        self.assertIn('sourcePost+":"+revision',self.js)
+        self.assertIn('savePublishedRevision(sourcePost,value).then',self.js)
+        self.assertIn('action:"publisher.04"',self.js)
         self.assertIn('selected_action:"tumblr.edit_post"',self.js)
         self.assertIn('selected_action:"tumblr.delete_post",selected_target:draft.id',self.js)
         self.assertIn('draft.publish_state==="deleted"',self.js)
