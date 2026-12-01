@@ -123,39 +123,58 @@ class ConversationFollowupTests(unittest.TestCase):
 
 
     def test_same_cookie_interleaved_operation_ids_keep_separate_inputs(self):
-        a = self.ask(self.a, "当選者へ通知\n企画ID: campaign-tab-a")
-        b = self.ask(self.a, "当選者へ通知\n企画ID: campaign-tab-b")
+        previews = []
+        def record(action, payload):
+            if action == "campaign.winner_notice_preview":
+                campaign = payload["campaign_id"]
+                previews.append(campaign)
+                return {"verified": True, "notice_ids": [
+                    {"campaign-tab-a": "a"*64, "campaign-tab-b": "b"*64}[campaign]]}
+            return self.record(action, payload)
+        self.server.assistant.catalog_perform = record
+        a = self.ask(self.a, "当選者へ通知")
+        b = self.ask(self.a, "当選者へ通知")
         self.assertNotEqual(a, b)
         self.assertEqual(self.calls, [])
-        second = self.turn(self.a, message="event-tab-b", request_id=b)
+        second = self.turn(self.a, message="campaign-tab-b", request_id=b)
         self.assertEqual(second["state"], "confirmation_required", second)
-        first = self.turn(self.a, message="event-tab-a", request_id=a)
+        first = self.turn(self.a, message="campaign-tab-a", request_id=a)
         self.assertEqual(first["state"], "confirmation_required", first)
         self.assertNotEqual(first["request_id"], second["request_id"])
+        self.assertEqual(previews, ["campaign-tab-b", "campaign-tab-a"])
         self.assertEqual(self.calls, [])
         self.assertEqual(self.turn(self.a, confirm=True,
                                   request_id=first["request_id"])["state"], "completed")
         self.assertEqual(self.turn(self.a, confirm=True,
                                   request_id=second["request_id"])["state"], "completed")
         self.assertEqual(self.calls, [
-            ("campaign.08", {"campaign_id": "campaign-tab-a", "event_id": "event-tab-a"}),
-            ("campaign.08", {"campaign_id": "campaign-tab-b", "event_id": "event-tab-b"}),
+            ("campaign.08", {"campaign_id": "campaign-tab-a", "notice_ids": ["a"*64]}),
+            ("campaign.08", {"campaign_id": "campaign-tab-b", "notice_ids": ["b"*64]}),
         ])
 
     def test_premature_confirmation_preserves_missing_input(self):
-        operation = self.ask(self.a, "当選者へ通知\n企画ID: campaign-incomplete")
+        previews = []
+        def record(action, payload):
+            if action == "campaign.winner_notice_preview":
+                previews.append(payload["campaign_id"])
+                return {"verified": True, "notice_ids": ["c"*64]}
+            return self.record(action, payload)
+        self.server.assistant.catalog_perform = record
+        operation = self.ask(self.a, "当選者へ通知")
         refused = self.turn(self.a, confirm=True, request_id=operation)
         self.assertNotIn(refused["state"], ("completed", "confirmation_required"))
         self.assertFalse(refused["executed"])
         self.assertEqual(self.calls, [])
-        proposed = self.turn(self.a, message="event-ready", request_id=operation)
+        self.assertEqual(previews, [])
+        proposed = self.turn(self.a, message="campaign-incomplete", request_id=operation)
         self.assertEqual(proposed["state"], "confirmation_required", proposed)
         self.assertFalse(proposed["executed"])
         self.assertEqual(self.calls, [])
+        self.assertEqual(previews, ["campaign-incomplete"])
         completed = self.turn(self.a, confirm=True, request_id=proposed["request_id"])
         self.assertEqual(completed["state"], "completed", completed)
         self.assertEqual(self.calls, [
-            ("campaign.08", {"campaign_id": "campaign-incomplete", "event_id": "event-ready"}),
+            ("campaign.08", {"campaign_id": "campaign-incomplete", "notice_ids": ["c"*64]}),
         ])
 
     def test_client_claimed_session_id_cannot_override_authentication(self):
