@@ -324,6 +324,33 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(result["state"], "not_connected")
         self.assertEqual(seen, [])
 
+    def test_media_save_requires_confirmed_completed_file_and_handles_cache(self):
+        ident = "a" * 32
+        checked = []
+        media = SimpleNamespace(save=lambda *args, **kwargs: {
+            "verified": True, "job": {"id": ident, "state": "completed", "output_name": ident + ".mp4"}},
+            file=lambda value: checked.append(value))
+        payload = {"candidate_id": "alpha:100", "media_index": 0, "rights": "承諾"}
+        result = perform("media.02", payload, {"media": media})
+        self.assertEqual(result["view"]["id"], ident)
+        self.assertEqual(checked, [ident])
+        media.save = lambda *args, **kwargs: {"verified": False, "state": "completed", "job_id": ident}
+        with self.assertRaises(ValueError):
+            perform("media.02", payload, {"media": media})
+        self.assertEqual(checked, [ident])
+
+    def test_conversation_compare_preserves_values_and_multiple_views(self):
+        metrics = {"verified": True, "current": {"new_candidates": 7, "verified_engagements": 2},
+                   "previous": {"new_candidates": 3, "verified_engagements": 1},
+                   "not_measured": ["表示回数"]}
+        result = perform("analytics.04", {"period": "week"},
+                         {"analytics": SimpleNamespace(compare=lambda period: metrics)})
+        self.assertEqual([row["value"] for row in result["view"]["rows"]], [7, 2, 3, 1])
+        self.assertIn("表示回数", result["summary"])
+        assistant = Assistant(providers=[], catalog_perform=lambda action, payload: result)
+        turn = assistant.turn(BY_ID["analytics.04"].name + "\n期間: week")
+        self.assertEqual(turn["views"][0]["rows"], result["view"]["rows"])
+
     def test_conversation_preview_keeps_entire_saved_text_and_authoring(self):
         with tempfile.TemporaryDirectory() as folder:
             store = DraftStore(Path(folder) / "drafts.sqlite3")

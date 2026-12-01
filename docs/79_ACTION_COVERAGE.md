@@ -17,21 +17,21 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `discovery.05` | タグから探す | Bridge `tumblr.discover` | Bridge adapter contract only |
 | `discovery.06` | 対象を登録・解除 | UI `discovery_targets`, `GET /discovery/excluded`, `POST /discovery/include`, existing exclude | Source only; runtime verification pending |
 | `discovery.07` | 差分を見る | UI `discovery` | Navigation only; individual action unverified |
-| `library.01` | 投稿一覧を見る | UI `library` | Navigation only; individual action unverified |
-| `library.02` | 画像・動画を開く | UI `library` | Navigation only; individual action unverified |
+| `library.01` | 投稿一覧を見る | UI `library` | Conversation delivers saved page to existing Library panel; Source, runtime unverified |
+| `library.02` | 画像・動画を開く | UI `library` | Conversation opens existing viewer; Source, runtime unverified |
 | `library.03` | 既読にする | UI `library` | Navigation only; individual action unverified |
 | `library.04` | お気に入りに登録 | UI `library` | Navigation only; individual action unverified |
 | `library.05` | あとで見るに登録 | UI `library` | Navigation only; individual action unverified |
-| `library.06` | 前回の続きから見る | UI `library` | Navigation only; individual action unverified |
-| `library.07` | 検索する | UI `library` | UI + owned operation (Source; CI pending/readback) |
+| `library.06` | 前回の続きから見る | UI `library` | Conversation resumes exact stored media index; Source, runtime unverified |
+| `library.07` | 検索する | UI `library` | Conversation delivers existing search results; Source, runtime unverified |
 | `library.08` | 登録を解除 | UI `library` | Navigation only; individual action unverified |
-| `media.01` | 保存候補を見る | UI `library` | Navigation only; individual action unverified |
-| `media.02` | 動画をMP4で保存 | UI `library` | Navigation only; individual action unverified |
-| `media.03` | 画像を保存 | UI `library` | Navigation only; individual action unverified |
-| `media.04` | 保存状況を見る | UI `media_history` | Navigation only; individual action unverified |
-| `media.05` | 保存失敗を再試行 | UI `media_history` | UI + owned operation (Source; CI pending/readback) |
-| `media.06` | 保存済みを探す | UI `media_history` | UI + owned operation (Source; CI pending/readback) |
-| `media.07` | 容量を確認 | UI `media_history` | UI + owned operation (Source; CI pending/readback) |
+| `media.01` | 保存候補を見る | UI `library` | Conversation delivers saved candidate panel; Source, runtime unverified |
+| `media.02` | 動画をMP4で保存 | UI `library` | Conversation returns verified saved file link; Source, runtime unverified |
+| `media.03` | 画像を保存 | UI `library` | Conversation returns verified saved file link; Source, runtime unverified |
+| `media.04` | 保存状況を見る | UI `media_history` | Conversation delivers history panel; Source, runtime unverified |
+| `media.05` | 保存失敗を再試行 | UI `media_history` | Conversation returns verified retry file link; Source, runtime unverified |
+| `media.06` | 保存済みを探す | UI `media_history` | Conversation delivers filtered history; Source, runtime unverified |
+| `media.07` | 容量を確認 | UI `media_history` | Conversation displays measured capacity; Source, runtime unverified |
 | `engagement.01` | スキを付ける | Bridge `engagement.like` | Bridge adapter contract only |
 | `engagement.02` | リブログ下書きを作る | UI `discovery`, owner `POST /catalog-operations` | Source only; local draft, no Tumblr write; runtime verification pending |
 | `engagement.03` | リブログする | Bridge `engagement.reblog` | Bridge adapter contract only |
@@ -75,9 +75,9 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `analytics.01` | 今日の集計 | Bridge `analytics.get_summary` | Bridge adapter contract only |
 | `analytics.02` | 今週の集計 | Bridge `analytics.get_summary` | Bridge adapter contract only |
 | `analytics.03` | 今月の集計 | Bridge `analytics.get_summary` | Bridge adapter contract only |
-| `analytics.04` | 期間比較 | UI `analytics` | UI + owned operation (Source; CI pending/readback) |
-| `analytics.05` | フォロワー推移 | UI `analytics` | Navigation only; individual action unverified |
-| `analytics.06` | 投稿別反応 | UI `analytics` | UI + owned operation (Source; Runtime unverified) |
+| `analytics.04` | 期間比較 | UI `analytics` | Conversation displays measured comparisons; Source, runtime unverified |
+| `analytics.05` | フォロワー推移 | UI `analytics` | Conversation displays stored follower history; Source, runtime unverified |
+| `analytics.06` | 投稿別反応 | UI `analytics` | Conversation displays saved mixed notes and own verified actions; Source, runtime unverified |
 | `analytics.07` | キャンペーン成果 | UI `analytics` | Navigation only; individual action unverified |
 | `analytics.08` | 紹介成果 | UI `analytics` | Navigation only; individual action unverified |
 | `analytics.09` | Telegram流入経路 | UI `analytics`, owner `POST /catalog-operations` | Source only; recorded telegram sources only; runtime verification pending |

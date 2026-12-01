@@ -32,6 +32,27 @@ class LibraryTests(unittest.TestCase):
             {"name":"beta","url":"https://beta.tumblr.com"},
         ],posts,3,complete=True)
 
+    def test_conversation_library_uses_existing_records_and_viewer_position(self):
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.conversation_ops import perform
+        from tumblrkit.action_catalog import BY_ID
+        assistant = Assistant(providers=[], catalog_perform=lambda action, payload:
+                              perform(action, payload, {"library": self.library}))
+        result = assistant.turn(BY_ID["library.01"].name)
+        self.assertEqual(result["view"]["data"]["total"], 3)
+        self.assertEqual(len(result["view"]["data"]["items"]), 3)
+        result = assistant.turn(BY_ID["library.02"].name + "\n候補ID: alpha:100")
+        self.assertEqual(result["view"]["kind"], "library_viewer")
+        self.assertEqual(result["view"]["item"]["candidate_id"], "alpha:100")
+        self.assertIsNone(self.library.resume_item())
+        self.library.progress("alpha:100", 1)
+        result = assistant.turn(BY_ID["library.06"].name)
+        self.assertEqual(result["view"]["index"], 1)
+        self.assertEqual(result["view"]["item"]["candidate_id"], "alpha:100")
+        result = assistant.turn(BY_ID["library.07"].name + "\n検索語: post 101")
+        self.assertEqual(result["view"]["data"]["total"], 1)
+        self.assertEqual(result["view"]["data"]["items"][0]["candidate_id"], "beta:101")
+
     def test_all_filter_unread_and_state_changes(self):
         all_items=self.library.list()
         self.assertEqual(all_items["total"],3)

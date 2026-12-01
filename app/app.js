@@ -133,9 +133,9 @@
     if(result.verified!==true||result.updated!==ids.length)throw new Error("library_unverified");
   }
   let mediaHistoryQuery="";
-  async function mediaHistory(offset=0,oldPanel=null){
+  async function mediaHistory(offset=0,oldPanel=null,saved=null){
     try{
-      const data=await libraryRequest("/media/jobs?offset="+offset+"&limit=100"+
+      const data=saved||await libraryRequest("/media/jobs?offset="+offset+"&limit=100"+
         (mediaHistoryQuery?"&candidate_id="+encodeURIComponent(mediaHistoryQuery):""));
       if(data.verified!==true||!Array.isArray(data.jobs)||
          !Number.isInteger(data.total)||data.offset!==offset||
@@ -403,10 +403,10 @@
       display("除外ブログ一覧を取得できません。保存済み設定は変更していません。","system");
     }
   }
-  async function showLibrary(){
+  async function showLibrary(saved=null){
     let data;
     try{
-      data=await libraryRequest("/library?filter="+encodeURIComponent(libraryFilter)+"&query="+encodeURIComponent(libraryQuery)+"&offset="+libraryOffset+"&limit=50");
+      data=saved||await libraryRequest("/library?filter="+encodeURIComponent(libraryFilter)+"&query="+encodeURIComponent(libraryQuery)+"&offset="+libraryOffset+"&limit=50");
       if(data.verified!==true||!Array.isArray(data.items))throw new Error("not_verified");
     }catch(error){display("ライブラリを読み込めませんでした。保存状態を変更していません。","system");return;}
     const section=document.createElement("section");section.className="library-panel result-view";
@@ -590,7 +590,7 @@
     section.append(heading,controls,bulk,cards,pager);
     messages.appendChild(section);messages.scrollTop=messages.scrollHeight;
   }
-  libraryButton.addEventListener("click",showLibrary);
+  libraryButton.addEventListener("click",function(){showLibrary();});
 
   const assist=document.getElementById("assist");
   const confirm=document.getElementById("confirm");
@@ -762,6 +762,27 @@
     messages.scrollTop=messages.scrollHeight;
   }
   function renderView(view){
+    if(view&&view.status==="connected"){
+      if(view.kind==="library_page"){
+        libraryQuery=view.data.query||"";libraryFilter=view.data.filter||"all";libraryOffset=view.data.offset||0;
+        showLibrary(view.data);return;
+      }
+      if(view.kind==="library_viewer"){
+        libraryView(view.item,view.index);return;
+      }
+      if(view.kind==="library_source"){
+        const source=libraryLink(view.item.url);
+        if(source){const a=document.createElement("a");a.href=source;a.target="_blank";a.rel="noopener noreferrer";a.textContent="元の投稿を開く";messages.appendChild(a);}
+        return;
+      }
+      if(view.kind==="media_history"){
+        mediaHistoryQuery=view.candidate_id||"";mediaHistory(view.data.offset,null,view.data);return;
+      }
+      if(view.kind==="media_download"&&/^[0-9a-f]{32}$/.test(view.id)){
+        const a=document.createElement("a");a.href="/media/file/"+view.id;
+        a.textContent="保存済みファイルを取得";messages.appendChild(a);return;
+      }
+    }
     if(view&&view.kind==="draft_preview"&&view.status==="connected"){
       renderDraftMedia(view);return;
     }
@@ -1181,7 +1202,8 @@
   }
   function apply(turn){
     display(turn.text||"応答を表示できません。実行していません。","system");
-    renderView(turn.view);
+    if(Array.isArray(turn.views)&&turn.views.length)turn.views.forEach(renderView);
+    else renderView(turn.view);
     renderPlan(turn.plan);
     connection.textContent=turn.executed?"外部操作：結果を確認":"外部接続：未実行";
     pendingState=turn.state==="input_required"||turn.state==="confirmation_required"?turn.state:null;

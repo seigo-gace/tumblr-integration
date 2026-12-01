@@ -205,18 +205,23 @@ def _discovery_checkpoint(services, payload):
 
 def _library_list(services, payload):
     listed = _need(services, "library").list(query=payload.get("query", ""))
-    return _done("保存済みの閲覧一覧です。件数: " + str(_count(listed)) + "。外部へは取りに行っていません。",
-                 total=_count(listed))
+    if listed.get("verified") is not True:
+        raise ValueError("library_unverified")
+    return _done("保存済みの閲覧一覧です。全 " + str(listed["total"]) + "件。外部検索はしていません。",
+                 total=listed["total"], view={"kind": "library_page", "status": "connected", "data": listed})
 
 
 def _library_open(services, payload):
-    library = _need(services, "library")
-    selected = library.selected([payload["candidate_id"]])
-    try:
-        library.progress(payload["candidate_id"], 0)
-    except ValueError:
-        pass
-    return _done("保存済みの候補を開きました。件数: " + str(_count(selected)) + "。")
+    selected = _need(services, "library").selected([payload["candidate_id"]])
+    if selected.get("verified") is not True or len(selected.get("items", [])) != 1:
+        raise ValueError("library_unverified")
+    item = selected["items"][0]
+    if not item.get("media"):
+        return _done("閲覧可能な画像・動画の参照がありません。", view={
+            "kind": "library_source", "status": "connected", "item": item})
+    # The existing browser viewer records the actual displayed index.
+    return _done("保存済みのメディアを表示します。", view={
+        "kind": "library_viewer", "status": "connected", "item": item, "index": 0})
 
 
 def _library_flag(services, payload, field):
@@ -235,32 +240,53 @@ def _library_resume(services, payload):
     item = _need(services, "library").resume_item()
     if not item:
         return _done("前回の続きはありません。")
-    return _done("前回の続きです。候補ID: " + str(item.get("candidate_id", ""))[:80] + "。")
+    return _done("前回の閲覧位置から表示します。", view={
+        "kind": "library_viewer", "status": "connected", "item": item,
+        "index": item["last_media_index"]})
 
 
 def _media_candidates(services, payload):
-    rows = _need(services, "discovery").read_candidates(limit=20)
-    return _done("保存候補として記録済みの投稿です。件数: " + str(len(rows)) + "。ダウンロードはしていません。")
+    result = _library_list(services, {})
+    result["summary"] = "保存候補を表示します。ダウンロードはしていません。"
+    return result
 
 
 def _media_save(services, payload):
     result = _need(services, "media").save(payload["candidate_id"], payload["media_index"], rights_confirmed=True)
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or result.get("verified") is not True:
         raise ValueError("media_save_unverified")
-    return _done("メディアをこの端末へ保存しました。Tumblrへは公開していません。", **{
-        key: result[key] for key in ("id", "state") if key in result
-    })
+    job = result.get("job", result)
+    ident = job.get("id", job.get("job_id")) if isinstance(job, dict) else None
+    if (not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f]{32}", ident)
+            or job.get("state") != "completed"):
+        raise ValueError("media_save_unverified")
+    # Confirm the existing private file is actually present before offering it.
+    _need(services, "media").file(ident)
+    return _done("保存先サーバーでファイルを確認しました。端末への取得は下のリンクから行えます。",
+                 view={"kind": "media_download", "status": "connected", "id": ident,
+                       "output_name": job.get("output_name", "")})
 
 
 def _media_list(services, payload):
     listed = _need(services, "media").list(candidate_id=payload.get("candidate_id"))
-    return _done("保存状況です。件数: " + str(_count(listed)) + "。", total=_count(listed))
+    if listed.get("verified") is not True:
+        raise ValueError("media_history_unverified")
+    return _done("保存履歴です。全 " + str(listed["total"]) + "件。", total=listed["total"],
+                 view={"kind": "media_history", "status": "connected", "data": listed,
+                       "candidate_id": payload.get("candidate_id", "")})
 
 
 def _media_capacity(services, payload):
     capacity = _need(services, "media").capacity()
-    return _done("保存容量を確認しました。空き容量は端末の実測です。新規ダウンロードはしていません。",
-                 retained_bytes=capacity.get("retained_bytes"))
+    if capacity.get("verified") is not True:
+        raise ValueError("media_capacity_unverified")
+    return _done("保存先サーバーの実測容量です。新規ダウンロードはしていません。",
+                 view=_metric_view("保存容量", [
+                     ("保存済み MiB", capacity["retained_bytes"] / 1048576),
+                     ("保存上限 MiB", capacity["retained_limit_bytes"] / 1048576),
+                     ("ディスク空き MiB", capacity["disk_free_bytes"] / 1048576),
+                     ("必要空き MiB", capacity["minimum_free_bytes"] / 1048576),
+                 ]))
 
 
 def _follow_candidates(services, payload):
@@ -410,21 +436,44 @@ def _analytics(services):
     return _need(services, "analytics")
 
 
+def _metric_view(title, pairs):
+    return {"kind": "records", "status": "connected", "title": title,
+            "columns": ["label", "value"], "rows": [
+                {"label": label, "value": round(value, 1) if isinstance(value, float) else value}
+                for label, value in pairs]}
+
+
 def _compare(services, payload):
     result = _analytics(services).compare(payload["period"])
+    if result.get("verified") is not True:
+        raise ValueError("analytics_unverified")
+    pairs = []
+    for key, label in (("current", "今回"), ("previous", "前回")):
+        period = result[key]
+        pairs.extend([(label + "・新規候補", period["new_candidates"]),
+                      (label + "・確認済み交流", period["verified_engagements"])])
     return _done("保存済みイベントの期間比較です。期間: " + payload["period"] +
-                 "。Tumblrの表示回数は測っていません。", period=payload["period"])
+                 "。未計測: " + "、".join(result["not_measured"]), view=_metric_view("期間比較", pairs))
 
 
 def _followers(services, payload):
     history = _need(services, "followers").history()
-    return _done("保存済みのフォロワー実測です。件数: " + str(_count(history)) +
-                 "。新しい取得はしていません。")
+    return _done("保存済みフォロワー実測です。新しい取得はしていません。",
+                 view={"kind": "records", "status": "connected", "title": "フォロワー推移",
+                       "columns": ["date", "value"], "rows": [
+                           {"date": row["day"], "value": row["followers"]}
+                           for row in history["rows"]]})
 
 
 def _reactions(services, payload):
     result = _analytics(services).post_reactions(payload["candidate_id"])
-    return _done("保存済みの投稿別反応です。候補ID: " + payload["candidate_id"] + "。")
+    if result.get("verified") is not True:
+        raise ValueError("analytics_unverified")
+    return _done("保存済みの投稿別反応です。ノート数はスキのみの数ではありません。未計測: " +
+                 "、".join(result["not_measured"]), view=_metric_view("投稿別反応", [
+                     ("投稿", result["title"]), ("保存済みノート数", result["observed_notes"]),
+                     ("本アプリの確認済み交流", len(result["confirmed_own_actions"])),
+                 ]))
 
 
 def _campaign_outcome(services, payload):

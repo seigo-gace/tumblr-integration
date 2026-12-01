@@ -706,6 +706,7 @@ class Assistant:
                                     "evidence": "existing_bridge_registry", "executed": False}
             return response
         texts = []
+        views = []
         executed = False
         response = None
         for _ in range(8):
@@ -740,6 +741,8 @@ class Assistant:
                 break
             executed = executed or response["executed"] is True
             texts.append(response["text"])
+            if isinstance(response.get("view"), dict):
+                views.append(response["view"])
             self._note_blogs(response)
             self.dialog["current"] = None
             self.dialog["fields"] = {}
@@ -763,6 +766,8 @@ class Assistant:
         if response is None:
             response = self._pack("guidance", "やりたい操作名を書いてください。実行はまだしていません。",
                                   False, recovery=True, provider="conversation")
+        if views:
+            response["views"] = views
         if goals:
             response["plan"] = {"goals": list(goals), "recommendations": [],
                                 "not_connected_goals": [], "all_actions_count": 0,
@@ -809,7 +814,9 @@ class Assistant:
         # Saved preview text and bounded authoring metadata must not be truncated.
         limit = 6000 if action == "publisher.06" else 2000
         response = self._pack("completed", text[:limit], external, action=action, provider="conversation")
-        if action == "publisher.06" and isinstance(result.get("view"), dict):
+        if isinstance(result.get("view"), dict) and result["view"].get("kind") in (
+                "draft_preview", "library_page", "library_viewer", "library_source",
+                "media_history", "media_download", "records"): 
             response["view"] = result["view"]
         return response
 
@@ -884,6 +891,10 @@ class Assistant:
         extra = self._drain(goals)
         if extra and extra.get("text"):
             response["text"] += "\n" + extra["text"]
+            views = response.get("views") or ([response["view"]] if response.get("view") else [])
+            views += extra.get("views") or ([extra["view"]] if extra.get("view") else [])
+            if views:
+                response["views"] = views
             if extra.get("state") != "completed":
                 response["state"] = extra["state"]
                 response["request_id"] = extra.get("request_id")
