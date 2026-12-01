@@ -337,6 +337,25 @@ function harness() {
     assert.equal(h.calls.length, 2);
     assert.ok(h.notices.some(text => text.includes("再送")));
   }
+  {
+    const h = harness();
+    h.replies.push({...h.waiting("patrol-a"),continue_patrol:true},
+                   {...h.waiting("patrol-b"),continue_patrol:true},
+                   {state:"confirmation_required",request_id:"follow-c",text:"確認",recovery:true});
+    h.node("instruction").value="登録タグを巡回して";
+    await h.click("form","submit");
+    assert.equal(h.calls.length,3);
+    assert.deepEqual(h.calls[1],{message:"続ける",request_id:"patrol-a"});
+    assert.deepEqual(h.calls[2],{message:"続ける",request_id:"patrol-b"});
+    assert.equal(h.node("confirm").hidden,false);
+    assert.ok(!h.calls.some(x=>x.confirm));
+  }
+  {
+    const h = harness();
+    await h.send("登録タグを巡回して",{...h.waiting("blocked"),continue_patrol:false});
+    assert.equal(h.calls.length,1);
+    assert.equal(h.node("confirm").hidden,true);
+  }
   for (const id of ["confirm", "abort", "draft"]) {
     const h = harness();
     const reply = id === "confirm"

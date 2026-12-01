@@ -904,6 +904,7 @@ class Assistant:
         queue = self.dialog["tag_queue"]
         views = []
         texts = []
+        blocked = False
         # Sequential official calls share the existing durable quota.
         # No silent tag truncation, no retry of a failed request.
         for _ in range(min(5, len(queue))):
@@ -930,6 +931,7 @@ class Assistant:
             if result.state=="not_connected" or code in (
                     "tumblr_rate_limited","tumblr_auth_expired","tumblr_permission_denied",
                     "oauth_not_connected","oauth_refresh_unavailable","oauth_token_permissions"):
+                blocked = True
                 break
         total = self.dialog["registered_total"]
         ok = self.dialog["registered_ok"]
@@ -938,8 +940,13 @@ class Assistant:
         if texts:
             summary += "\n"+"\n".join(texts)
         if queue:
-            response = self._pack("guidance",summary+"\n「続ける」で未巡回分を取得します。失敗分は自動再試行しません。",
-                                  False,recovery=True,provider="conversation")
+            note = ("\n共通の接続・利用制限で中断しました。解消後に「続ける」で未巡回分を取得できます。"
+                    if blocked else "\n残りの巡回へ進みます。失敗分は自動再試行しません。")
+            response = self._pack("guidance",summary+note,bool(ok),
+                                  recovery=True,provider="conversation")
+            # This is continuation of the already requested read-only task,
+            # not an authorization to retry failures or confirm a write.
+            response["continue_patrol"] = not blocked
         else:
             self.dialog["registered_active"] = False
             follow = self.dialog.get("follow_after")

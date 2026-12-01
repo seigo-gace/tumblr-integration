@@ -300,6 +300,7 @@ class ConversationTests(unittest.TestCase):
             result=assistant.turn("登録タグを巡回して",session_id="owner")
             self.assertEqual(result["state"],"input_required")
             self.assertEqual(len(probe.seen),5)
+            self.assertTrue(result["continue_patrol"])
             while result["state"]=="input_required":
                 result=assistant.turn("続ける",session_id="owner",request_id=result["request_id"])
             self.assertEqual(result["state"],"failed")
@@ -319,6 +320,7 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(result["state"],"input_required")
         self.assertEqual(len(probe.seen),1)
         self.assertIn("未巡回 2件",result["text"])
+        self.assertFalse(result["continue_patrol"])
 
     def test_delete_by_its_official_name_asks_instead_of_refusing(self):
         result = Assistant(providers=[]).turn("投稿を削除")

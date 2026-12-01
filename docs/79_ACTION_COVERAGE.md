@@ -95,4 +95,4 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 
 - `analytics.06`: verifies a selected saved Discovery candidate, reports only the most recent Tumblr note-count snapshot and separately this app's verified personal engagement receipts. Notes do NOT mean likes-only count, and no real-time API or invented impressions.
 
-- Registered-tag patrol (existing discovery.01/.05 and engagement.05): all saved tag checkpoints, explicit fresh page per tag, bounded continuation without silent truncation, individual failures reported; no automatic retry or unconfirmed follow. Source; live provider unverified.
+- Registered-tag patrol (existing discovery.01/.05 and engagement.05): all saved tag checkpoints, explicit fresh page per tag, bounded automatic browser continuation without silent truncation, individual failures reported; no automatic retry or unconfirmed follow. Source; live provider unverified.

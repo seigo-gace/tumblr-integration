@@ -1229,22 +1229,24 @@
     confirm.hidden=true;
     connection.textContent="外部接続：結果未確認";
   }
-  function post(payload, fromForm=false){
-    if(assistantBusy||(sending&&!fromForm))return Promise.resolve();
+  async function post(payload, fromForm=false){
+    if(assistantBusy||(sending&&!fromForm))return;
     assistantBusy=true;
-    const sent=JSON.parse(JSON.stringify(payload));
+    let sent=JSON.parse(JSON.stringify(payload));
+    const continued=new Set();
+    try{
+      while(true){
     // Only an input follow-up with its original, current continuation ID
     // can be retried. A lost initial response may already have created data.
     lastRequest=canRetryInput(sent)?sent:null;
-    return fetch("/assistant",{
+    const response=await fetch("/assistant",{
       method:"POST",
       credentials:"same-origin",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify(sent)
-    }).then(function(response){
-      if(!response.ok) throw new Error("http");
-      return response.json();
-    }).then(function(turn){
+    });
+    if(!response.ok) throw new Error("http");
+    const turn=await response.json();
       // A completed HTTP response supersedes the previous request. Never
       // replay an answered input as the next question's answer.
       lastRequest=null;
@@ -1254,7 +1256,13 @@
       }else{
         apply(turn);
       }
-    },fail).finally(function(){assistantBusy=false;});
+      if(turn.continue_patrol!==true||turn.state!=="input_required"||
+         typeof turn.request_id!=="string"||!turn.request_id||continued.has(turn.request_id))break;
+      continued.add(turn.request_id);
+      sent={message:"続ける",request_id:turn.request_id};
+      }
+    }catch(error){fail();}
+    finally{assistantBusy=false;}
   }
   form.addEventListener("submit",async function(event){
     event.preventDefault();
