@@ -661,6 +661,29 @@ class Assistant:
             return None
         return self._drain(goals)
 
+    def author_copy(self, kind, context):
+        """Generate copy only; factual terms and private codes are composed locally."""
+        if kind not in ("campaign", "referral") or not isinstance(context, dict):
+            raise ValueError("ai_copy_invalid")
+        purpose = ("企画の参加を呼びかける導入文。賞品の説明: " + redact(str(context.get("prize", "")))
+                   if kind == "campaign" else "既存の紹介制度を案内する自然な導入文。")
+        brief = (purpose + "\n導入文だけを600文字以内で作成。締切、人数、賞品の確約、"
+                 "紹介コード、URL、応募方法、特典の具体的条件は生成しない。"
+                 "確定条件はシステムが別途追加する。")
+        try:
+            plan, provider = self._ask(brief, ["キャンペーン" if kind == "campaign" else "紹介"], compose=True)
+        except ProviderError as exc:
+            raise ValueError(exc.code) from None
+        if plan is None:
+            raise ValueError("ai_not_connected")
+        fields = plan.get("fields") if isinstance(plan, dict) else None
+        body = fields.get("text") if isinstance(fields, dict) else None
+        if (plan.get("action") != "publisher.01" or plan.get("question")
+                or not isinstance(body, str) or not 0 < len(body.strip()) <= 600
+                or re.search(r"https?://|www\.|t\.me/", body, re.IGNORECASE)):
+            raise ValueError("ai_copy_unverified")
+        return {"text":redact(body.strip()), "provider":provider}
+
     def _compose_draft(self, text, goals):
         """Generate a local draft, never publish or save the instruction as text."""
         if self.catalog_perform is None:

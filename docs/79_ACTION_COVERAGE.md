@@ -52,7 +52,7 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `publisher.11` | 投稿を削除 | Bridge `tumblr.delete_post` | Bridge adapter contract only |
 | `publisher.12` | 投稿結果を見る | Bridge `tumblr.reconcile_post` | Bridge adapter contract only |
 | `campaign.01` | 新規企画を作る | UI `campaign` | Navigation only; individual action unverified |
-| `campaign.02` | 企画文を作る | UI `campaign`, owner `POST /catalog-operations` | Source only; draft from saved contest terms; runtime verification pending |
+| `campaign.02` | 企画文を作る | UI `campaign`, owner `POST /catalog-operations` | Existing AI authoring + authoritative local facts; Source, live provider unverified |
 | `campaign.03` | 応募条件を設定 | UI `campaign`, `POST /campaigns` configure (pre-entry only) | Source only; runtime verification pending |
 | `campaign.04` | 応募状況を見る | UI `campaign` | Existing conversation result view; Source, runtime unverified |
 | `campaign.05` | 重複・無効候補を見る | UI `campaign`, `POST /campaigns` audit (bounded GATE recheck) | Existing conversation result view; Source, runtime unverified |
@@ -64,7 +64,7 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `campaign.11` | 企画を終了 | UI `campaign` | Navigation only; individual action unverified |
 | `campaign.12` | 企画結果を見る | UI `campaign` | Existing conversation result view; Source, runtime unverified |
 | `referral.01` | 紹介リンクを発行 | UI `referral` | Navigation only; individual action unverified |
-| `referral.02` | ワンタッチ共有文を作る | UI `referral`, owner `POST /catalog-operations` | Source only; ledger code copied into a local draft, no public URL; runtime verification pending |
+| `referral.02` | ワンタッチ共有文を作る | UI `referral`, owner `POST /catalog-operations` | Existing AI authoring + authoritative local facts; Source, live provider unverified |
 | `referral.03` | リンクを共有 | UI `referral`, owner `POST /catalog-operations` | Source only; opaque link reference, Telegram send only after confirmation; runtime verification pending |
 | `referral.04` | 紹介キャンペーンを設定 | UI `referral`, owner `POST /catalog-operations` | Source only; existing campaign ledger, tiers remain referral.06; runtime verification pending |
 | `referral.05` | 紹介成立を確認 | UI `referral` | Navigation only; individual action unverified |

@@ -106,7 +106,7 @@ def _catalog(services, action, payload):
         attachments=services.get("attachments"),
         media=services.get("media"),
         telegram=services.get("telegram"),
-        analytics=services.get("analytics"))
+        analytics=services.get("analytics"), author=services.get("author"))
     if not isinstance(result, dict):
         raise ValueError("catalog_operation_invalid")
     result = dict(result)
@@ -131,7 +131,12 @@ def _catalog_summary(action, result):
     if isinstance(result.get("draft_id"), str):
         text += "下書きID: " + result["draft_id"] + "。"
     if isinstance(result.get("text"), str):
-        text += "\n" + result["text"][:400]
+        if action in ("campaign.02", "referral.02"):
+            text += ("AI生成文と確定条件を保存しました。" if result.get("authoring") == "ai"
+                     else "固定文面であり、AI生成ではありません。")
+            text += "\n" + result["text"][:1600]
+        else:
+            text += "\n" + result["text"][:400]
     return text
 
 

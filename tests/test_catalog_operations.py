@@ -70,6 +70,39 @@ class CatalogOperationTests(unittest.TestCase):
         self.assertEqual(applied["applied"], ["art"])
         self.assertFalse(applied["published"])
 
+    def test_ai_campaign_and_referral_copy_preserve_authoritative_terms(self):
+        from tumblrkit.assistant import Assistant, ScriptedProvider
+        provider = ScriptedProvider("openrouter", {"action":"publisher.01",
+                                    "fields":{"text":"ぜひご参加ください。"}}, paid=False)
+        assistant = Assistant(providers=[provider])
+        contest = CampaignContest(self.db, clock=lambda:1000)
+        contest.create("launch", "賞品", deadline=1100, winners=1,
+                       claim_seconds=60, gate_topic_id="100")
+        result = perform("campaign.02", {"campaign_id":"launch"}, drafts=self.drafts,
+                         campaign_db=self.db, author=assistant.author_copy)
+        self.assertEqual(result["authoring"],"ai")
+        self.assertIn("ぜひご参加ください。",result["text"])
+        self.assertIn("当選人数: 1",result["text"])
+        self.assertFalse(result["published"])
+        perform("referral.04",{"campaign_id":"ref","name":"紹介"},drafts=self.drafts,campaign_db=self.db)
+        result = perform("referral.02",{"campaign_id":"ref","referrer_id":"private-person"},
+                         drafts=self.drafts,campaign_db=self.db,author=assistant.author_copy)
+        self.assertEqual(result["authoring"],"ai")
+        self.assertIn(result["referral_code"],result["text"])
+        self.assertNotIn("private-person",provider.prompts[-1])
+        self.assertNotIn(result["referral_code"],provider.prompts[-1])
+        self.assertIsNone(result["public_url"])
+
+    def test_ai_copy_without_provider_does_not_create_draft_or_code(self):
+        from tumblrkit.assistant import Assistant
+        perform("referral.04",{"campaign_id":"ref","name":"紹介"},drafts=self.drafts,campaign_db=self.db)
+        count = len(self.drafts.list())
+        with self.assertRaisesRegex(ValueError,"ai_not_connected"):
+            perform("referral.02",{"campaign_id":"ref","referrer_id":"person"},
+                    drafts=self.drafts,campaign_db=self.db,author=Assistant(providers=[]).author_copy)
+        self.assertEqual(len(self.drafts.list()),count)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM referrals WHERE campaign_id='ref'").fetchone()[0],0)
+
     def test_campaign_copy_and_winner_notice_use_existing_ledger(self):
         now = {"value": 1000}
         contest = CampaignContest(

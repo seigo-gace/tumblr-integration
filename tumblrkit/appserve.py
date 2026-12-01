@@ -1232,7 +1232,7 @@ class _Handler(BaseHTTPRequestHandler):
                         attachments=self.server.attachment_store,
                         media=self.server.media_save,
                         telegram=adapters.get("telegram"),
-                        analytics=adapters.get("analytics"))
+                        analytics=adapters.get("analytics"), author=self.server.assistant.author_copy)
             except ValueError as exc:
                 code=str(exc)
                 conflict=code.endswith("_not_connected") or code in (
@@ -1573,6 +1573,7 @@ class AppServer:
                     "media": self.httpd.media_save,
                     "telegram": adapters.get("telegram"),
                     "analytics": adapters.get("analytics"),
+                    "author": self.httpd.assistant.author_copy,
                     "account": self.httpd.owner_oauth,
                     "library": self.httpd.library,
                     "scheduler": self.httpd.scheduler,

@@ -51,7 +51,7 @@ def _ids(value, limit=5):
 
 def perform(action, payload, *, drafts, discovery=None, engagement=None,
             campaign_db=None, attachments=None, media=None, telegram=None,
-            analytics=None):
+            analytics=None, author=None):
     if not isinstance(action, str) or not isinstance(payload, dict):
         raise ValueError("catalog_operation_invalid")
     keys = set(payload)
@@ -79,11 +79,11 @@ def perform(action, payload, *, drafts, discovery=None, engagement=None,
             raise ValueError("engagement_not_connected")
         return engagement.undo(payload["engagement_action"], payload["target"])
     if action == "campaign.02" and keys == {"campaign_id"}:
-        return _campaign_copy(campaign_db, drafts, payload["campaign_id"])
+        return _campaign_copy(campaign_db, drafts, payload["campaign_id"], author=author)
     if action == "campaign.08" and keys == {"campaign_id", "event_id"}:
         return _notify(campaign_db, telegram, payload["campaign_id"], payload["event_id"])
     if action == "referral.02" and keys == {"campaign_id", "referrer_id"}:
-        return _share_text(campaign_db, drafts, payload["campaign_id"], payload["referrer_id"])
+        return _share_text(campaign_db, drafts, payload["campaign_id"], payload["referrer_id"], author=author)
     if action == "referral.03" and keys == {"campaign_id", "source_post_id"}:
         return _share_link(campaign_db, payload["campaign_id"], payload["source_post_id"])
     if action == "referral.03" and keys == {"campaign_id", "source_post_id", "destination", "confirmed"}:
@@ -165,7 +165,20 @@ def _tags(drafts, discovery, payload):
             "applied": applied, "published": False}
 
 
-def _campaign_copy(db, drafts, campaign_id):
+def _author_intro(author, kind, context):
+    """Use the existing assistant authoring dependency, not a new AI provider."""
+    if author is None:
+        return "", "template"
+    result = author(kind, context)
+    if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+        raise ValueError("ai_copy_unverified")
+    text = result["text"].strip()
+    if not text or len(text) > 600 or not isinstance(result.get("provider"), str):
+        raise ValueError("ai_copy_unverified")
+    return text + "\n\n", "ai"
+
+
+def _campaign_copy(db, drafts, campaign_id, *, author=None):
     from tumblrkit.campaign_runtime import CampaignContest
     owner = CampaignContest(db)
     match = [row for row in owner.list_campaigns() if row["campaign_id"] == campaign_id]
@@ -173,15 +186,16 @@ def _campaign_copy(db, drafts, campaign_id):
         raise ValueError("campaign_not_found")
     row = match[0]
     when = datetime.fromtimestamp(row["deadline"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    text = (f"{row['prize']}\n応募締切: {when}\n当選人数: {row['winner_count']}\n"
+    intro, authoring = _author_intro(author, "campaign", {"prize":row["prize"]})
+    text = (intro + f"{row['prize']}\n応募締切: {when}\n当選人数: {row['winner_count']}\n"
             f"受取期限: {row['claim_seconds']}秒\n"
             "この文面は保存済みの企画条件から作成した下書きです。"
             "公開と当選通知は別の操作です。")
     saved = drafts.save(text)
     drafts.set_meta(saved["id"], saved["text"],
-                    {"catalog": "campaign.02", "campaign_id": campaign_id})
+                    {"catalog": "campaign.02", "campaign_id": campaign_id, "authoring":authoring})
     return {"verified": True, "draft_id": saved["id"], "text": saved["text"],
-            "published": False, "notified": False}
+            "authoring":authoring,"published": False, "notified": False}
 
 
 def _notify(db, telegram, campaign_id, event_id):
@@ -197,18 +211,21 @@ def _notify(db, telegram, campaign_id, event_id):
     return owner.dispatch_notification(event_id, WinnerNotice(telegram, topic[0]))
 
 
-def _share_text(db, drafts, campaign_id, referrer_id):
+def _share_text(db, drafts, campaign_id, referrer_id, *, author=None):
     from tumblrkit.referral_runtime import ReferralManager
+    # Do not send referral identifiers or codes to the AI. If generation fails,
+    # do not create a code or draft as a side effect.
+    intro, authoring = _author_intro(author, "referral", {})
     issued = ReferralManager(db).issue(campaign_id, referrer_id)
-    text = (f"紹介コード: {issued['referral_code']}\n"
+    text = (intro + f"紹介コード: {issued['referral_code']}\n"
             f"キャンペーン: {issued['campaign_id']}\n"
             "このコードは紹介台帳に保存済みです。公開URLは含めていません。")
     saved = drafts.save(text)
     drafts.set_meta(saved["id"], saved["text"],
                     {"catalog": "referral.02", "campaign_id": campaign_id,
-                     "referrer_id": referrer_id})
+                     "referrer_id": referrer_id, "authoring":authoring})
     return {"verified": True, "draft_id": saved["id"], "text": saved["text"],
-            "referral_code": issued["referral_code"], "public_url": None,
+            "authoring":authoring,"referral_code": issued["referral_code"], "public_url": None,
             "published": False}
 
 
