@@ -10,6 +10,7 @@ from tumblrkit.bridge import CONFIRM, Bridge
 from tumblrkit.conversation import FIELDS, LOCAL_CONFIRM, blank_dialog, find_actions
 from tumblrkit.conversation_ops import HANDLERS, perform
 from tumblrkit.drafts import DraftStore
+from tumblrkit.discovery_store import DiscoveryStore
 
 
 SAMPLES = {
@@ -71,6 +72,31 @@ class Probe:
 
 
 class ConversationTests(unittest.TestCase):
+    def test_discovery_checkpoint_uses_canonical_saved_source_without_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = DiscoveryStore(Path(directory) / "discovery.sqlite3")
+            store.save_page("tag:cats", [], [], 10, False, "123")
+            store.save_page("followers:followers", [], [], 0, True)
+            for target in ("cats", "tag:cats", "タグ cats"):
+                with self.subTest(target=target):
+                    result = perform("discovery.07", {"target": target}, {"discovery": store})
+                    self.assertTrue(result["verified"])
+                    self.assertTrue(result["has_checkpoint"])
+                    self.assertEqual(result["source"], "tag:cats")
+                    self.assertEqual(result["cursor"], 10)
+                    self.assertEqual(result["watermark"], "123")
+                    self.assertFalse(result["complete"])
+                    self.assertIn("未取得", result["summary"])
+            result = perform("discovery.07", {"target": "フォロワー"}, {"discovery": store})
+            self.assertTrue(result["has_checkpoint"])
+            self.assertTrue(result["complete"])
+            self.assertEqual(result["source"], "followers:followers")
+            self.assertEqual(result["stored_total"], 0)
+            result = perform("discovery.07", {"target": "unknown"}, {"discovery": store})
+            self.assertFalse(result["has_checkpoint"])
+            self.assertNotIn("cursor", result)
+            self.assertIn("ありません", result["summary"])
+
     def test_every_official_name_selects_its_own_operation(self):
         self.assertEqual(len(FIELDS), 79)
         self.assertEqual(set(FIELDS), {item.action_id for item in CATALOG})

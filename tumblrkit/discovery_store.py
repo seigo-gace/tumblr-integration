@@ -114,11 +114,16 @@ class DiscoveryStore:
                 tags.append(name)
         return tags
 
-    def checkpoint(self,source):
+    def saved_checkpoint(self, source):
+        """Return the actual saved checkpoint, or None if no scan was recorded."""
         with closing(self._open()) as db:
             row=db.execute("SELECT cursor,watermark,complete FROM discovery_sources WHERE source_key=?",
                            (source,)).fetchone()
-        return {"cursor":row[0],"watermark":row[1],"complete":bool(row[2])} if row else {
+        return {"cursor":row[0],"watermark":row[1],"complete":bool(row[2])} if row else None
+
+    def checkpoint(self,source):
+        point = self.saved_checkpoint(source)
+        return point if point is not None else {
             "cursor":0,"watermark":"","complete":False}
 
     def blog_cursor_kind(self, source):

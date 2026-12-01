@@ -186,9 +186,21 @@ def _discovery_membership(services, payload):
 
 
 def _discovery_checkpoint(services, payload):
-    point = _need(services, "discovery").checkpoint(payload["target"])
-    return _done("保存済みの巡回差分です。cursor: " + str(point.get("cursor")) +
-                 "。完了: " + ("はい" if point.get("complete") else "いいえ") + "。")
+    from tumblrkit.discovery import DiscoveryEngine
+
+    mode, term = DiscoveryEngine.source_spec(_scan_target(payload["target"]))
+    source = mode + ":" + term
+    store = _need(services, "discovery")
+    point = store.saved_checkpoint(source)
+    if point is None:
+        return _done("この対象には保存済みの巡回記録がありません。外部へは取りに行っていません。",
+                     source=source, has_checkpoint=False)
+    total = (store.count_blogs(source) if mode in ("followers", "following")
+             else store.count_candidates(source))
+    return _done("保存済みの巡回記録です。現在の候補: " + str(total) +
+                 "件。巡回状態: " + ("完了" if point["complete"] else "継続可能") +
+                 "。今回の新着差分は未取得です。外部へは取りに行っていません。",
+                 source=source, has_checkpoint=True, stored_total=total, **point)
 
 
 def _library_list(services, payload):
