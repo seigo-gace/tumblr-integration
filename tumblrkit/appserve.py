@@ -588,6 +588,9 @@ class _Handler(BaseHTTPRequestHandler):
             if not _authorized(self):
                 self._unauthorized()
                 return
+            if parts.query not in ("", "preview=1"):
+                self._json(400,{"error":"media_query_invalid"})
+                return
             try:
                 filename=parts.path.rsplit("/",1)[1]
                 file=self.server.media_save.file(filename)
@@ -600,7 +603,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type",mime)
                 self.send_header("Content-Length",str(size))
-                self.send_header("Content-Disposition",'attachment; filename="'+file.name+'"')
+                disposition="inline" if parts.query=="preview=1" else "attachment"
+                self.send_header("Content-Disposition",disposition+'; filename="'+file.name+'"')
                 self.send_header("Cache-Control","no-store")
                 self.send_header("X-Content-Type-Options","nosniff")
                 self.send_header("Referrer-Policy","no-referrer")

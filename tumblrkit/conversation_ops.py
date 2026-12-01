@@ -291,7 +291,10 @@ def _preview(services, payload):
         values = item.get(key, [])
         lines.append(label + ": " + ("、".join(values) if values else "なし"))
     return {"verified": True, "summary": "\n".join(lines),
-            "draft_id": payload["draft_id"], "published": False, "tumblr_upload": False}
+            "draft_id": payload["draft_id"], "published": False, "tumblr_upload": False,
+            "view": {"kind": "draft_preview", "status": "connected",
+                     "attachment_ids": item.get("attachment_ids", []),
+                     "media_job_ids": item.get("media_job_ids", [])}}
 
 
 def _schedule(services, payload):

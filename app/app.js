@@ -727,7 +727,44 @@
     messages.scrollTop=messages.scrollHeight;
   }
   // Render only the bounded, server-defined contract. No model HTML is interpreted.
+  function renderDraftMedia(data){
+    const ids=function(value){
+      return Array.isArray(value)?value.filter(function(id){
+        return typeof id==="string"&&/^[0-9a-f]{32}$/.test(id);
+      }).slice(0,5):[];
+    };
+    const images=ids(data.attachment_ids);
+    const videos=ids(data.media_job_ids);
+    if(!images.length&&!videos.length)return;
+    const section=document.createElement("section");
+    section.className="result-view";
+    const heading=document.createElement("h3");
+    heading.textContent="保存済み添付プレビュー";
+    section.appendChild(heading);
+    function append(id,video){
+      const row=document.createElement("div");
+      row.className="library-viewer-media";
+      const element=document.createElement(video?"video":"img");
+      const error=document.createElement("p");
+      error.hidden=true;error.textContent="保存済みファイルを表示できませんでした。";
+      element.addEventListener("error",function(){error.hidden=false;element.hidden=true;});
+      if(video){
+        element.controls=true;element.preload="none";element.setAttribute("playsinline","");
+      }else{
+        element.alt="保存済み画像";element.loading="lazy";
+      }
+      element.src=video?"/media/file/"+id+"?preview=1":"/attachments/"+id;
+      row.appendChild(element);row.appendChild(error);section.appendChild(row);
+    }
+    images.forEach(function(id){append(id,false);});
+    videos.forEach(function(id){append(id,true);});
+    messages.appendChild(section);
+    messages.scrollTop=messages.scrollHeight;
+  }
   function renderView(view){
+    if(view&&view.kind==="draft_preview"&&view.status==="connected"){
+      renderDraftMedia(view);return;
+    }
     if(!view||view.kind!=="records"||view.status!=="connected"||
        !Array.isArray(view.columns)||!Array.isArray(view.rows))return;
     const allowed=new Set(["title","type","date","url","label","value","period","name","status","thumbnail_url"]);
@@ -1531,6 +1568,7 @@
             display("保存済み下書きのプレビュー（Tumblr未送信）\\n"+
               data.text+authoring+"\\n公開処理状態："+data.publish_state+
               "。公開する場合は別途「Tumblrへ投稿」で確認してください。","system");
+            renderDraftMedia(data);
           }catch(error){
             display("下書きプレビューを取得できませんでした。投稿はしていません。","system");
           }finally{preview.disabled=false;}

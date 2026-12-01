@@ -808,7 +808,10 @@ class Assistant:
         external = action in CATALOG_EXTERNAL or result.get("external") is True
         # Saved preview text and bounded authoring metadata must not be truncated.
         limit = 6000 if action == "publisher.06" else 2000
-        return self._pack("completed", text[:limit], external, action=action, provider="conversation")
+        response = self._pack("completed", text[:limit], external, action=action, provider="conversation")
+        if action == "publisher.06" and isinstance(result.get("view"), dict):
+            response["view"] = result["view"]
+        return response
 
     def _note_blogs(self, response):
         if not self.dialog.get("follow_after"):

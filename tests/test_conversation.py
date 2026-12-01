@@ -340,6 +340,9 @@ class ConversationTests(unittest.TestCase):
             self.assertIn("画像添付: image-1", result["text"])
             self.assertIn("動画添付: video-2", result["text"])
             self.assertIn("タグ: 猫、写真", result["text"])
+            self.assertEqual(result["view"]["kind"], "draft_preview")
+            self.assertEqual(result["view"]["attachment_ids"], ["image-1"])
+            self.assertEqual(result["view"]["media_job_ids"], ["video-2"])
             self.assertFalse(result["executed"])
             self.assertEqual(store.get(ident)["text"], body)
 
