@@ -12,30 +12,6 @@ from tumblrkit.core import create_campaign
 from tumblrkit.integration import CoreLinkStore
 
 
-class WinnerNotice:
-    """Deliver one existing winner row through the already bound Telegram owner."""
-
-    def __init__(self, owner, destination):
-        self.owner = owner
-        self.destination = destination
-
-    def publish(self, event_id, campaign_id, applicant_id, outcome):
-        text = (f"企画「{campaign_id}」の結果です。対象: {applicant_id}。"
-                f"結果: {outcome}。公開投稿は行っていません。")
-        result = self.owner.perform(
-            "telegram.publish_announcement", self.destination,
-            {"text": text[:2000], "operation_key": event_id})
-        if not isinstance(result, dict) or result.get("verified") is not True:
-            return {"message_ref": None}
-        reference = result.get("reference") or result.get("message_id")
-        if not isinstance(reference, str) or not reference:
-            return {"message_ref": None}
-        return {"message_ref": reference}
-
-    def readback(self, event_id, reference):
-        return isinstance(reference, str) and bool(reference)
-
-
 def _draft_id(value):
     if (not isinstance(value, str) or len(value) != 32
             or any(char not in "0123456789abcdef" for char in value)):
@@ -203,12 +179,9 @@ def _notify(db, telegram, campaign_id, event_id):
     owner = CampaignContest(db)
     if not any(item["event_id"] == event_id for item in owner.pending_notifications(campaign_id)):
         raise ValueError("campaign_notification_not_pending")
-    topic = db.execute(
-        "SELECT posting_topic_id FROM campaign_gate_topics WHERE campaign_id=?",
-        (campaign_id,)).fetchone()
-    if topic is None or telegram is None or not hasattr(telegram, "perform"):
-        raise ValueError("campaign_messenger_not_connected")
-    return owner.dispatch_notification(event_id, WinnerNotice(telegram, topic[0]))
+    # The current Telegram owner exposes public announcement delivery only.
+    # Do not reveal an applicant or consume a DM outbox event via that route.
+    raise ValueError("campaign_messenger_not_connected")
 
 
 def _share_text(db, drafts, campaign_id, referrer_id, *, author=None):
@@ -240,19 +213,9 @@ def _share_link(db, campaign_id, source_post_id):
 def _share_send(db, telegram, payload):
     if payload.get("confirmed") is not True:
         raise ValueError("referral_share_confirmation_required")
-    prepared = _share_link(db, payload["campaign_id"], payload["source_post_id"])
-    destination = payload["destination"]
-    if (telegram is None or not hasattr(telegram, "perform")
-            or not isinstance(destination, str) or not destination.strip()
-            or len(destination) > 64):
-        raise ValueError("referral_share_not_connected")
-    result = telegram.perform(
-        "telegram.publish_announcement", destination.strip(),
-        {"text": prepared["text"], "operation_key": prepared["link_id"]})
-    verified = isinstance(result, dict) and result.get("verified") is True
-    return {"verified": verified, "link_id": prepared["link_id"],
-            "shared": verified, "public_url": None,
-            "reference": result.get("reference") if isinstance(result, dict) else None}
+    # An opaque ledger ID is not a usable public entry URL.
+    # Preserve prepared references; no external write or new reservation.
+    raise ValueError("referral_share_not_connected")
 
 
 def _configure_referral(db, campaign_id, name):

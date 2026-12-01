@@ -120,15 +120,12 @@ class CatalogOperationTests(unittest.TestCase):
 
         class Owner:
             def perform(self, action, target, payload):
-                self.seen = (action, target, payload["operation_key"])
-                return {"verified": True, "reference": "message-1"}
+                raise AssertionError("public announcement must not substitute for winner DM")
 
-        owner = Owner()
-        sent = perform("campaign.08", {"campaign_id": "launch", "event_id": event_id},
-                       drafts=self.drafts, campaign_db=self.db, telegram=owner)
-        self.assertEqual(sent["state"], "verified")
-        self.assertEqual(owner.seen[0], "telegram.publish_announcement")
-        self.assertEqual(owner.seen[1], "100")
+        with self.assertRaisesRegex(ValueError,"campaign_messenger_not_connected"):
+            perform("campaign.08", {"campaign_id": "launch", "event_id": event_id},
+                    drafts=self.drafts, campaign_db=self.db, telegram=Owner())
+        self.assertEqual(contest.pending_notifications("launch")[0]["event_id"],event_id)
 
     def test_referral_share_configuration_and_confirmed_send(self):
         configured = perform("referral.04", {"campaign_id": "ref", "name": "紹介"},
@@ -153,14 +150,14 @@ class CatalogOperationTests(unittest.TestCase):
 
         class Owner:
             def perform(self, action, target, payload):
-                return {"verified": True, "reference": "message-2"}
+                raise AssertionError("opaque reference is not a public link")
 
-        sent = perform("referral.03", {
-            "campaign_id": "ref", "source_post_id": "post-1",
-            "destination": "topic", "confirmed": True},
-            drafts=self.drafts, campaign_db=self.db, telegram=Owner())
-        self.assertTrue(sent["shared"])
-        self.assertIsNone(sent["public_url"])
+        with self.assertRaisesRegex(ValueError,"referral_share_not_connected"):
+            perform("referral.03", {
+                "campaign_id": "ref", "source_post_id": "post-1",
+                "destination": "topic", "confirmed": True},
+                drafts=self.drafts, campaign_db=self.db, telegram=Owner())
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM campaign_links").fetchone()[0],1)
 
     def test_inflow_separates_telegram_linked_and_unclassified_events(self):
         record_event(self.db, "e1", "entry", "telegram:group")

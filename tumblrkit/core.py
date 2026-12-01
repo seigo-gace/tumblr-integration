@@ -10,6 +10,17 @@ import secrets
 import sqlite3
 from datetime import datetime, timezone
 
+REFERRAL_REVOCATIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS referral_revocations(
+ campaign_id TEXT NOT NULL,
+ referrer_id TEXT NOT NULL,
+ revoked_at INTEGER NOT NULL,
+ PRIMARY KEY(campaign_id,referrer_id),
+ FOREIGN KEY(campaign_id,referrer_id)
+ REFERENCES referrals(campaign_id,referrer_id)
+);
+"""
+
 SCHEMA = """
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS campaigns (
@@ -69,7 +80,7 @@ def utc_now() -> str:
 def connect(path: str = ":memory:") -> sqlite3.Connection:
     db = sqlite3.connect(path)
     db.execute("PRAGMA foreign_keys=ON")
-    db.executescript(SCHEMA)
+    db.executescript(SCHEMA + REFERRAL_REVOCATIONS_SCHEMA)
     return db
 
 def create_campaign(db, campaign_id: str, name: str, tiers: dict[int, str]) -> None:
@@ -86,9 +97,14 @@ def issue_referral(db, campaign_id: str, referrer_id: str) -> str:
     if not isinstance(referrer_id,str) or not referrer_id:
         raise ValueError("referrer required")
     with db:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
         campaign=db.execute("SELECT active FROM campaigns WHERE id=?",(campaign_id,)).fetchone()
         if not campaign or not campaign[0]:
             raise ValueError("campaign inactive or missing")
+        if db.execute("SELECT 1 FROM referral_revocations WHERE campaign_id=? AND referrer_id=?",
+                      (campaign_id,referrer_id)).fetchone():
+            raise ValueError("referral_revoked")
         row=db.execute("SELECT code FROM referrals WHERE campaign_id=? AND referrer_id=?",
                        (campaign_id,referrer_id)).fetchone()
         if row:
@@ -108,16 +124,33 @@ def confirm_membership(db, campaign_id: str, member_id: str, *, gate_verified: b
         raise PermissionError("verified GATE event required")
     if not member_id:
         raise ValueError("member required")
-    campaign = db.execute("SELECT active FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
-    if not campaign or not campaign[0]:
-        raise ValueError("campaign inactive or missing")
-    referrer = None
-    if referral_code:
-        row = db.execute("SELECT referrer_id FROM referrals WHERE campaign_id=? AND code=?", (campaign_id,referral_code)).fetchone()
-        if not row: raise ValueError("invalid referral")
-        referrer = row[0]
-        if referrer == member_id: raise ValueError("self referral")
     with db:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        campaign = db.execute("SELECT active FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+        if not campaign or not campaign[0]:
+            raise ValueError("campaign inactive or missing")
+        referrer = None
+        if referral_code is not None:
+            if not isinstance(referral_code,str) or not referral_code:
+                raise ValueError("referral_code_invalid")
+            row = db.execute(
+                "SELECT r.referrer_id FROM referrals r "
+                "LEFT JOIN referral_revocations v ON v.campaign_id=r.campaign_id "
+                "AND v.referrer_id=r.referrer_id "
+                "WHERE r.campaign_id=? AND r.code=? AND v.referrer_id IS NULL",
+                (campaign_id,referral_code)).fetchone()
+            if not row:
+                raise ValueError("referral_code_inactive")
+            referrer = row[0]
+            if referrer == member_id:
+                raise ValueError("referral_self_entry")
+        existing = db.execute("SELECT referrer_id FROM memberships WHERE campaign_id=? AND member_id=?",
+                              (campaign_id,member_id)).fetchone()
+        if existing is not None:
+            if referral_code is not None and existing[0] != referrer:
+                raise ValueError("referral_attribution_conflict")
+            return []
         inserted = db.execute("INSERT OR IGNORE INTO memberships VALUES(?,?,?,?)",
                               (campaign_id,member_id,referrer,utc_now())).rowcount
         if not inserted or referrer is None:

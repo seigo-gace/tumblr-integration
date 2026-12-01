@@ -6,18 +6,9 @@ No public join URLs or GATE callbacks are invented by this module.
 import hashlib
 import json
 import time
-from tumblrkit.core import issue_referral, confirm_membership
+from tumblrkit.core import issue_referral, confirm_membership, REFERRAL_REVOCATIONS_SCHEMA
 
-SCHEMA="""
-CREATE TABLE IF NOT EXISTS referral_revocations(
- campaign_id TEXT NOT NULL,
- referrer_id TEXT NOT NULL,
- revoked_at INTEGER NOT NULL,
- PRIMARY KEY(campaign_id,referrer_id),
- FOREIGN KEY(campaign_id,referrer_id)
- REFERENCES referrals(campaign_id,referrer_id)
-);
-"""
+SCHEMA=REFERRAL_REVOCATIONS_SCHEMA
 
 class ReferralManager:
     def __init__(self, db, *, gate=None, clock=None):
@@ -46,6 +37,8 @@ class ReferralManager:
                 not isinstance(reward,str) or not 1<=len(reward.strip())<=150):
             raise ValueError("referral_tier_invalid")
         with self.db:
+            if not self.db.in_transaction:
+                self.db.execute("BEGIN IMMEDIATE")
             campaign=self.db.execute(
                 "SELECT active FROM campaigns WHERE id=?",
                 (campaign_id,)).fetchone()
@@ -69,12 +62,6 @@ class ReferralManager:
     def issue(self,campaign_id,referrer_id):
         self._ident(campaign_id)
         self._ident(referrer_id)
-        row=self.db.execute(
-            "SELECT revoked_at FROM referral_revocations "
-            "WHERE campaign_id=? AND referrer_id=?",
-            (campaign_id,referrer_id)).fetchone()
-        if row:
-            raise ValueError("referral_revoked")
         code=issue_referral(self.db,campaign_id,referrer_id)
         # An opaque internal code is not a public invitation URL.
         return {"campaign_id":campaign_id,"referrer_id":referrer_id,
@@ -84,6 +71,8 @@ class ReferralManager:
         self._ident(campaign_id)
         self._ident(referrer_id)
         with self.db:
+            if not self.db.in_transaction:
+                self.db.execute("BEGIN IMMEDIATE")
             exists=self.db.execute(
                 "SELECT 1 FROM referrals WHERE campaign_id=? AND referrer_id=?",
                 (campaign_id,referrer_id)).fetchone()
@@ -102,19 +91,6 @@ class ReferralManager:
             raise PermissionError("referral_gate_not_connected")
         if self.gate(campaign_id,member_id) is not True:
             raise PermissionError("referral_gate_not_verified")
-        if referral_code is not None:
-            if not isinstance(referral_code,str) or not referral_code:
-                raise ValueError("referral_code_invalid")
-            row=self.db.execute(
-                "SELECT r.referrer_id FROM referrals r "
-                "LEFT JOIN referral_revocations v ON v.campaign_id=r.campaign_id "
-                "AND v.referrer_id=r.referrer_id "
-                "WHERE r.campaign_id=? AND r.code=? AND v.referrer_id IS NULL",
-                (campaign_id,referral_code)).fetchone()
-            if not row:
-                raise ValueError("referral_code_inactive")
-            if row[0]==member_id:
-                raise ValueError("referral_self_entry")
         grants=confirm_membership(
             self.db,campaign_id,member_id,gate_verified=True,
             referral_code=referral_code)

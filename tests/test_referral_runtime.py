@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tumblrkit.core import connect,create_campaign
+from tumblrkit.core import connect,create_campaign,confirm_membership,issue_referral
 from tumblrkit.referral_runtime import ReferralManager
 
 
@@ -87,6 +87,20 @@ class ReferralRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"referral_code_inactive"):
             self.owner.confirm("launch","bob",code)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM memberships").fetchone()[0],0)
+
+    def test_all_membership_paths_enforce_revocation_and_fixed_attribution(self):
+        alice=self.owner.issue("launch","alice")["referral_code"]
+        other=self.owner.issue("launch","other")["referral_code"]
+        self.owner.confirm("launch","bob",alice)
+        with self.assertRaisesRegex(ValueError,"referral_attribution_conflict"):
+            confirm_membership(self.db,"launch","bob",gate_verified=True,referral_code=other)
+        self.owner.revoke("launch","alice")
+        with self.assertRaisesRegex(ValueError,"referral_revoked"):
+            issue_referral(self.db,"launch","alice")
+        with self.assertRaisesRegex(ValueError,"referral_code_inactive"):
+            confirm_membership(self.db,"launch","charlie",gate_verified=True,referral_code=alice)
+        self.assertEqual(self.db.execute("SELECT member_id,referrer_id FROM memberships").fetchall(),[("bob","alice")])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM grants").fetchone()[0],0)
 
     def test_self_referral_is_refused_even_if_gate_verifies(self):
         code=self.owner.issue("launch","bob")["referral_code"]

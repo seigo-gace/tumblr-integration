@@ -25,3 +25,8 @@ Scope: Tumblr discovery/publishing/referral attribution ↔ Telegram GATE member
 ## Verification status
 - Mock integration is in `tumblrkit/integration.py`; isolated Python tests `tests/test_integration.py`.
 - Real GATE / MPB authentication, signatures, result persistence, provider retries and end-to-end tests remain outstanding.
+
+## Runtime mapping (2026-12-02 JST)
+- campaign.08: existing campaign outbox / dispatch_notification requires recipient-specific DM delivery and independent readback. The current LocalTelegramOwner announcement-only route is not a DM adapter. Keep events pending until the existing Telegram owner exposes its actual DM contract; never post applicant IDs to a topic.
+- referral.03: CoreLinkStore prepares an opaque ID only. Keep public sharing unconnected until GATE's actual public entry URL and attribution contract is bound. No announcement of an opaque ID as a completed share.
+- referral membership and reward ledger: core.confirm_membership and ReferralManager share the same revocation schema and writer transaction. First attribution cannot be reassigned; revoked codes cannot issue or accrue rewards, including direct core callers.
