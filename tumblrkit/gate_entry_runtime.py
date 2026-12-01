@@ -8,7 +8,7 @@ import time
 from tumblrkit.integration import CoreLinkStore
 from tumblrkit.campaign_runtime import CampaignContest, GateEligibility
 from tumblrkit.referral_runtime import ReferralManager
-from tumblrkit.core import record_event
+from tumblrkit.core import record_event, utc_now
 
 def campaign_topic(db,campaign):
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_gate_topics'").fetchone():
@@ -95,11 +95,17 @@ class GateEntry:
             batch.append((int(seq),user,opened))
         for seq,user,opened in batch:
             event_id=hashlib.sha256(f"gate-entry:{link}:{seq}".encode()).hexdigest()
-            record_event(self.db,event_id,"entry",link)
+            # A source visit, inbox identity and cursor are one durable fact.
+            # Do not count a click when its identity conflicts with the inbox.
             with self.db:
+                if not self.db.in_transaction:
+                    self.db.execute("BEGIN IMMEDIATE")
                 self.db.execute("INSERT OR IGNORE INTO gate_entry_inbox(link_id,event_seq,user_id,opened_at) VALUES(?,?,?,?)",(link,seq,user,opened))
                 row=self.db.execute("SELECT user_id,opened_at FROM gate_entry_inbox WHERE link_id=? AND event_seq=?",(link,seq)).fetchone()
                 if row!=(user,opened):raise ValueError("campaign_event_conflict")
+                self.db.execute("INSERT OR IGNORE INTO events(id,kind,source,at) VALUES(?,?,?,?)",(event_id,"entry",link,utc_now()))
+                event=self.db.execute("SELECT kind,source FROM events WHERE id=?",(event_id,)).fetchone()
+                if event!=("entry",link):raise ValueError("campaign_event_id_conflict")
                 self.db.execute("UPDATE gate_entry_links SET cursor=MAX(cursor,?) WHERE link_id=?",(seq,link))
 
     def _admit(self,pending,now):

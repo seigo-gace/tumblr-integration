@@ -63,4 +63,22 @@ class GateEntryTests(unittest.TestCase):
         self.assertTrue(deliver_notice(self.db,self.owner,"contest",event)["verified"])
         self.assertEqual(len([p for p in self.calls if p["action"]=="winner_dm"]),1)
         self.assertFalse(any(p["action"]=="publish" for p in self.calls))
+    def test_conflicting_visit_does_not_create_phantom_event_or_advance_cursor(self):
+        create_campaign(self.db,"ref","紹介",{})
+        bind_referral_topic(self.db,self.owner,"ref","100")
+        sync=GateEntry(self.db,self.owner)
+        link=sync.prepare("ref","post")["link_id"]
+        self.events=[{"seq":"1","user_id":"43","opened_at":1000}]
+        sync._receive(link,"100",0)
+        self.events.append({"seq":"2","user_id":"43","opened_at":1001})
+        with self.assertRaisesRegex(ValueError,"campaign_event_conflict"):
+            sync._receive(link,"100",1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM events WHERE kind='entry'").fetchone()[0],1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM gate_entry_inbox").fetchone()[0],1)
+        self.assertEqual(self.db.execute("SELECT cursor FROM gate_entry_links WHERE link_id=?",(link,)).fetchone()[0],1)
+        self.events[-1]={"seq":"2","user_id":"44","opened_at":1001}
+        sync._receive(link,"100",1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM events WHERE kind='entry'").fetchone()[0],2)
+        self.assertEqual(self.db.execute("SELECT cursor FROM gate_entry_links WHERE link_id=?",(link,)).fetchone()[0],2)
+
 if __name__=="__main__":unittest.main()
