@@ -174,12 +174,23 @@ def _scan_target(value):
 
 
 def _discovery_scan(services, payload):
-    result = _need(services, "tumblr").perform("tumblr.discover", _scan_target(payload["target"]), {})
+    target = _scan_target(payload["target"])
+    # An explicit new-arrivals request must not silently return an old completed cache.
+    # Initial scans and the existing explicit continuation buttons keep their contracts.
+    store = services.get("discovery")
+    if store is not None and not target.startswith("refresh:"):
+        from tumblrkit.discovery import DiscoveryEngine
+        mode, term = DiscoveryEngine.source_spec(target)
+        if store.saved_checkpoint(mode + ":" + term) is not None:
+            target = "refresh:" + target
+    result = _need(services, "tumblr").perform("tumblr.discover", target, {})
     if not isinstance(result, dict) or result.get("verified") is not True:
         return {"verified": False, "summary": "巡回結果を確認できません。完了扱いしません。"}
     result = dict(result)
-    result["summary"] = "新着の巡回結果を取得しました。"
-    result["external"] = True
+    cached = result.get("from_cache") is True
+    result["summary"] = ("保存済みの巡回結果です。新着は取得していません。" if cached
+                         else "新着を先頭から取得しました。今回確認した範囲の結果です。")
+    result["external"] = not cached
     return result
 
 
@@ -204,10 +215,17 @@ def _discovery_checkpoint(services, payload):
                      source=source, has_checkpoint=False)
     total = (store.count_blogs(source) if mode in ("followers", "following")
              else store.count_candidates(source))
-    return _done("保存済みの巡回記録です。現在の候補: " + str(total) +
-                 "件。巡回状態: " + ("完了" if point["complete"] else "継続可能") +
-                 "。今回の新着差分は未取得です。外部へは取りに行っていません。",
-                 source=source, has_checkpoint=True, stored_total=total, **point)
+    delta = store.last_delta(source)
+    common = {"source":source, "has_checkpoint":True, "stored_total":total, **point}
+    if delta is None:
+        return _done("巡回記録はありますが、旧記録の差分は未取得です。外部へは取りに行っていません。",
+                     **common)
+    label = "初回に記録した候補" if delta["initial"] else "直近の取得で新たに記録した候補"
+    summary = label + ": " + str(delta["new_count"]) + "件。現在表示できる候補: " + str(len(delta["rows"])) + "件。"
+    summary += "投稿の新規公開数・削除数ではありません。今回の新着差分は未取得です。"
+    return _done(summary, **common, view={"kind":"records","status":"connected",
+                 "title":label,"columns":["title","type","date","thumbnail_url","url"],
+                 "rows":delta["rows"],"total":delta["new_count"],"truncated":delta["truncated"]})
 
 
 def _library_list(services, payload):

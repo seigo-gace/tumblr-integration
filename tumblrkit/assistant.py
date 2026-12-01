@@ -814,6 +814,8 @@ class Assistant:
         # Saved preview text and bounded authoring metadata must not be truncated.
         limit = 6000 if action == "publisher.06" else 2000
         response = self._pack("completed", text[:limit], external, action=action, provider="conversation")
+        if action == "discovery.01":
+            response["view"] = self._result_view("tumblr.discover", result)
         if isinstance(result.get("view"), dict) and result["view"].get("kind") in (
                 "draft_preview", "library_page", "library_viewer", "library_source",
                 "media_history", "media_download", "analytics_download", "records"): 

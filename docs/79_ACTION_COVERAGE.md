@@ -10,13 +10,13 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `account.04` | 操作権限を見る | UI `oauth_status` | Navigation only; individual action unverified |
 | `account.05` | 設定を確認する | UI `oauth_settings`, read-only existing `/oauth/status` | Source only; runtime verification pending |
 | `account.06` | 接続を解除する | UI `oauth_disconnect`, owner-confirmed `POST /oauth/disconnect` | Source only; local credential removal, remote revocation not performed |
-| `discovery.01` | 新着を巡回 | UI `discovery` | Navigation only; individual action unverified |
+| `discovery.01` | 新着を巡回 | UI `discovery` | Existing Discovery results and saved page delta; Source, runtime unverified |
 | `discovery.02` | フォロワーを確認 | Bridge `tumblr.discover` | Bridge adapter contract only |
 | `discovery.03` | フォロー先を巡回 | Bridge `tumblr.discover` | Bridge adapter contract only |
 | `discovery.04` | 新しいブログを探す | Bridge `tumblr.discover` explicit `related:tag` via existing official tagged-post reader | Source only; provider acceptance pending |
 | `discovery.05` | タグから探す | Bridge `tumblr.discover` | Bridge adapter contract only |
 | `discovery.06` | 対象を登録・解除 | UI `discovery_targets`, `GET /discovery/excluded`, `POST /discovery/include`, existing exclude | Source only; runtime verification pending |
-| `discovery.07` | 差分を見る | UI `discovery` | Navigation only; individual action unverified |
+| `discovery.07` | 差分を見る | UI `discovery` | Existing Discovery results and saved page delta; Source, runtime unverified |
 | `library.01` | 投稿一覧を見る | UI `library` | Conversation delivers saved page to existing Library panel; Source, runtime unverified |
 | `library.02` | 画像・動画を開く | UI `library` | Conversation opens existing viewer; Source, runtime unverified |
 | `library.03` | 既読にする | UI `library` | Navigation only; individual action unverified |

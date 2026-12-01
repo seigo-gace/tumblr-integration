@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS discovery_sources(
   watermark TEXT NOT NULL DEFAULT '',
   complete INTEGER NOT NULL DEFAULT 0,
   cursor_kind TEXT NOT NULL DEFAULT 'offset',
-  updated_at INTEGER NOT NULL DEFAULT 0
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  last_delta_json TEXT
 );
 CREATE TABLE IF NOT EXISTS discovery_blogs(
   name TEXT PRIMARY KEY,
@@ -94,6 +95,8 @@ class DiscoveryStore:
             db.execute("ALTER TABLE discovery_sources ADD COLUMN cursor_kind TEXT NOT NULL DEFAULT 'offset'")
             db.execute("UPDATE discovery_sources SET cursor_kind='timestamp' "
                        "WHERE source_key LIKE 'blog:%' AND cursor>100000")
+        if "last_delta_json" not in source_columns:
+            db.execute("ALTER TABLE discovery_sources ADD COLUMN last_delta_json TEXT")
         columns={row[1] for row in db.execute("PRAGMA table_info(discovery_posts)")}
         if "media_json" not in columns:
             db.execute("ALTER TABLE discovery_posts ADD COLUMN media_json TEXT NOT NULL DEFAULT '[]'")
@@ -126,6 +129,42 @@ class DiscoveryStore:
         return point if point is not None else {
             "cursor":0,"watermark":"","complete":False}
 
+    def last_delta(self, source):
+        """New source memberships from the last committed page, not provider removals.
+
+        Legacy checkpoints lack a receipt; they must not appear as zero changes.
+        Only currently visible/unblocked records can be presented.
+        """
+        with closing(self._open()) as db:
+            db.execute("BEGIN")
+            saved = db.execute("SELECT last_delta_json,updated_at FROM discovery_sources WHERE source_key=?",
+                               (source,)).fetchone()
+            if not saved or saved[0] is None:
+                return None
+            record = json.loads(saved[0])
+            ids = record["ids"]
+            rows = []
+            for ident in ids[:100]:
+                if record["kind"] == "blogs":
+                    item = db.execute("SELECT b.name,b.url FROM discovery_blogs b "
+                                      "JOIN discovery_blog_sources s ON s.name=b.name "
+                                      "WHERE s.source=? AND b.name=? AND b.blocked=0",
+                                      (source,ident)).fetchone()
+                    if item:
+                        rows.append({"title":item[0],"url":item[1],"type":"blog"})
+                else:
+                    item = db.execute("SELECT p.title,p.url,p.post_type,p.posted_at,p.thumbnail_url "
+                                      "FROM discovery_posts p JOIN discovery_post_sources s "
+                                      "ON s.candidate_id=p.candidate_id WHERE s.source=? "
+                                      "AND p.candidate_id=? AND p.state='visible' AND p.blog NOT IN "
+                                      "(SELECT name FROM discovery_blogs WHERE blocked=1)",
+                                      (source,ident)).fetchone()
+                    if item:
+                        rows.append(dict(zip(("title","url","type","date","thumbnail_url"),item)))
+            db.execute("COMMIT")
+        return {"initial":record["initial"],"new_count":len(ids),"rows":rows,
+                "observed_at":saved[1],"truncated":len(ids)>100}
+
     def blog_cursor_kind(self, source):
         with closing(self._open()) as db:
             row=db.execute("SELECT cursor_kind FROM discovery_sources WHERE source_key=?",
@@ -145,7 +184,18 @@ class DiscoveryStore:
         with closing(self._open()) as db:
             try:
                 db.execute("BEGIN IMMEDIATE")
+                initial = db.execute("SELECT 1 FROM discovery_sources WHERE source_key=?",
+                                     (source,)).fetchone() is None
+                blog_source = source.startswith(("following:", "followers:"))
+                added = []
                 for blog in blogs:
+                    if blog_source and not db.execute(
+                            "SELECT 1 FROM discovery_blog_sources WHERE name=? AND source=?",
+                            (blog["name"],source)).fetchone():
+                        blocked = db.execute("SELECT blocked FROM discovery_blogs WHERE name=?",
+                                             (blog["name"],)).fetchone()
+                        if not blocked or not blocked[0]:
+                            added.append(blog["name"])
                     db.execute("INSERT INTO discovery_blogs(name,url,source,first_seen,last_seen)"
                                " VALUES(?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET"
                                " last_seen=excluded.last_seen,url=excluded.url,source=excluded.source",
@@ -159,6 +209,10 @@ class DiscoveryStore:
                                        (post["blog"],)).fetchone()
                     if blocked and blocked[0]:
                         continue
+                    if not blog_source and not db.execute(
+                            "SELECT 1 FROM discovery_post_sources WHERE candidate_id=? AND source=?",
+                            (post["candidate_id"],source)).fetchone():
+                        added.append(post["candidate_id"])
                     db.execute("INSERT INTO discovery_posts(candidate_id,blog,post_id,source,url,title,"
                                "post_type,posted_at,thumbnail_url,text_excerpt,tags_json,media_json,note_count,first_seen,last_seen)"
                                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(candidate_id) DO UPDATE SET"
@@ -175,13 +229,16 @@ class DiscoveryStore:
                     db.execute("INSERT INTO discovery_post_sources(candidate_id,source,last_seen) VALUES(?,?,?) "
                                "ON CONFLICT(candidate_id,source) DO UPDATE SET last_seen=excluded.last_seen",
                                (post["candidate_id"],source,now))
-                db.execute("INSERT INTO discovery_sources(source_key,cursor,watermark,complete,updated_at,cursor_kind)"
-                           " VALUES(?,?,?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET"
+                delta = json.dumps({"initial":initial,"kind":"blogs" if blog_source else "posts",
+                                    "ids":list(dict.fromkeys(added))},ensure_ascii=False)
+                db.execute("INSERT INTO discovery_sources(source_key,cursor,watermark,complete,updated_at,cursor_kind,last_delta_json)"
+                           " VALUES(?,?,?,?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET"
                            " cursor=excluded.cursor,watermark=excluded.watermark,"
                            " complete=excluded.complete,updated_at=excluded.updated_at,"
+                           " last_delta_json=excluded.last_delta_json,"
                            " cursor_kind=CASE WHEN ? THEN excluded.cursor_kind ELSE discovery_sources.cursor_kind END",
                            (source,next_cursor,watermark,int(bool(complete)),now,
-                            cursor_kind or "offset",cursor_kind is not None))
+                            cursor_kind or "offset",delta,cursor_kind is not None))
                 db.execute("COMMIT")
             except Exception:
                 db.execute("ROLLBACK")

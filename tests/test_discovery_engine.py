@@ -661,6 +661,36 @@ class DiscoveryEngineTests(unittest.TestCase):
         self.assertEqual(store.read_blogs("following:following"),[])
         self.assertEqual(store.read_blogs("followers:followers"),[])
 
+    def test_last_delta_records_new_source_memberships_and_keeps_failure_evidence(self):
+        def post(ident, stamp):
+            return {"blog_name":"first","id_string":str(ident),
+                    "post_url":"https://first.tumblr.com/post/"+str(ident),
+                    "summary":"post "+str(ident),"timestamp":stamp}
+        adapter,stub=self.scanner([
+            envelope([post(1,100)]),
+            envelope([post(2,200),post(1,100)]),
+            ValueError("provider outage"),
+            envelope([post(2,200),post(1,100)]),
+        ])
+        store=DiscoveryStore(self.root/"discovery.sqlite3")
+        adapter.perform("tumblr.discover","tag:focus",{})
+        self.assertTrue(store.last_delta("tag:focus")["initial"])
+        self.assertEqual(store.last_delta("tag:focus")["new_count"],1)
+        adapter.perform("tumblr.discover","refresh:tag:focus",{})
+        delta=store.last_delta("tag:focus")
+        self.assertFalse(delta["initial"])
+        self.assertEqual(delta["new_count"],1)
+        self.assertEqual(delta["rows"][0]["url"],"https://first.tumblr.com/post/2")
+        with self.assertRaises(ValueError):
+            adapter.perform("tumblr.discover","refresh:tag:focus",{})
+        self.assertEqual(store.last_delta("tag:focus"),delta)
+        from tumblrkit.conversation_ops import perform
+        view=perform("discovery.07",{"target":"focus"},{"discovery":store})["view"]
+        self.assertEqual(view["rows"],delta["rows"])
+        self.assertEqual(len(stub.calls),3)
+        adapter.perform("tumblr.discover","refresh:tag:focus",{})
+        self.assertEqual(store.last_delta("tag:focus")["new_count"],0)
+
     def test_refresh_is_explicit_and_keeps_checkpoint_on_failure(self):
         adapter,stub=self.scanner([
             envelope({"total_users":1,"users":[{"name":"one"}]}),

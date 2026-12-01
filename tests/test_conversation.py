@@ -97,6 +97,15 @@ class ConversationTests(unittest.TestCase):
             self.assertNotIn("cursor", result)
             self.assertIn("ありません", result["summary"])
 
+    def test_new_arrivals_refreshes_a_saved_source_instead_of_claiming_cached_results(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DiscoveryStore(Path(folder) / "discovery.sqlite3")
+            store.save_page("tag:cats", [], [], 0, True)
+            probe = Probe()
+            result = perform("discovery.01", {"target":"cats"}, {"discovery":store,"tumblr":probe})
+            self.assertTrue(result["verified"])
+            self.assertEqual(probe.seen,[("tumblr.discover","refresh:tag:cats")])
+
     def test_every_official_name_selects_its_own_operation(self):
         self.assertEqual(len(FIELDS), 79)
         self.assertEqual(set(FIELDS), {item.action_id for item in CATALOG})
