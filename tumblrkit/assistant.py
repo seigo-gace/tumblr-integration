@@ -755,7 +755,9 @@ class Assistant:
                               False, recovery=True, action=action, provider="conversation")
         text = result.get("summary") if isinstance(result.get("summary"), str) else "操作を実行しました。"
         external = action in CATALOG_EXTERNAL or result.get("external") is True
-        return self._pack("completed", text[:2000], external, action=action, provider="conversation")
+        # Saved preview text and bounded authoring metadata must not be truncated.
+        limit = 6000 if action == "publisher.06" else 2000
+        return self._pack("completed", text[:limit], external, action=action, provider="conversation")
 
     def _note_blogs(self, response):
         if not self.dialog.get("follow_after"):

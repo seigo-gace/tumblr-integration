@@ -278,9 +278,20 @@ def _engagement_history(services, payload):
 
 def _preview(services, payload):
     item = _need(services, "drafts").preview(payload["draft_id"])
-    text = item.get("text", "") if isinstance(item, dict) else ""
-    return _done("下書きのプレビューです。Tumblrへは公開していません。\n" + str(text)[:400],
-                 draft_id=payload["draft_id"], published=False, tumblr_upload=False)
+    if (not isinstance(item, dict) or item.get("verified") is not True
+            or item.get("draft_id") != payload["draft_id"]
+            or not isinstance(item.get("text"), str)
+            or item.get("external_publication") is not False
+            or item.get("tumblr_upload") is not False):
+        raise ValueError("DRAFT_PREVIEW_UNVERIFIED")
+    lines = ["下書きのプレビューです。この操作では公開・アップロードしていません。",
+             item["text"]]
+    for key, label in (("attachment_ids", "画像添付"), ("media_job_ids", "動画添付"),
+                       ("tags", "タグ")):
+        values = item.get(key, [])
+        lines.append(label + ": " + ("、".join(values) if values else "なし"))
+    return {"verified": True, "summary": "\n".join(lines),
+            "draft_id": payload["draft_id"], "published": False, "tumblr_upload": False}
 
 
 def _schedule(services, payload):

@@ -91,6 +91,6 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 - Existing `tests/test_action_catalog.py` protects 79 IDs and prohibits treating disconnected actions as executed. New tests independently cover implemented owned operations; no faked provider, GATE, or Telegram response is accepted as live.
 - Exact owners, stores, dependency mapping and deployment boundaries are in [NINE_MODULE_SOURCE_MAP.md](NINE_MODULE_SOURCE_MAP.md); authoritative UX examples remain the original supplied catalog. Never replace implementation with route documentation.
 
-- `publisher.06`: original draft cards now show read-only source-text preview with status and digest via existing private draft store and authenticated endpoint; separate confirmed publishing remains required. Media/tag-complete preview is still NOT IMPLEMENTED.
+- `publisher.06`: original draft cards now show read-only source-text preview with status and digest via existing private draft store and authenticated endpoint; separate confirmed publishing remains required. Conversation preview now shows the full saved text and stored attachment/media IDs and tags. Actual image/video rendering and browser acceptance remain NOT VERIFIED.
 
 - `analytics.06`: verifies a selected saved Discovery candidate, reports only the most recent Tumblr note-count snapshot and separately this app's verified personal engagement receipts. Notes do NOT mean likes-only count, and no real-time API or invented impressions.

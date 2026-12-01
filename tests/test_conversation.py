@@ -288,6 +288,25 @@ class ConversationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     perform(action, {}, {})
 
+    def test_conversation_preview_keeps_entire_saved_text_and_authoring(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DraftStore(Path(folder) / "drafts.sqlite3")
+            body = "本文" * 990 + "末尾確認"
+            saved = store.save(body)
+            ident = saved["id"]
+            store.set_meta(ident, body, {"attachment_ids": ["image-1"],
+                                        "media_job_ids": ["video-2"], "tags": ["猫", "写真"]})
+            assistant = Assistant(providers=[], catalog_perform=lambda action, payload:
+                                  perform(action, payload, {"drafts": store}))
+            result = assistant.turn(BY_ID["publisher.06"].name + "\n下書きID: " + ident)
+            self.assertEqual(result["state"], "completed")
+            self.assertIn(body, result["text"])
+            self.assertIn("画像添付: image-1", result["text"])
+            self.assertIn("動画添付: video-2", result["text"])
+            self.assertIn("タグ: 猫、写真", result["text"])
+            self.assertFalse(result["executed"])
+            self.assertEqual(store.get(ident)["text"], body)
+
     def test_new_draft_text_is_saved_by_the_existing_store(self):
         with tempfile.TemporaryDirectory() as folder:
             store = DraftStore(Path(folder) / "drafts.sqlite3")
