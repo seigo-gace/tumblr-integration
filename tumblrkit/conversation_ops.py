@@ -630,8 +630,7 @@ for _action in (
 
 def _registered_tags(services, payload):
     tags = _need(services, "discovery").registered_tags()
-    shown = "、".join(tags) if tags else "なし"
-    return _done("登録済みタグ: " + shown + "。", tags=tags)
+    return _done("登録済みタグ: " + str(len(tags)) + "件。", tags=tags)
 
 
 def perform(action, payload, services):

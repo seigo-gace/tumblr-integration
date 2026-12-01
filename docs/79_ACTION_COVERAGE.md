@@ -94,3 +94,5 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 - `publisher.06`: original draft cards now show read-only source-text preview with status and digest via existing private draft store and authenticated endpoint; separate confirmed publishing remains required. Conversation preview now shows the full saved text and stored attachment/media IDs and tags. Both chat and draft-card preview now have source-level image/video rendering via authenticated same-origin file endpoints; actual browser playback acceptance remains NOT VERIFIED.
 
 - `analytics.06`: verifies a selected saved Discovery candidate, reports only the most recent Tumblr note-count snapshot and separately this app's verified personal engagement receipts. Notes do NOT mean likes-only count, and no real-time API or invented impressions.
+
+- Registered-tag patrol (existing discovery.01/.05 and engagement.05): all saved tag checkpoints, explicit fresh page per tag, bounded continuation without silent truncation, individual failures reported; no automatic retry or unconfirmed follow. Source; live provider unverified.

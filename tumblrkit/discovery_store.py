@@ -102,14 +102,15 @@ class DiscoveryStore:
             db.execute("ALTER TABLE discovery_posts ADD COLUMN media_json TEXT NOT NULL DEFAULT '[]'")
         return db
 
-    def registered_tags(self, limit=5):
-        """Tags the owner has already scanned, newest checkpoint first."""
-        if type(limit) is not int or not 1 <= limit <= 20:
+    def registered_tags(self, limit=None):
+        """All registered tag checkpoints, in deterministic order."""
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 20):
             raise ValueError("discovery_limit_invalid")
         with closing(self._open()) as db:
-            rows = db.execute(
-                "SELECT source_key FROM discovery_sources WHERE source_key LIKE 'tag:%' "
-                "ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
+            sql = ("SELECT source_key FROM discovery_sources WHERE source_key LIKE 'tag:%' "
+                   "ORDER BY updated_at DESC,source_key ASC")
+            rows = db.execute(sql if limit is None else sql+" LIMIT ?",
+                              () if limit is None else (limit,)).fetchall()
         tags = []
         for (key,) in rows:
             name = key[4:]
@@ -153,14 +154,14 @@ class DiscoveryStore:
                     if item:
                         rows.append({"title":item[0],"url":item[1],"type":"blog"})
                 else:
-                    item = db.execute("SELECT p.title,p.url,p.post_type,p.posted_at,p.thumbnail_url "
+                    item = db.execute("SELECT p.title,p.url,p.post_type,p.posted_at,p.thumbnail_url,p.blog,p.candidate_id "
                                       "FROM discovery_posts p JOIN discovery_post_sources s "
                                       "ON s.candidate_id=p.candidate_id WHERE s.source=? "
                                       "AND p.candidate_id=? AND p.state='visible' AND p.blog NOT IN "
                                       "(SELECT name FROM discovery_blogs WHERE blocked=1)",
                                       (source,ident)).fetchone()
                     if item:
-                        rows.append(dict(zip(("title","url","type","date","thumbnail_url"),item)))
+                        rows.append(dict(zip(("title","url","type","date","thumbnail_url","blog","candidate_id"),item)))
             db.execute("COMMIT")
         return {"initial":record["initial"],"new_count":len(ids),"rows":rows,
                 "observed_at":saved[1],"truncated":len(ids)>100}

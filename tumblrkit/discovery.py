@@ -330,6 +330,12 @@ class DiscoveryEngine:
                 "source":source,"cursor":checkpoint["cursor"],
                 "next_target":next_target,
                 "complete":checkpoint["complete"],"from_cache":from_cache}
+        if not from_cache:
+            delta=self.store.last_delta(source)
+            if delta is not None:
+                result["fresh_blogs"]=list(dict.fromkeys(
+                    row["blog"] for row in delta["rows"] if row.get("blog")))
+                result["new_count"]=delta["new_count"]
         if mode=="related":
             # Related discovery is not a second /tagged alias. Rank only
             # distinct co-occurring tags actually found in saved official

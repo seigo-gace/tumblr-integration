@@ -466,7 +466,7 @@ class Assistant:
             return self._turn(message="",goals=goals,
                              selected_action=action,selected_target=target)
         uttered = redact((message or "").strip())
-        if uttered or self.dialog.get("current") or self.dialog.get("queue") or self.dialog.get("paused"):
+        if uttered or self.dialog.get("current") or self.dialog.get("queue") or self.dialog.get("paused") or self.dialog.get("registered_active"):
             handled = self._conversation(uttered, goals)
             if handled is not None:
                 return handled
@@ -639,6 +639,13 @@ class Assistant:
                     "確認を押すまで実行しません。別の操作名を書くと、その操作に移ります。",
                     False, recovery=True, request_id=request_id)
             self.pending.clear()
+            self.dialog = blank_dialog()
+        if self.dialog.get("registered_active") and not self.dialog.get("paused"):
+            if text.strip() in ("続ける", "続けて", "続きを取得", "続行", "はい"):
+                return self._registered_batch(goals)
+            if not find_actions(text) and not registered_patrol(text):
+                return self._pack("guidance", "未巡回の登録タグが残っています。「続ける」で残りを取得します。",
+                                  False, recovery=True, provider="conversation")
             self.dialog = blank_dialog()
         patrol = registered_patrol(text)
         if patrol and not self.dialog.get("paused"):
@@ -875,21 +882,83 @@ class Assistant:
             return self._pack("failed", "登録タグを確認できませんでした（" + code + "）。巡回もフォローもしていません。",
                               False, recovery=True, provider="conversation")
         tags = listed.get("tags") if isinstance(listed, dict) else None
-        tags = [tag for tag in tags if isinstance(tag, str) and tag][:5] if isinstance(tags, list) else []
+        if not isinstance(listed, dict) or listed.get("verified") is not True or not isinstance(tags, list):
+            return self._pack("failed", "登録タグの取得結果を確認できません。巡回していません。",
+                              False, recovery=True, provider="conversation")
+        tags = list(dict.fromkeys(tag for tag in tags if isinstance(tag, str) and tag))
         if not tags:
             self.dialog["current"] = "discovery.05"
             response = self._drain(goals)
             response["text"] = ("登録済みのタグは0件です。巡回もフォローもしていません。\n"
                                 + response["text"])
             return response
-        self.dialog["tag_queue"] = tags[1:]
-        self.dialog["current"] = "discovery.05"
-        self.dialog["fields"] = {"target": tags[0]}
-        response = self._drain(goals)
-        lead = "登録済みタグ " + "、".join(tags) + " を巡回します。"
-        if follow:
-            lead += "フォローは確認してから1件ずつ実行します。"
-        response["text"] = lead + "\n" + response["text"]
+        self.dialog["tag_queue"] = tags
+        self.dialog["registered_active"] = True
+        self.dialog["registered_total"] = len(tags)
+        self.dialog["registered_ok"] = 0
+        self.dialog["registered_failed"] = []
+        return self._registered_batch(goals)
+
+    def _registered_batch(self, goals):
+        """Bound response size; preserve all unprocessed tags in the existing dialog."""
+        queue = self.dialog["tag_queue"]
+        views = []
+        texts = []
+        # Sequential official calls share the existing durable quota.
+        # No silent tag truncation, no retry of a failed request.
+        for _ in range(min(5, len(queue))):
+            tag = queue.pop(0)
+            result = self.bridge.dispatch(ActionRequest(uuid.uuid4().hex, "tumblr.discover", "refresh:tag:"+tag))
+            if result.state == "completed" and result.detail.get("from_cache") is not True:
+                self.dialog["registered_ok"] += 1
+                view = self._result_view("tumblr.discover", result.detail)
+                view["title"] = "#"+tag+" の巡回結果"
+                views.append(view)
+                if self.dialog.get("follow_after"):
+                    # Do not select follow candidates from the accumulated old cache.
+                    fresh = result.detail.get("fresh_blogs", [])
+                    if isinstance(fresh, list):
+                        found = self.dialog["follow_blogs"]
+                        for blog in fresh:
+                            if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog) and blog not in found:
+                                found.append(blog)
+                continue
+            self.dialog["registered_failed"].append(tag)
+            failure = self._from_bridge(result, "conversation")
+            texts.append("#"+tag+"："+("新着の取得を確認できません。" if result.state=="completed" else failure["text"]))
+            code = result.detail.get("error_code")
+            if result.state=="not_connected" or code in (
+                    "tumblr_rate_limited","tumblr_auth_expired","tumblr_permission_denied",
+                    "oauth_not_connected","oauth_refresh_unavailable","oauth_token_permissions"):
+                break
+        total = self.dialog["registered_total"]
+        ok = self.dialog["registered_ok"]
+        failed = self.dialog["registered_failed"]
+        summary = "登録タグ "+str(total)+"件：取得確認 "+str(ok)+"件、失敗 "+str(len(failed))+"件、未巡回 "+str(len(queue))+"件。"
+        if texts:
+            summary += "\n"+"\n".join(texts)
+        if queue:
+            response = self._pack("guidance",summary+"\n「続ける」で未巡回分を取得します。失敗分は自動再試行しません。",
+                                  False,recovery=True,provider="conversation")
+        else:
+            self.dialog["registered_active"] = False
+            follow = self.dialog.get("follow_after")
+            self.dialog["follow_after"] = False
+            blogs = self.dialog.get("follow_blogs", [])
+            if follow and blogs:
+                self.dialog["follow_queue"] = blogs[1:]
+                self.dialog["current"] = "engagement.05"
+                self.dialog["fields"] = {"target":blogs[0]}
+                response = self._drain(goals)
+                summary += "\n新規記録から選んだフォロー候補 "+str(len(blogs))+"件。1件ずつ確認します。"
+                response["text"] = summary+"\n"+response["text"]
+            else:
+                if follow:
+                    summary += "\n新規記録にフォロー候補はありません。"
+                response = self._pack("failed" if failed else "completed",summary,
+                                      bool(ok) and not failed,recovery=bool(failed),provider="conversation")
+        if views:
+            response["views"] = views + response.get("views", [])
         return response
 
     def _after_dialog(self, response, goals):

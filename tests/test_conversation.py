@@ -266,7 +266,7 @@ class ConversationTests(unittest.TestCase):
 
         def perform(self, action, target, payload):
             self.seen.append((action, target))
-            return {"verified": True, "rows": [{
+            return {"verified": True, "fresh_blogs":["demo"], "rows": [{
                 "blog": "demo", "title": "demo", "type": "blog", "date": "",
                 "thumbnail_url": "", "url": "https://demo.tumblr.com",
             }]}
@@ -276,10 +276,49 @@ class ConversationTests(unittest.TestCase):
             bridge=Bridge({"tumblr": probe, "engagement": probe}),
             providers=[], catalog_perform=catalog_perform)
         result = assistant.turn("登録されている#を巡回してフォロしてこい")
-        self.assertEqual(probe.seen, [("tumblr.discover", "tag:cats")])
+        self.assertEqual(probe.seen, [("tumblr.discover", "refresh:tag:cats")])
         self.assertEqual(result["state"], "confirmation_required")
         self.assertIn("フォロー", result["text"])
         self.assertFalse(result["executed"])
+
+    def test_registered_patrol_continues_all_tags_and_reports_individual_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store=DiscoveryStore(Path(folder)/"discovery.sqlite3")
+            tags=["tag"+str(i) for i in range(12)]
+            for tag in tags:
+                store.save_page("tag:"+tag,[],[],0,True)
+            self.assertEqual(set(store.registered_tags()),set(tags))
+            probe=Probe()
+            def scan(action,target,payload):
+                probe.seen.append((action,target))
+                if target=="refresh:tag:tag1":
+                    raise ValueError("discovery_page_post_unverified")
+                return {"verified":True,"rows":[],"fresh_blogs":[]}
+            probe.perform=scan
+            assistant=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+                catalog_perform=lambda action,payload:perform(action,payload,{"discovery":store}))
+            result=assistant.turn("登録タグを巡回して",session_id="owner")
+            self.assertEqual(result["state"],"input_required")
+            self.assertEqual(len(probe.seen),5)
+            while result["state"]=="input_required":
+                result=assistant.turn("続ける",session_id="owner",request_id=result["request_id"])
+            self.assertEqual(result["state"],"failed")
+            self.assertIn("取得確認 11件、失敗 1件、未巡回 0件",result["text"])
+            self.assertEqual(len(probe.seen),12)
+            self.assertEqual(set(target for _,target in probe.seen),{"refresh:tag:"+tag for tag in tags})
+
+    def test_registered_patrol_rate_limit_stops_current_batch(self):
+        probe=Probe()
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            raise ValueError("tumblr_rate_limited")
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["a","b","c"]})
+        result=assistant.turn("登録タグを巡回して",session_id="owner")
+        self.assertEqual(result["state"],"input_required")
+        self.assertEqual(len(probe.seen),1)
+        self.assertIn("未巡回 2件",result["text"])
 
     def test_delete_by_its_official_name_asks_instead_of_refusing(self):
         result = Assistant(providers=[]).turn("投稿を削除")
