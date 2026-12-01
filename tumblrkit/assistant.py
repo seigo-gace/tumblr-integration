@@ -1189,7 +1189,7 @@ class Assistant:
                     if authoring.get("attachment_ids") or authoring.get("media_job_ids"):
                         text+="\n既存の添付 "+str(intent.get("current_media_count",0))+"件を以下の保存済み添付に差し替えます。公開する権利を確認してください。"
                         edit_view={"kind":"draft_preview","status":"connected","title":"変更後の添付",
-                                   "data":authoring}
+                                   **authoring}
                     elif intent.get("current_media_count"):
                         text+="\n既存添付は保持します。"
                     if authoring.get("tags"):

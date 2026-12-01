@@ -218,6 +218,16 @@
           const link=document.createElement("a");
           link.href="/media/file/"+job.id;link.textContent=(job.output_name||"").endsWith(".mp4")?"MP4を保存":"画像を保存";
           line.appendChild(link);
+          const choose=document.createElement("button");
+          choose.type="button";choose.textContent="修正案へ添付";
+          choose.addEventListener("click",function(){
+            if(!editingPublishedSourceId){display("先に下書き一覧から公開済み投稿の編集を選んでください。","system");return;}
+            if(pendingRevisionJobs.some(item=>item.id===job.id))return;
+            if(pendingRevisionJobs.length+pendingFiles.length>=5){display("添付は合計5件までです。","system");return;}
+            pendingRevisionJobs.push({id:job.id,name:job.output_name||job.candidate_id});
+            refreshAttachmentList();
+          });
+          if(editingPublishedSourceId)line.appendChild(choose);
         }
         section.appendChild(line);
       }
@@ -598,6 +608,9 @@
   const attachmentList=document.getElementById("attachment-list");
   const sendButton=document.getElementById("send");
   const pendingFiles=[];
+  const pendingRevisionJobs=[];
+  const revisionUploads=new Map();
+  let revisionStage=null;
   let sending=false;
   function refreshAttachmentList(){
     attachmentList.replaceChildren();
@@ -626,12 +639,20 @@
       chip.append(title,remove);
       attachmentList.appendChild(chip);
     });
+    pendingRevisionJobs.forEach(function(job,index){
+      const chip=document.createElement("div");chip.className="attachment-chip";
+      const title=document.createElement("span");title.textContent=job.name;
+      const remove=document.createElement("button");remove.type="button";remove.textContent="×";
+      remove.setAttribute("aria-label",job.name+"を添付から外す");
+      remove.addEventListener("click",function(){pendingRevisionJobs.splice(index,1);refreshAttachmentList();});
+      chip.append(title,remove);attachmentList.appendChild(chip);
+    });
     instruction.required=selectedGoals.size===0 && pendingFiles.length===0;
   }
   attachmentPicker.addEventListener("change",function(){
     const chosen=Array.from(attachmentPicker.files||[]);
     for(const file of chosen){
-      if(pendingFiles.length>=5){display("添付は一度に5件までです。","system");break;}
+      if(pendingFiles.length+pendingRevisionJobs.length>=5){display("添付は一度に5件までです。","system");break;}
       if(file.size===0||file.size>8*1024*1024){
         display(file.name+"：添付できるサイズは1件8MBまでです。","system");
         continue;
@@ -747,7 +768,17 @@
       const element=document.createElement(video?"video":"img");
       const error=document.createElement("p");
       error.hidden=true;error.textContent="保存済みファイルを表示できませんでした。";
-      element.addEventListener("error",function(){error.hidden=false;element.hidden=true;});
+      element.addEventListener("error",function(){
+        element.hidden=true;
+        if(video){
+          // MediaSave jobs may also contain images. Reuse the authenticated
+          // file endpoint; do not assume every saved job is a video.
+          const image=document.createElement("img");
+          image.alt="保存済み画像";image.loading="lazy";
+          image.addEventListener("error",function(){error.hidden=false;image.hidden=true;});
+          image.src=element.src;row.appendChild(image);
+        }else error.hidden=false;
+      },{once:true});
       if(video){
         element.controls=true;element.preload="none";element.setAttribute("playsinline","");
       }else{
@@ -1329,6 +1360,9 @@
     editingDraftId=null;
     editingOriginalText="";
     editingPublishedSourceId=null;
+    revisionStage=null;
+    revisionUploads.clear();
+    if(pendingRevisionJobs.length){pendingRevisionJobs.splice(0);refreshAttachmentList();}
     saveDraft.textContent="入力を保存";
   }
   function draftNotice(text){
@@ -1468,7 +1502,8 @@
             instruction.value=draft.current_text||draft.text;
             saveDraft.textContent="修正案を保存して確認";
             display("公開済み投稿の修正案を入力してください。"
-              +"保存後、編集前後の全文を確認してからTumblrに反映します。","system");
+              +"画像は添付欄から、保存済みメディアは保存履歴から選択できます。"
+              +"添付を選ばなければ既存添付は保持します。保存後に変更内容を確認します。","system");
           }else{
             instruction.value=draft.text;
             if(draft.locked===true){
@@ -1710,29 +1745,72 @@
       draftNotice("下書き一覧を取得できません。未認証、または保存先に接続できません。");
     }).finally(function(){draftBusy=false;showDrafts.disabled=false;});
   }
+  async function savePublishedRevision(source,value){
+    const files=pendingFiles.slice();
+    const jobs=pendingRevisionJobs.map(job=>job.id);
+    if(files.length+jobs.length>5||files.some(file=>!file.type.startsWith("image/")))
+      throw new Error("revision_media_invalid");
+    // Reuse the same local revision after an attachment failure. If the
+    // owner removed all files after an uncertain bind, start an empty revision
+    // rather than accidentally retaining the old selection.
+    const refs=files.length+jobs.length;
+    if(!revisionStage||revisionStage.source!==source||(!refs&&revisionStage.bindAttempt)){
+      const saved=await draftRequest("/drafts","POST",{text:value});
+      if(!saved||!(/^[0-9a-f]{32}$/).test(saved.id))throw new Error("revision_save_unverified");
+      revisionStage={source:source,id:saved.id,text:saved.text,bindAttempt:false};
+    }else if(revisionStage.text!==value){
+      const saved=await draftRequest("/drafts/"+revisionStage.id,"PUT",
+        {text:value,expected_text:revisionStage.text});
+      if(!saved||saved.id!==revisionStage.id)throw new Error("revision_save_unverified");
+      revisionStage.text=saved.text;
+    }
+    const imageIds=[];
+    for(const file of files){
+      let record=revisionUploads.get(file);
+      if(!record){record=await uploadAttachment(file);revisionUploads.set(file,record);}
+      if(!record||!(/^[0-9a-f]{32}$/).test(record.id)||!String(record.media_type).startsWith("image/"))
+        throw new Error("revision_media_invalid");
+      imageIds.push(record.id);
+    }
+    if(refs){
+      revisionStage.bindAttempt=true;
+      const result=await draftRequest("/catalog-operations","POST",{action:"publisher.04",
+        draft_id:revisionStage.id,attachment_ids:imageIds,media_job_ids:jobs});
+      if(result.verified!==true||result.draft_id!==revisionStage.id||result.published!==false||
+         result.tumblr_upload!==false)throw new Error("revision_bind_unverified");
+    }
+    return revisionStage.id;
+  }
   saveDraft.addEventListener("click",function(){
     const value=instruction.value.trim();
     if(!value){draftNotice("保存する文章を入力してください。");return;}
-    if(draftBusy)return;
+    if(draftBusy||assistantBusy||sending||saveDraft.disabled)return;
     saveDraft.disabled=true;
-    const wasEditing=Boolean(editingDraftId);
     const sourcePost=editingPublishedSourceId;
+    if(sourcePost){
+      sending=true;sendButton.disabled=true;
+      savePublishedRevision(sourcePost,value).then(async function(revision){
+        if(editingPublishedSourceId!==sourcePost){
+          display("修正案を保存しました。編集対象が変わったためTumblrへは送信していません。","system");
+          return;
+        }
+        pendingFiles.splice(0);resetDraftEdit();refreshAttachmentList();draftOffset=0;
+        display("修正案を保存しました。変更内容を確認してください。","system");
+        await post({selected_action:"tumblr.edit_post",selected_target:sourcePost+":"+revision},true);
+        await refreshDrafts();
+      }).catch(function(){
+        display("修正案または添付の保存を確認できませんでした。入力と選択を保持しています。Tumblrへは送信していません。","system");
+      }).finally(function(){sending=false;sendButton.disabled=false;saveDraft.disabled=false;});
+      return;
+    }
+    const wasEditing=Boolean(editingDraftId);
     const path=wasEditing?"/drafts/"+encodeURIComponent(editingDraftId):"/drafts";
     const method=wasEditing?"PUT":"POST";
     const payload=wasEditing?{text:value,expected_text:editingOriginalText}:{text:value};
     draftRequest(path,method,payload).then(function(saved){
       if(!wasEditing)draftOffset=0;
       resetDraftEdit();
-      if(sourcePost){
-        if(!saved||typeof saved.id!=="string"){
-          display("修正案を保存できたか確認できません。Tumblrへは送信しません。","system");
-          return refreshDrafts();
-        }
-        display("修正案を保存しました。現在の公開投稿との差分を確認してください。","system");
-        return post({selected_action:"tumblr.edit_post",
-                     selected_target:sourcePost+":"+saved.id}).then(refreshDrafts);
-      }
-      display(wasEditing
+            display(wasEditing
         ?"元の下書きを更新しました。Tumblrへは送信していません。"
         :"新しい下書きを保存しました。Tumblrへは送信していません。","system");
       return refreshDrafts();

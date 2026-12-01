@@ -239,6 +239,43 @@ class ConversationFollowupTests(unittest.TestCase):
 
 
 class BrowserRetryTests(unittest.TestCase):
+    def test_browser_revision_save_binds_selected_files_before_confirmation(self):
+        import subprocess
+        script = r"""
+const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
+const source=fs.readFileSync(process.argv[1],"utf8");
+const start=source.indexOf("  async function savePublishedRevision(");
+const end=source.indexOf("  saveDraft.addEventListener",start);
+assert.ok(start>=0&&end>start);
+const file={type:"image/png"}, calls=[];
+let fail=true;
+const ctx=vm.createContext({
+  pendingFiles:[file],pendingRevisionJobs:[{id:"2".repeat(32)}],
+  revisionStage:null,revisionUploads:new Map(),
+  async draftRequest(path,method,data){
+    calls.push([path,method,data]);
+    if(path==="/drafts")return {id:"3".repeat(32),text:data.text};
+    if(fail){fail=false;throw Error("local attach failed");}
+    return {verified:true,draft_id:data.draft_id,published:false,tumblr_upload:false};
+  },
+  async uploadAttachment(){calls.push(["upload"]);return {id:"1".repeat(32),media_type:"image/png"};}
+});
+vm.runInContext(source.slice(start,end),ctx);
+(async()=>{
+  await assert.rejects(ctx.savePublishedRevision("4".repeat(32),"修正"));
+  assert.equal(await ctx.savePublishedRevision("4".repeat(32),"修正"),"3".repeat(32));
+  assert.equal(calls.filter(x=>x[0]==="/drafts").length,1);
+  assert.equal(calls.filter(x=>x[0]==="upload").length,1);
+  assert.equal(calls.filter(x=>x[0]==="/catalog-operations").length,2);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1)[2])),{
+    action:"publisher.04",draft_id:"3".repeat(32),
+    attachment_ids:["1".repeat(32)],media_job_ids:["2".repeat(32)]});
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        result=subprocess.run(["node","-e",script,str(APP/"app.js")],
+                              capture_output=True,text=True,timeout=20)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
     def test_actual_browser_send_and_retry_handlers(self):
         import subprocess
 

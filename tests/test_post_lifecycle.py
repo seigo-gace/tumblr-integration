@@ -183,6 +183,7 @@ class PublishedLifecycleTests(unittest.TestCase):
         target=self.source["id"]+":"+revision["id"]
         proposal=self._propose("tumblr.edit_post",target)
         self.assertIn("差し替え",proposal["text"])
+        self.assertEqual(proposal["view"]["attachment_ids"],["1"*32])
         result=self.assistant.turn(confirm=True,request_id=proposal["request_id"])
         self.assertEqual(result["state"],"completed",result)
         self.assertEqual(len([x for x in self.fake.calls if x[0]=="edit"]),1)

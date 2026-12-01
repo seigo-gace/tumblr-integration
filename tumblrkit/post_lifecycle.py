@@ -198,6 +198,11 @@ class PublishedPostLifecycle:
                 (key,)).fetchone()
             if row is None:
                 raise ValueError("tumblr_post_receipt_missing")
+            if row[0]=="verified":
+                # Concurrent reconciliation of an old receipt must not
+                # overwrite the signature of a newer verified revision.
+                db.commit()
+                return
             if state=="verified" and signature is not None:
                 db.execute("UPDATE tumblr_publish_receipts SET media_signature=? WHERE draft_id=?",
                     (json.dumps(signature,ensure_ascii=False,sort_keys=True),row[1]))
@@ -245,6 +250,7 @@ class PublishedPostLifecycle:
         else:
             matches=(actual["tags"]==spec["tags"] and
                      ([asset[0] for asset in actual["assets"]]==spec["kinds"]
+                      and actual["assets"]!=expected_signature["assets"]
                       if spec["replace"] else actual["assets"]==expected_signature["assets"]))
         if not matches:
             raise ValueError("tumblr_post_readback_unverified")
