@@ -28,6 +28,7 @@ SAMPLES = {
     "winners": "当選人数: 1",
     "claim_seconds": "受取秒数: 86400",
     "gate_topic_id": "GATE話題: なし",
+    "entry_mode": "応募条件: 既存会員も対象",
     "event_id": "通知ID: event-1",
     "referrer_id": "紹介者: user-1",
     "source_post_id": "投稿ID: post-1",
