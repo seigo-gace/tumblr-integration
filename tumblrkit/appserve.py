@@ -1605,6 +1605,17 @@ class AppServer:
                 except (sqlite3.Error,OSError,ValueError):
                     # The persistent schedule remains visible for reconciliation.
                     pass
+                # Existing timer, bounded private owner traffic only for registered links.
+                try:
+                    from tumblrkit.gate_entry_runtime import GateEntry
+                    from contextlib import closing
+                    from tumblrkit.core import connect
+                    telegram=self.httpd.assistant.bridge.adapters.get("telegram")
+                    if callable(getattr(telegram,"entry_events",None)):
+                        with closing(connect(str(self.httpd.draft_store.path))) as db:
+                            GateEntry(db,telegram).sync_once()
+                except (sqlite3.Error,OSError,ValueError):
+                    pass
         self.scheduler_thread=threading.Thread(target=process_schedules,daemon=True)
         self.scheduler_thread.start()
 

@@ -55,17 +55,22 @@ def perform(action, payload, *, drafts, discovery=None, engagement=None,
             raise ValueError("engagement_not_connected")
         return engagement.undo(payload["engagement_action"], payload["target"])
     if action == "campaign.02" and keys == {"campaign_id"}:
-        return _campaign_copy(campaign_db, drafts, payload["campaign_id"], author=author)
+        return _campaign_copy(campaign_db, drafts, payload["campaign_id"], author=author, telegram=telegram)
     if action == "campaign.08" and keys == {"campaign_id", "event_id"}:
         return _notify(campaign_db, telegram, payload["campaign_id"], payload["event_id"])
     if action == "referral.02" and keys == {"campaign_id", "referrer_id"}:
-        return _share_text(campaign_db, drafts, payload["campaign_id"], payload["referrer_id"], author=author)
+        return _share_text(campaign_db, drafts, payload["campaign_id"], payload["referrer_id"], author=author, telegram=telegram)
     if action == "referral.03" and keys == {"campaign_id", "source_post_id"}:
-        return _share_link(campaign_db, payload["campaign_id"], payload["source_post_id"])
+        return _share_link(campaign_db, payload["campaign_id"], payload["source_post_id"], telegram=telegram)
     if action == "referral.03" and keys == {"campaign_id", "source_post_id", "destination", "confirmed"}:
         return _share_send(campaign_db, telegram, payload)
-    if action == "referral.04" and keys == {"campaign_id", "name"}:
-        return _configure_referral(campaign_db, payload["campaign_id"], payload["name"])
+    if action == "referral.04" and keys in ({"campaign_id","name"},{"campaign_id","name","gate_topic_id"}):
+        result=_configure_referral(campaign_db,payload["campaign_id"],payload["name"])
+        if payload.get("gate_topic_id"):
+            from tumblrkit.gate_entry_runtime import bind_referral_topic
+            bind_referral_topic(campaign_db,telegram,payload["campaign_id"],payload["gate_topic_id"])
+            result["gate_topic_id"]=payload["gate_topic_id"]
+        return result
     if action == "analytics.09" and keys == set():
         return _inflow(analytics, "telegram")
     if action == "analytics.10" and keys == set():
@@ -154,7 +159,7 @@ def _author_intro(author, kind, context):
     return text + "\n\n", "ai"
 
 
-def _campaign_copy(db, drafts, campaign_id, *, author=None):
+def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
     from tumblrkit.campaign_runtime import CampaignContest
     owner = CampaignContest(db)
     match = [row for row in owner.list_campaigns() if row["campaign_id"] == campaign_id]
@@ -167,24 +172,26 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None):
             f"受取期限: {row['claim_seconds']}秒\n"
             "この文面は保存済みの企画条件から作成した下書きです。"
             "公開と当選通知は別の操作です。")
+    from tumblrkit.gate_entry_runtime import GateEntry
+    public=GateEntry(db,telegram).prepare(campaign_id,"campaign-entry")
+    if public["public_url"]:
+        text+="\n応募はこちら："+public["public_url"]
+    else:
+        text+="\n応募URLはGATE未接続のため未発行です。"
     saved = drafts.save(text)
     drafts.set_meta(saved["id"], saved["text"],
                     {"catalog": "campaign.02", "campaign_id": campaign_id, "authoring":authoring})
     return {"verified": True, "draft_id": saved["id"], "text": saved["text"],
-            "authoring":authoring,"published": False, "notified": False}
+            "authoring":authoring,"published": False, "notified": False,
+            "public_url":public["public_url"]}
 
 
 def _notify(db, telegram, campaign_id, event_id):
-    from tumblrkit.campaign_runtime import CampaignContest
-    owner = CampaignContest(db)
-    if not any(item["event_id"] == event_id for item in owner.pending_notifications(campaign_id)):
-        raise ValueError("campaign_notification_not_pending")
-    # The current Telegram owner exposes public announcement delivery only.
-    # Do not reveal an applicant or consume a DM outbox event via that route.
-    raise ValueError("campaign_messenger_not_connected")
+    from tumblrkit.gate_entry_runtime import deliver_notice
+    return deliver_notice(db,telegram,campaign_id,event_id)
 
 
-def _share_text(db, drafts, campaign_id, referrer_id, *, author=None):
+def _share_text(db, drafts, campaign_id, referrer_id, *, author=None, telegram=None):
     from tumblrkit.referral_runtime import ReferralManager
     # Do not send referral identifiers or codes to the AI. If generation fails,
     # do not create a code or draft as a side effect.
@@ -192,30 +199,43 @@ def _share_text(db, drafts, campaign_id, referrer_id, *, author=None):
     issued = ReferralManager(db).issue(campaign_id, referrer_id)
     text = (intro + f"紹介コード: {issued['referral_code']}\n"
             f"キャンペーン: {issued['campaign_id']}\n"
-            "このコードは紹介台帳に保存済みです。公開URLは含めていません。")
+            "このコードは紹介台帳に保存済みです。")
+    from tumblrkit.gate_entry_runtime import GateEntry
+    public=GateEntry(db,telegram).prepare(campaign_id,"referral:"+issued["referral_code"],
+                                        referral_code=issued["referral_code"])
+    text+=("\n紹介はこちら："+public["public_url"] if public["public_url"] else "\n公開URLは未発行です。")
     saved = drafts.save(text)
     drafts.set_meta(saved["id"], saved["text"],
                     {"catalog": "referral.02", "campaign_id": campaign_id,
                      "referrer_id": referrer_id, "authoring":authoring})
     return {"verified": True, "draft_id": saved["id"], "text": saved["text"],
-            "authoring":authoring,"referral_code": issued["referral_code"], "public_url": None,
+            "authoring":authoring,"referral_code": issued["referral_code"], "public_url": public["public_url"],
             "published": False}
 
 
-def _share_link(db, campaign_id, source_post_id):
-    link_id = CoreLinkStore(db).create(campaign_id, source_post_id)
-    text = (f"紹介リンク参照: {link_id}\nキャンペーン: {campaign_id}\n"
-            "この値は台帳上の参照です。公開URLではなく、まだ共有していません。")
-    return {"verified": True, "link_id": link_id, "text": text,
-            "shared": False, "public_url": None}
+def _share_link(db, campaign_id, source_post_id, *, telegram=None):
+    from tumblrkit.gate_entry_runtime import GateEntry
+    prepared=GateEntry(db,telegram).prepare(campaign_id,source_post_id)
+    url=prepared["public_url"]
+    return {"verified":True,"link_id":prepared["link_id"],
+            "text":("紹介・参加リンク："+url if url else "紹介リンク参照: "+prepared["link_id"]+"。公開URLは未発行です。"),
+            "shared":False,"public_url":url}
 
 
 def _share_send(db, telegram, payload):
     if payload.get("confirmed") is not True:
         raise ValueError("referral_share_confirmation_required")
-    # An opaque ledger ID is not a usable public entry URL.
-    # Preserve prepared references; no external write or new reservation.
-    raise ValueError("referral_share_not_connected")
+    if telegram is None or not hasattr(telegram,"perform"):
+        raise ValueError("referral_share_not_connected")
+    prepared=_share_link(db,payload["campaign_id"],payload["source_post_id"],telegram=telegram)
+    if not prepared["public_url"]:
+        raise ValueError("referral_share_not_connected")
+    destination=payload["destination"]
+    result=telegram.perform("telegram.publish_announcement",destination,
+        {"text":prepared["text"],"operation_key":prepared["link_id"]})
+    verified=isinstance(result,dict) and result.get("verified") is True
+    return {**prepared,"verified":verified,"shared":verified,
+            "reference":result.get("reference") if isinstance(result,dict) else None}
 
 
 def _configure_referral(db, campaign_id, name):

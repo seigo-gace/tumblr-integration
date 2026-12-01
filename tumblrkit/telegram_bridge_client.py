@@ -38,6 +38,28 @@ class LocalTelegramOwner:
                 raise ValueError("telegram_owner_unavailable")
             return json.load(response)
 
+    def campaign_capabilities(self, topic):
+        result=self.transport({"action":"campaign_capabilities","destination":topic})
+        return (isinstance(result,dict) and result.get("verified") is True
+                and result.get("contract")=="tumblr-gate-v1")
+
+    def prepare_entry(self,topic,link):
+        return self.transport({"action":"entry_link","destination":topic,"link_id":link})
+
+    def entry_events(self,topic,link,after):
+        return self.transport({"action":"entry_events","destination":topic,
+                               "link_id":link,"after":str(after)})
+
+    def winner_dm(self,topic,user,event,text):
+        return self.transport({"action":"winner_dm","destination":topic,
+                               "user_id":user,"operation_key":event,"text":text})
+
+    def winner_readback(self,topic,user,event,reference=None):
+        payload={"action":"winner_readback","destination":topic,"user_id":user,"operation_key":event}
+        if reference is not None:
+            payload["message_id"]=reference
+        return self.transport(payload)
+
     def preview_cm(self, destination, operation_key=None):
         """Read-only preview of CM selection; never advance the cursor."""
         if self.cm_store_path is None:

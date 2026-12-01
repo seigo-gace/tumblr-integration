@@ -47,7 +47,7 @@ FIELDS = {
     "referral.01": ("campaign_id", "referrer_id"),
     "referral.02": ("campaign_id", "referrer_id"),
     "referral.03": ("campaign_id", "source_post_id", "destination"),
-    "referral.04": ("campaign_id", "name"),
+    "referral.04": ("campaign_id", "name", "gate_topic_id"),
     "referral.05": ("campaign_id", "member_id"),
     "referral.06": ("campaign_id", "threshold", "reward"),
     "referral.07": ("campaign_id",), "referral.08": ("campaign_id",),

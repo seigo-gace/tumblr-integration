@@ -452,8 +452,12 @@ def _referrals(services):
 
 def _referral_issue(services, payload):
     result = _referrals(services).issue(payload["campaign_id"], payload["referrer_id"])
-    return _done("紹介コードを台帳に発行しました。公開URLは作っていません。コード: " +
-                 str(result.get("referral_code", "")) + "。", public_url=None)
+    from tumblrkit.gate_entry_runtime import GateEntry
+    code=result["referral_code"]
+    public=GateEntry(_need(services,"campaign_db"),services.get("telegram")).prepare(
+        payload["campaign_id"],"referral:"+code,referral_code=code)
+    return _done("紹介コード: "+code+"。"+("\n紹介リンク: "+public["public_url"] if public["public_url"]
+        else " 公開URLは未発行です。"),public_url=public["public_url"])
 
 
 def _referral_member(services, payload):

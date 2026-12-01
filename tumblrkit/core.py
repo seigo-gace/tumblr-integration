@@ -33,6 +33,29 @@ CREATE TABLE IF NOT EXISTS campaign_links (
  UNIQUE(campaign_id,source_post_id),
  FOREIGN KEY(campaign_id) REFERENCES campaigns(id)
 );
+CREATE TABLE IF NOT EXISTS referral_gate_topics (
+ campaign_id TEXT PRIMARY KEY REFERENCES campaigns(id),
+ posting_topic_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gate_entry_links (
+ link_id TEXT PRIMARY KEY REFERENCES campaign_links(link_id),
+ posting_topic_id TEXT NOT NULL,
+ referral_code TEXT,
+ public_url TEXT NOT NULL,
+ cursor INTEGER NOT NULL DEFAULT 0,
+ last_polled INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS gate_entry_inbox (
+ link_id TEXT NOT NULL REFERENCES gate_entry_links(link_id),
+ event_seq INTEGER NOT NULL,
+ user_id TEXT NOT NULL,
+ opened_at INTEGER NOT NULL,
+ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','verified','rejected')),
+ checked_at INTEGER NOT NULL DEFAULT 0,
+ reason TEXT,
+ PRIMARY KEY(link_id,event_seq),
+ UNIQUE(link_id,user_id)
+);
 CREATE TABLE IF NOT EXISTS referrals (
  campaign_id TEXT NOT NULL, referrer_id TEXT NOT NULL,
  code TEXT NOT NULL UNIQUE,

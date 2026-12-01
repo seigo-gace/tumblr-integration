@@ -78,7 +78,7 @@ CATALOG_FIELDS = {
         frozenset({"campaign_id", "source_post_id"}),
         frozenset({"campaign_id", "source_post_id", "destination", "confirmed"}),
     ),
-    "referral.04": (frozenset({"campaign_id", "name"}),),
+    "referral.04": (frozenset({"campaign_id", "name"}),frozenset({"campaign_id","name","gate_topic_id"})),
     "analytics.09": (frozenset(),),
     "analytics.10": (frozenset(),),
 }

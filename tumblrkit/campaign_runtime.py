@@ -94,15 +94,14 @@ class GateEligibility:
                 or not 1<=len(telegram_user_id)<=13
                 or telegram_user_id[0]=="0"):
             return False
-        row=self.db.execute(
-            "SELECT posting_topic_id FROM campaign_gate_topics WHERE campaign_id=?",
-            (campaign_id,)).fetchone()
-        if not row:
+        from tumblrkit.gate_entry_runtime import campaign_topic
+        topic=campaign_topic(self.db,campaign_id)
+        if not topic:
             return False
         try:
             result=self.telegram_owner.perform(
                 "telegram.check_membership",
-                row[0]+":"+telegram_user_id,{})
+                topic+":"+telegram_user_id,{})
         except (OSError,ValueError,TypeError,PermissionError):
             return False
         return isinstance(result,dict) and result.get("verified") is True
@@ -574,8 +573,16 @@ class CampaignContest:
         if state not in ("sending","needs_reconcile"):
             raise ValueError("campaign_notification_not_reconcilable")
         if not isinstance(reference,str) or not reference:
-            return {"event_id":event_id,"state":"needs_reconcile",
-                    "message_ref":None}
+            lookup=getattr(messenger,"lookup",None)
+            try:
+                reference=lookup(event_id) if callable(lookup) else None
+            except Exception:
+                reference=None
+            if not isinstance(reference,str) or not reference:
+                return {"event_id":event_id,"state":"needs_reconcile","message_ref":None}
+            with self.db:
+                self.db.execute("UPDATE campaign_notifications SET message_ref=? WHERE event_id=? "
+                    "AND state IN ('sending','needs_reconcile') AND message_ref IS NULL",(reference,event_id))
         try:
             confirmed=messenger.readback(event_id,reference) is True
         except Exception:
