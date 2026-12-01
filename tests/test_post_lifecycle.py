@@ -129,6 +129,36 @@ class PublishedLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"DRAFT_PUBLISH_LOCKED"):
             self.store.delete(revision["id"])
 
+    def test_rich_post_text_edit_and_delete_retain_verified_media(self):
+        from types import SimpleNamespace
+        from copy import deepcopy
+        source=self.store.save("画像と動画の投稿")
+        self.store.set_meta(source["id"],source["text"],
+                            {"attachment_ids":["1"*32],"tags":["募集"]})
+        self.publisher.attachments=SimpleNamespace(get=lambda ident:
+            {"media_type":"image/png","data":b"image"})
+        asset={"type":"image","media":[{"url":"https://64.media.tumblr.com/image.png","type":"image/png"}]}
+        self.fake.post_media=lambda path,bearer,body,files,budget:self.fake.post_json(path,bearer,body,budget)
+        get=self.fake.get
+        def rich_get(path,bearer):
+            result=get(path,bearer)
+            result["response"]["content"].append(deepcopy(asset))
+            result["response"]["tags"]=["募集"]
+            return result
+        self.fake.get=rich_get
+        self.assertTrue(self.publisher.perform("tumblr.publish_draft",source["id"],{})["verified"])
+        revision=self.store.save("本文のみ編集")
+        target=source["id"]+":"+revision["id"]
+        proposal=self._propose("tumblr.edit_post",target)
+        result=self.assistant.turn(confirm=True,request_id=proposal["request_id"])
+        self.assertEqual(result["state"],"completed",result)
+        sent=[body for action,body in self.fake.calls if action=="edit"][-1]
+        self.assertEqual(sent["content"][1],asset)
+        self.assertEqual(sent["tags"],"募集")
+        proposal=self._propose("tumblr.delete_post",source["id"])
+        result=self.assistant.turn(confirm=True,request_id=proposal["request_id"])
+        self.assertEqual(result["state"],"completed",result)
+
     def test_multiple_owner_approved_revisions_never_create_new_post(self):
         first,_=self._edit("一回目の修正")
         req=self._propose("tumblr.edit_post",first)

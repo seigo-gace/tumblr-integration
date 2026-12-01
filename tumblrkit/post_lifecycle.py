@@ -11,7 +11,7 @@ import re
 import time
 from contextlib import closing
 
-from tumblrkit.publisher_runtime import POST_ID, PUBLISH_SCHEMA
+from tumblrkit.publisher_runtime import POST_ID, PublisherAdapter
 
 HEX32 = re.compile(r"[a-f0-9]{32}\Z")
 LIFECYCLE_SCHEMA = """
@@ -55,17 +55,16 @@ class PublishedPostLifecycle:
 
     @staticmethod
     def _schema(db):
-        db.execute(PUBLISH_SCHEMA)
+        PublisherAdapter.ensure_schema(db)
         db.execute(LIFECYCLE_SCHEMA)
 
     @staticmethod
     def _db_snapshot(db,source,revision=None,op_key=None):
         if revision is not None:
             from tumblrkit.drafts import DraftStore
-            for ident in (source,revision):
-                meta=db.execute("SELECT meta FROM operation_drafts WHERE id=?",(ident,)).fetchone()
-                if meta and any(DraftStore._authoring(meta[0]).values()):
-                    raise ValueError("tumblr_post_rich_edit_not_supported")
+            meta=db.execute("SELECT meta FROM operation_drafts WHERE id=?",(revision,)).fetchone()
+            if meta and any(DraftStore._authoring(meta[0]).values()):
+                raise ValueError("tumblr_post_rich_revision_not_supported")
         original=db.execute(
             "SELECT p.digest,p.state,p.post_id,d.text FROM tumblr_publish_receipts p "
             "JOIN operation_drafts d ON d.id=p.draft_id WHERE p.draft_id=?",
@@ -189,7 +188,7 @@ class PublishedPostLifecycle:
             "/v2/blog/"+self.publisher.blog+".tumblr.com/posts/"+
             post_id+"?post_format=npf",bearer)
 
-    def _verify_text(self,post_id,expected,bearer):
+    def _verify_text(self,post_id,expected,bearer,source):
         raw=self._get_post(post_id,bearer)
         post=raw.get("response") if isinstance(raw,dict) else None
         if (not isinstance(post,dict) or not isinstance(raw.get("meta"),dict)
@@ -201,10 +200,18 @@ class PublishedPostLifecycle:
         content=post.get("content")
         if (str(post.get("id_string") or post.get("id") or "")!=post_id
                 or owner!=self.publisher.blog or post.get("state")!="published"
-                or not isinstance(content,list) or len(content)!=1
+                or not isinstance(content,list) or not content
                 or not isinstance(content[0],dict)
                 or content[0].get("type")!="text"
                 or content[0].get("text")!=expected):
+            raise ValueError("tumblr_post_readback_unverified")
+        with closing(self.drafts._connect()) as db:
+            self._schema(db)
+            row=db.execute("SELECT media_signature FROM tumblr_publish_receipts WHERE draft_id=? AND state='verified'",(source,)).fetchone()
+        if not row:
+            raise ValueError("tumblr_post_readback_unverified")
+        expected_signature=json.loads(row[0]) if row[0] is not None else {"assets":[],"tags":[]}
+        if self.publisher.media_signature(post)!=expected_signature:
             raise ValueError("tumblr_post_readback_unverified")
         return post
 
@@ -258,7 +265,7 @@ class PublishedPostLifecycle:
         self.publisher.budget.reserve(1)
         bearer=self.publisher.token_provider()
         if kind=="edit":
-            self._verify_text(post_id,new_text,bearer)
+            self._verify_text(post_id,new_text,bearer,source)
         else:
             self._verify_deleted(post_id,bearer)
         self._change_state(key,"verified")
@@ -291,7 +298,7 @@ class PublishedPostLifecycle:
             raise ValueError("tumblr_post_reconcile_required")
         if state in ("sent","verified"):
             if kind=="edit":
-                self._verify_text(post_id,new_text,bearer)
+                self._verify_text(post_id,new_text,bearer,source)
             else:
                 self._verify_deleted(post_id,bearer)
             if state=="sent":
@@ -299,7 +306,7 @@ class PublishedPostLifecycle:
             return self._result(kind,post_id,new_text)
         # Exactly one remote mutation per new operation, at most three calls.
         try:
-            self._verify_text(post_id,old_text,bearer)
+            original=self._verify_text(post_id,old_text,bearer,source)
         except ValueError:
             # No remote side effect yet; release the local reservation.
             self._cancel_unwritten(key)
@@ -308,9 +315,23 @@ class PublishedPostLifecycle:
         if kind=="edit":
             method="PUT"
             path+="posts/"+post_id
-            body={"state":"published",
-                  "content":[{"type":"text","text":new_text}],
-                  "send_to_twitter":False}
+            # Existing approved media are retained by their verified provider
+            # references; editing text never uploads again or drops tags.
+            content=[{"type":"text","text":new_text}]
+            for block in original["content"][1:]:
+                media=block["media"]
+                entries=media if isinstance(media,list) else [media]
+                cleaned=[{k:item[k] for k in ("url","type","width","height") if k in item}
+                         for item in entries]
+                content.append({"type":block["type"],
+                                "media":cleaned if block["type"]=="image" else cleaned[0]})
+                if block["type"]=="video":
+                    content[-1]["provider"]="tumblr"
+            body={"state":"published","content":content,"send_to_twitter":False}
+            if original.get("tags"):
+                body["tags"]=",".join(original["tags"])
+            if original.get("layout"):
+                body["layout"]=original["layout"]
         else:
             method="POST"
             path+="post/delete"
@@ -332,7 +353,7 @@ class PublishedPostLifecycle:
                 raise ValueError("tumblr_mutation_uncertain")
         self._change_state(key,"sent")
         if kind=="edit":
-            self._verify_text(post_id,new_text,bearer)
+            self._verify_text(post_id,new_text,bearer,source)
         else:
             self._verify_deleted(post_id,bearer)
         self._change_state(key,"verified")

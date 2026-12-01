@@ -96,6 +96,19 @@ class PublisherRuntimeTests(unittest.TestCase):
         self.assertTrue(self.publisher.reconcile_published_draft(self.draft["id"])["verified"])
         self.assertEqual(len(self.provider.posts),1)
 
+    def test_multipart_transport_has_json_first_and_binary_parts(self):
+        from tumblrkit.publisher_runtime import PostTransport
+        transport=PostTransport()
+        def capture(path,bearer,data,content_type,budget):
+            self.assertTrue(content_type.startswith("multipart/form-data; boundary="))
+            self.assertLess(data.index(b'name="json"'),data.index(b'name="media0"'))
+            self.assertIn(b"\x00\x01video",data)
+            return {"meta":{"status":201},"response":{"id":"123"}}
+        transport._post=capture
+        self.assertEqual(transport.post_media("/v2/blog/owner.tumblr.com/posts","token",
+            {"content":[{"type":"video","media":{"identifier":"media0","type":"video/mp4"}}]},
+            [("media0","video/mp4",b"\x00\x01video")],self.budget)["meta"]["status"],201)
+
     def test_rich_missing_media_does_not_send_text_only(self):
         self.drafts.set_meta(self.draft["id"],self.draft["text"],{"media_job_ids":["2"*32]})
         with self.assertRaisesRegex(ValueError,"tumblr_publish_media_not_connected"):

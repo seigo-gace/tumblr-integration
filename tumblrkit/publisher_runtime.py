@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS tumblr_publish_receipts(
  digest TEXT NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('reserved','sent','verified')),
  post_id TEXT,
+ media_signature TEXT,
  updated_at INTEGER NOT NULL
 );
 """
@@ -148,9 +149,20 @@ class PublisherAdapter:
         from tumblrkit.post_lifecycle import PublishedPostLifecycle
         self.lifecycle=PublishedPostLifecycle(self)
 
+    @staticmethod
+    def ensure_schema(db):
+        db.execute(PUBLISH_SCHEMA)
+        if "media_signature" not in {row[1] for row in db.execute("PRAGMA table_info(tumblr_publish_receipts)")}:
+            try:
+                db.execute("ALTER TABLE tumblr_publish_receipts ADD COLUMN media_signature TEXT")
+                db.commit()
+            except sqlite3.OperationalError:
+                if "media_signature" not in {row[1] for row in db.execute("PRAGMA table_info(tumblr_publish_receipts)")}:
+                    raise
+
     def _claim(self, draft_id, digest):
         with closing(self.drafts._connect()) as db:
-            db.execute(PUBLISH_SCHEMA)
+            self.ensure_schema(db)
             db.execute("BEGIN IMMEDIATE")
             try:
                 # Atomically bind the approval to the actual draft bytes
@@ -178,9 +190,9 @@ class PublisherAdapter:
                 db.rollback()
                 raise
 
-    def _set_state(self,draft_id,state,post_id=None):
+    def _set_state(self,draft_id,state,post_id=None,signature=None):
         with closing(self.drafts._connect()) as db:
-            db.execute(PUBLISH_SCHEMA)
+            self.ensure_schema(db)
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT post_id,state FROM tumblr_publish_receipts "
                            "WHERE draft_id=?",(draft_id,)).fetchone()
@@ -190,8 +202,10 @@ class PublisherAdapter:
             if row[0] and post_id and row[0]!=post_id:
                 db.rollback()
                 raise ValueError("tumblr_publish_post_mismatch")
-            db.execute("UPDATE tumblr_publish_receipts SET state=?,post_id=?,updated_at=? "
-                       "WHERE draft_id=?",(state,post_id or row[0],int(time.time()),draft_id))
+            db.execute("UPDATE tumblr_publish_receipts SET state=?,post_id=?,updated_at=?,"
+                       "media_signature=COALESCE(?,media_signature) WHERE draft_id=?",
+                       (state,post_id or row[0],int(time.time()),
+                        json.dumps(signature,ensure_ascii=False,sort_keys=True) if signature is not None else None,draft_id))
             db.commit()
 
     def _media_parts(self,draft):
@@ -239,6 +253,26 @@ class PublisherAdapter:
             files.append((name,mime,data))
         return blocks,files
 
+    @staticmethod
+    def media_signature(post):
+        blocks=post.get("content")
+        tags=post.get("tags",[])
+        if (not isinstance(blocks,list) or not isinstance(tags,list)
+                or not all(isinstance(t,str) for t in tags)):
+            raise ValueError("tumblr_publish_readback_unverified")
+        assets=[]
+        for block in blocks[1:]:
+            if not isinstance(block,dict) or block.get("type") not in ("image","video"):
+                raise ValueError("tumblr_publish_readback_unverified")
+            media=block.get("media")
+            entries=media if isinstance(media,list) else [media]
+            if (not entries or not all(isinstance(item,dict)
+                    and isinstance(item.get("url"),str) and item["url"].startswith("https://")
+                    for item in entries)):
+                raise ValueError("tumblr_publish_readback_unverified")
+            assets.append([block["type"],entries[0]["url"]])
+        return {"assets":assets,"tags":sorted(set(tags))}
+
     def _readback(self,post_id,text,bearer,tags=(),kinds=()):
         if not isinstance(post_id,str) or not POST_ID.fullmatch(post_id):
             raise ValueError("tumblr_publish_post_id_invalid")
@@ -258,24 +292,15 @@ class PublisherAdapter:
         if (ident!=post_id or owner!=self.blog
                 or post.get("state")!="published"
                 or not isinstance(blocks,list)
-                or not any(isinstance(block,dict) and block.get("type")=="text"
-                           and block.get("text")==text for block in blocks)):
+                or not blocks or not isinstance(blocks[0],dict)
+                or blocks[0].get("type")!="text" or blocks[0].get("text")!=text):
             raise ValueError("tumblr_publish_readback_unverified")
-        if tags and (not isinstance(post.get("tags"),list)
-                     or set(post["tags"])!=set(tags)):
+        signature=self.media_signature(post)
+        if (signature["tags"]!=sorted(set(tags)) or
+                [asset[0] for asset in signature["assets"]]!=list(kinds)):
             raise ValueError("tumblr_publish_readback_unverified")
-        actual=[block for block in blocks if isinstance(block,dict)
-                and block.get("type") in ("image","video")]
-        if [block["type"] for block in actual]!=list(kinds):
-            raise ValueError("tumblr_publish_readback_unverified")
-        for block in actual:
-            entries=block.get("media")
-            entries=entries if isinstance(entries,list) else [entries]
-            if not any(isinstance(entry,dict) and isinstance(entry.get("url"),str)
-                       and entry["url"].startswith("https://") for entry in entries):
-                raise ValueError("tumblr_publish_readback_unverified")
         return {
-            "verified":True, "provider_post_id":post_id,
+            "verified":True, "provider_post_id":post_id, "media_signature":signature,
             "rows":[{"title":text[:100], "status":"published",
                      "date":str(post.get("date") or "")[:50],
                      "url":"https://"+self.blog+".tumblr.com/post/"+post_id}],
@@ -290,7 +315,7 @@ class PublisherAdapter:
         draft=self.drafts.preview(draft_id)
         digest=draft["publish_digest"]
         with closing(self.drafts._connect()) as db:
-            db.execute(PUBLISH_SCHEMA)
+            self.ensure_schema(db)
             row=db.execute(
                 "SELECT digest,state,post_id FROM tumblr_publish_receipts "
                 "WHERE draft_id=?",(draft_id,)).fetchone()
@@ -305,7 +330,7 @@ class PublisherAdapter:
         bearer=self.token_provider()
         blocks,_=self._media_parts(draft)
         result=self._readback(post_id,draft["text"],bearer,draft["tags"],[b["type"] for b in blocks])
-        self._set_state(draft_id,"verified",post_id)
+        self._set_state(draft_id,"verified",post_id,result["media_signature"])
         return result
 
     def perform(self,action,target,payload):
@@ -334,7 +359,7 @@ class PublisherAdapter:
         # Reserve for both official calls up front, even if a later response
         # fails. The safe durable state is committed before any POST attempt.
         with closing(self.drafts._connect()) as db:
-            db.execute(PUBLISH_SCHEMA)
+            self.ensure_schema(db)
             existing=db.execute("SELECT state FROM tumblr_publish_receipts "
                                 "WHERE draft_id=?",(target,)).fetchone()
         self.budget.reserve(1 if existing else 2)
@@ -370,5 +395,5 @@ class PublisherAdapter:
                 raise ValueError("tumblr_publish_uncertain")
             self._set_state(target,"sent",post_id)
         outcome=self._readback(post_id,content,bearer,draft["tags"],[b["type"] for b in blocks])
-        self._set_state(target,"verified",post_id)
+        self._set_state(target,"verified",post_id,outcome["media_signature"])
         return outcome

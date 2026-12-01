@@ -48,7 +48,7 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `publisher.07` | 今すぐ投稿 | Bridge `tumblr.publish_draft` | JSON / NPF multipart + exact saved authoring approval and readback (Source; live provider unverified) |
 | `publisher.08` | 予約投稿 | UI `drafts`, existing scheduled publisher | Saved authoring digest bound through due dispatch (Source; live provider unverified) |
 | `publisher.09` | 予約を変更 | UI `drafts` | Navigation only; individual action unverified |
-| `publisher.10` | 投稿を編集 | Bridge `tumblr.edit_post` | Text edit; rich edit rejected to avoid loss (rich edit pending) |
+| `publisher.10` | 投稿を編集 | Bridge `tumblr.edit_post` | Text edit retains previously verified media and tags; media-replacement edit pending (Source; live provider unverified) |
 | `publisher.11` | 投稿を削除 | Bridge `tumblr.delete_post` | Bridge adapter contract only |
 | `publisher.12` | 投稿結果を見る | Bridge `tumblr.reconcile_post` | Bridge adapter contract only |
 | `campaign.01` | 新規企画を作る | UI `campaign` | Navigation only; individual action unverified |
