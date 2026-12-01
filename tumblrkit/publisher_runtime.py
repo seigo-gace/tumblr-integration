@@ -1,4 +1,4 @@
-"""Owner-confirmed, at-most-once Tumblr NPF text publication.
+"""Owner-confirmed, at-most-once Tumblr NPF publication.
 
 No background worker, automatic retries, extra databases, or provider calls in
 tests/deploy. A locally saved immutable draft ID is required. The exact owner
@@ -9,6 +9,7 @@ import json
 import re
 import sqlite3
 import time
+import uuid
 from contextlib import closing
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -16,6 +17,8 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from tumblrkit.drafts import DraftStore
 from tumblrkit.tumblr_read import API, OfficialTransport, normalize_blog
 
+MIME_EXT={"image/jpeg":".jpg","image/png":".png","image/gif":".gif",
+          "image/webp":".webp","video/mp4":".mp4"}
 POST_ID = re.compile(r"[0-9]{1,25}\Z")
 PUBLISH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS tumblr_publish_receipts(
@@ -38,11 +41,31 @@ class PostTransport:
     def post_json(self, path, bearer, body, budget):
         if not re.fullmatch(r"/v2/blog/[a-z0-9-]+\.tumblr\.com/posts", path):
             raise ValueError("tumblr_publish_path_invalid")
-        request=Request(API+path,
-            data=json.dumps(body,ensure_ascii=False).encode("utf-8"),
+        return self._post(path,bearer,json.dumps(body,ensure_ascii=False).encode("utf-8"),
+                          "application/json",budget)
+
+    def post_media(self,path,bearer,body,files,budget):
+        boundary="Tumblr"+uuid.uuid4().hex
+        parts=[("--"+boundary+'\r\nContent-Disposition: form-data; name="json"\r\n'
+                "Content-Type: application/json\r\n\r\n").encode("ascii"),
+               json.dumps(body,ensure_ascii=False).encode("utf-8"),b"\r\n"]
+        for name,mime,data in files:
+            if not re.fullmatch(r"media[0-9]+",name) or mime not in MIME_EXT:
+                raise ValueError("tumblr_publish_media_invalid")
+            parts.extend([("--"+boundary+'\r\nContent-Disposition: form-data; name="'+name+
+                           '"; filename="'+name+MIME_EXT[mime]+'"\r\nContent-Type: '+mime+
+                           "\r\n\r\n").encode("ascii"),data,b"\r\n"])
+        parts.append(("--"+boundary+"--\r\n").encode("ascii"))
+        return self._post(path,bearer,b"".join(parts),
+                          "multipart/form-data; boundary="+boundary,budget)
+
+    def _post(self,path,bearer,data,content_type,budget):
+        if not re.fullmatch(r"/v2/blog/[a-z0-9-]+\.tumblr\.com/posts",path):
+            raise ValueError("tumblr_publish_path_invalid")
+        request=Request(API+path,data=data,
             headers={"Authorization":"Bearer "+bearer,
                      "User-Agent":"TGtumbler-Operation-Assistant/1.0",
-                     "Content-Type":"application/json",
+                     "Content-Type":content_type,
                      "Accept":"application/json"},method="POST")
         try:
             with build_opener(RejectRedirects()).open(request,timeout=15) as response:
@@ -111,7 +134,7 @@ class PostTransport:
 
 class PublisherAdapter:
     def __init__(self, owner_blog, draft_store, token_provider,
-                 read_transport=None, write_transport=None, budget=None):
+                 read_transport=None, write_transport=None, budget=None, attachments=None, media=None):
         self.blog=normalize_blog(owner_blog)
         self.drafts=draft_store
         self.token_provider=token_provider
@@ -120,6 +143,8 @@ class PublisherAdapter:
         self.budget=budget
         self.reader=read_transport or OfficialTransport(self.budget)
         self.writer=write_transport or PostTransport()
+        self.attachments=attachments
+        self.media=media
         from tumblrkit.post_lifecycle import PublishedPostLifecycle
         self.lifecycle=PublishedPostLifecycle(self)
 
@@ -132,9 +157,9 @@ class PublisherAdapter:
                 # before reserving the receipt. DraftStore.update uses the
                 # same BEGIN IMMEDIATE lock, so edits cannot sneak in between
                 # final verification and external posting.
-                original=db.execute("SELECT text FROM operation_drafts WHERE id=?",
+                original=db.execute("SELECT text,meta FROM operation_drafts WHERE id=?",
                                     (draft_id,)).fetchone()
-                if not original or hashlib.sha256(original[0].encode("utf-8")).hexdigest()!=digest:
+                if not original or DraftStore.publication_digest(*original)!=digest:
                     raise ValueError("tumblr_publish_draft_changed")
                 row=db.execute("SELECT digest,state,post_id FROM tumblr_publish_receipts "
                                "WHERE draft_id=?",(draft_id,)).fetchone()
@@ -169,7 +194,52 @@ class PublisherAdapter:
                        "WHERE draft_id=?",(state,post_id or row[0],int(time.time()),draft_id))
             db.commit()
 
-    def _readback(self,post_id,text,bearer):
+    def _media_parts(self,draft):
+        from tumblrkit.media_save import MAX_OUTPUT_BYTES, MAX_IMAGE_BYTES
+        from tumblrkit.attachments import MAX_ATTACHMENT_BYTES
+        refs=draft["attachment_ids"]+draft["media_job_ids"]
+        if len(refs)>5 or len(set(refs))!=len(refs):
+            raise ValueError("tumblr_publish_media_invalid")
+        files=[]
+        blocks=[]
+        total=0
+        for i,ident in enumerate(refs):
+            if not re.fullmatch(r"[0-9a-f]{32}",ident):
+                raise ValueError("tumblr_publish_media_invalid")
+            if i<len(draft["attachment_ids"]):
+                if self.attachments is None:
+                    raise ValueError("tumblr_publish_media_not_connected")
+                item=self.attachments.get(ident)
+                if not item or not str(item.get("media_type","")).startswith("image/"):
+                    raise ValueError("tumblr_publish_media_missing")
+                mime,data=item["media_type"],item["data"]
+                if len(data)>MAX_ATTACHMENT_BYTES:
+                    raise ValueError("tumblr_publish_media_invalid")
+            else:
+                if self.media is None:
+                    raise ValueError("tumblr_publish_media_not_connected")
+                path=self.media.file(ident)
+                mime=next((k for k,v in MIME_EXT.items() if v==path.suffix),None)
+                size=path.stat().st_size
+                if mime is None or not 0<size<=MAX_OUTPUT_BYTES or total+size>MAX_OUTPUT_BYTES:
+                    raise ValueError("tumblr_publish_media_invalid")
+                if mime.startswith("image/") and size>MAX_IMAGE_BYTES:
+                    raise ValueError("tumblr_publish_media_invalid")
+                with path.open("rb") as stream:
+                    data=stream.read(size+1)
+                if len(data)!=size:
+                    raise ValueError("tumblr_publish_media_invalid")
+            total+=len(data)
+            if mime not in MIME_EXT or not data or total>MAX_OUTPUT_BYTES:
+                raise ValueError("tumblr_publish_media_invalid")
+            name="media"+str(i)
+            kind="video" if mime=="video/mp4" else "image"
+            media={"type":mime,"identifier":name}
+            blocks.append({"type":kind,"media":media if kind=="video" else [media]})
+            files.append((name,mime,data))
+        return blocks,files
+
+    def _readback(self,post_id,text,bearer,tags=(),kinds=()):
         if not isinstance(post_id,str) or not POST_ID.fullmatch(post_id):
             raise ValueError("tumblr_publish_post_id_invalid")
         raw=self.reader.get(
@@ -191,6 +261,19 @@ class PublisherAdapter:
                 or not any(isinstance(block,dict) and block.get("type")=="text"
                            and block.get("text")==text for block in blocks)):
             raise ValueError("tumblr_publish_readback_unverified")
+        if tags and (not isinstance(post.get("tags"),list)
+                     or set(post["tags"])!=set(tags)):
+            raise ValueError("tumblr_publish_readback_unverified")
+        actual=[block for block in blocks if isinstance(block,dict)
+                and block.get("type") in ("image","video")]
+        if [block["type"] for block in actual]!=list(kinds):
+            raise ValueError("tumblr_publish_readback_unverified")
+        for block in actual:
+            entries=block.get("media")
+            entries=entries if isinstance(entries,list) else [entries]
+            if not any(isinstance(entry,dict) and isinstance(entry.get("url"),str)
+                       and entry["url"].startswith("https://") for entry in entries):
+                raise ValueError("tumblr_publish_readback_unverified")
         return {
             "verified":True, "provider_post_id":post_id,
             "rows":[{"title":text[:100], "status":"published",
@@ -204,8 +287,8 @@ class PublisherAdapter:
         A reserved receipt without a provider post ID cannot safely be
         resolved by guessing or another publication attempt.
         """
-        draft=self.drafts.get(draft_id)
-        digest=hashlib.sha256(draft["text"].encode("utf-8")).hexdigest()
+        draft=self.drafts.preview(draft_id)
+        digest=draft["publish_digest"]
         with closing(self.drafts._connect()) as db:
             db.execute(PUBLISH_SCHEMA)
             row=db.execute(
@@ -220,7 +303,8 @@ class PublisherAdapter:
         # budget and owner-scoped token; no write or retry.
         self.budget.reserve(1)
         bearer=self.token_provider()
-        result=self._readback(post_id,draft["text"],bearer)
+        blocks,_=self._media_parts(draft)
+        result=self._readback(post_id,draft["text"],bearer,draft["tags"],[b["type"] for b in blocks])
         self._set_state(draft_id,"verified",post_id)
         return result
 
@@ -235,13 +319,18 @@ class PublisherAdapter:
         if approved_digest is not None and (not isinstance(approved_digest,str)
                 or not re.fullmatch(r"[0-9a-f]{64}",approved_digest)):
             raise ValueError("tumblr_publish_payload_unsupported")
-        draft=self.drafts.get(target)
+        draft=self.drafts.preview(target)
         content=draft["text"]
         if not content or len(content)>2000:
             raise ValueError("tumblr_publish_text_invalid")
-        digest=hashlib.sha256(content.encode("utf-8")).hexdigest()
+        digest=draft["publish_digest"]
         if approved_digest is not None and approved_digest!=digest:
             raise ValueError("tumblr_publish_draft_changed")
+        if any("," in tag or "\n" in tag or "\r" in tag for tag in draft["tags"]):
+            raise ValueError("tumblr_publish_tags_invalid")
+        blocks,files=self._media_parts(draft)
+        if files and not callable(getattr(self.writer,"post_media",None)):
+            raise ValueError("tumblr_publish_media_not_connected")
         # Reserve for both official calls up front, even if a later response
         # fails. The safe durable state is committed before any POST attempt.
         with closing(self.drafts._connect()) as db:
@@ -254,11 +343,14 @@ class PublisherAdapter:
         if state=="reserved":
             raise ValueError("tumblr_publish_reconcile_required")
         if state=="reserved_new":
-            body={"state":"published","content":[{"type":"text","text":content}],
+            body={"state":"published","content":[{"type":"text","text":content}]+blocks,
                   "send_to_twitter":False}
+            if draft["tags"]:
+                body["tags"]=",".join(draft["tags"])
             try:
-                response=self.writer.post_json(
-                    "/v2/blog/"+self.blog+".tumblr.com/posts",bearer,body,self.budget)
+                path="/v2/blog/"+self.blog+".tumblr.com/posts"
+                response=(self.writer.post_media(path,bearer,body,files,self.budget)
+                          if files else self.writer.post_json(path,bearer,body,self.budget))
             except ValueError as exc:
                 # Explicit HTTP 4xx rejection means no post was created.
                 if str(exc) in ("tumblr_rate_limited","tumblr_auth_expired",
@@ -277,6 +369,6 @@ class PublisherAdapter:
                     or not isinstance(post_id,str) or not POST_ID.fullmatch(post_id)):
                 raise ValueError("tumblr_publish_uncertain")
             self._set_state(target,"sent",post_id)
-        outcome=self._readback(post_id,content,bearer)
+        outcome=self._readback(post_id,content,bearer,draft["tags"],[b["type"] for b in blocks])
         self._set_state(target,"verified",post_id)
         return outcome

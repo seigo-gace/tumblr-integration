@@ -51,15 +51,16 @@ class DraftStore:
             raise ValueError("INVALID_DRAFT_PAGE")
         with self._connect() as db:
             rows=db.execute(
-                "SELECT id,text,updated FROM operation_drafts "
+                "SELECT id,text,updated,meta FROM operation_drafts "
                 "ORDER BY updated DESC,id DESC LIMIT ? OFFSET ?",(limit,offset)
             ).fetchall()
             result=[]
-            for ident,text,updated in rows:
+            for ident,text,updated,meta in rows:
                 status,post_id,current=self._published_info(db,ident,text)
                 result.append({
                     "id":ident,"text":text,"updated":updated,
                     "text_digest":hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                    "publish_digest":self.publication_digest(text,meta),
                     "locked":self._has_publish_receipt(db,ident),
                     "publish_state":status,"provider_post_id":post_id,
                     "current_text":current,
@@ -90,22 +91,29 @@ class DraftStore:
         """
         self.get(ident)  # Canonical ID validation and absence handling.
         with self._connect() as db:
-            row=db.execute("SELECT text,updated FROM operation_drafts WHERE id=?",
+            row=db.execute("SELECT text,updated,meta FROM operation_drafts WHERE id=?",
                            (ident,)).fetchone()
             if row is None:
                 raise ValueError("DRAFT_NOT_FOUND")
-            text,updated=row
+            text,updated,raw_meta=row
             state,post_id,current=self._published_info(db,ident,text)
-            meta=db.execute(
-                "SELECT meta FROM operation_drafts WHERE id=?",(ident,)).fetchone()
-            authoring=self._authoring(None if meta is None else meta[0])
+            authoring=self._authoring(raw_meta)
             return {"verified":True,"draft_id":ident,"text":text,
                     "text_digest":hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                    "publish_digest":self.publication_digest(text,raw_meta),
                     "updated":updated,"publish_state":state,
                     "locked":self._has_publish_receipt(db,ident),
                     "provider_post_id":post_id,
                     "external_publication":False,
                     "tumblr_upload":False,**authoring}
+
+    @staticmethod
+    def publication_digest(text, raw):
+        authoring=DraftStore._authoring(raw)
+        if not any(authoring.values()):
+            return hashlib.sha256(text.encode("utf-8")).hexdigest()
+        body=json.dumps([text,authoring],ensure_ascii=False,sort_keys=True,separators=(",",":"))
+        return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
     @staticmethod
     def _has_publish_receipt(db, ident):

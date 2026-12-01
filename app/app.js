@@ -1601,7 +1601,7 @@
         });
         controls.append(load,reuse,suggest,attach,preview,publish,remove);
         if(draft.publish_state==="local" && draft.locked!==true &&
-           /^[0-9a-f]{64}$/.test(draft.text_digest||"")){
+           /^[0-9a-f]{64}$/.test((draft.publish_digest||draft.text_digest)||"")){
           const schedule=document.createElement("button");
           schedule.type="button";
           schedule.textContent="予約投稿";
@@ -1632,7 +1632,7 @@
               try{
                 const saved=await draftRequest("/schedules","POST",{
                   action:"queue",draft_id:draft.id,publish_at:timestamp,
-                  expected_digest:draft.text_digest});
+                  expected_digest:(draft.publish_digest||draft.text_digest)});
                 display("予約を保存しました。ID："+saved.schedule_id+
                         "。送信結果は予約一覧で確認できます。","system");
                 wrapper.remove();

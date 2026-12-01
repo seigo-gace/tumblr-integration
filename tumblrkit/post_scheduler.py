@@ -5,6 +5,7 @@ Uses the existing PublisherAdapter for one actual send and provider readback.
 An uncertain send is never auto-retried after process restart.
 """
 import hashlib
+from tumblrkit.drafts import DraftStore
 import sqlite3
 import time
 import uuid
@@ -52,9 +53,9 @@ class ScheduledPublisher:
         with closing(self.drafts._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                row=db.execute("SELECT text FROM operation_drafts WHERE id=?",
+                row=db.execute("SELECT text,meta FROM operation_drafts WHERE id=?",
                                (draft_id,)).fetchone()
-                if not row or self._digest(row[0])!=expected_digest:
+                if not row or DraftStore.publication_digest(*row)!=expected_digest:
                     raise ValueError("schedule_draft_changed")
                 existing=db.execute(
                     "SELECT schedule_id,publish_at,expected_digest FROM scheduled_publications "
@@ -84,12 +85,12 @@ class ScheduledPublisher:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row=db.execute(
-                    "SELECT d.text,s.expected_digest,s.state FROM scheduled_publications s "
+                    "SELECT d.text,s.expected_digest,s.state,d.meta FROM scheduled_publications s "
                     "JOIN operation_drafts d ON d.id=s.draft_id WHERE s.schedule_id=?",
                     (schedule_id,)).fetchone()
                 if not row or row[2]!="pending":
                     raise ValueError("schedule_not_editable")
-                if row[1]!=expected_digest or self._digest(row[0])!=expected_digest:
+                if row[1]!=expected_digest or DraftStore.publication_digest(row[0],row[3])!=expected_digest:
                     raise ValueError("schedule_draft_changed")
                 db.execute(
                     "UPDATE scheduled_publications SET publish_at=?,updated_at=? WHERE schedule_id=?",
@@ -171,9 +172,9 @@ class ScheduledPublisher:
                     db.commit()
                     return {"state":"idle"}
                 schedule_id,draft_id,digest=row
-                draft=db.execute("SELECT text FROM operation_drafts WHERE id=?",
+                draft=db.execute("SELECT text,meta FROM operation_drafts WHERE id=?",
                                  (draft_id,)).fetchone()
-                if not draft or self._digest(draft[0])!=digest:
+                if not draft or DraftStore.publication_digest(*draft)!=digest:
                     db.execute(
                         "UPDATE scheduled_publications SET state='cancelled',updated_at=? "
                         "WHERE schedule_id=?",(now,schedule_id))

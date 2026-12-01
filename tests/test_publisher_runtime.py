@@ -62,6 +62,46 @@ class PublisherRuntimeTests(unittest.TestCase):
             lambda:"sample-token",read_transport=self.provider,
             write_transport=self.provider,budget=self.budget)
 
+    def test_rich_publication_binds_metadata_and_uploads_exact_parts(self):
+        from types import SimpleNamespace
+        ident="1"*32
+        self.drafts.set_meta(self.draft["id"],self.draft["text"],
+                             {"attachment_ids":[ident],"tags":["募集"]})
+        self.publisher.attachments=SimpleNamespace(get=lambda key:
+            {"media_type":"image/png","data":b"image-bytes"} if key==ident else None)
+        def post_media(path,bearer,body,files,budget):
+            self.assertEqual(files,[("media0","image/png",b"image-bytes")])
+            self.assertEqual(body["tags"],"募集")
+            self.assertEqual(body["content"][1]["media"][0]["identifier"],"media0")
+            return self.provider.post_json(path,bearer,body,budget)
+        self.provider.post_media=post_media
+        original=self.provider.get
+        def get(path,bearer):
+            result=original(path,bearer)
+            result["response"]["tags"]=["募集"]
+            result["response"]["content"].append({"type":"image","media":[{"url":"https://64.media.tumblr.com/image.png"}]})
+            return result
+        self.provider.get=get
+        before=self.drafts.preview(self.draft["id"])["publish_digest"]
+        self.drafts.set_meta(self.draft["id"],self.draft["text"],
+                             {"attachment_ids":[ident],"tags":["変更"]})
+        with self.assertRaisesRegex(ValueError,"tumblr_publish_draft_changed"):
+            self.publisher.perform("tumblr.publish_draft",self.draft["id"],{"expected_digest":before})
+        self.assertEqual(self.provider.posts,[])
+        self.drafts.set_meta(self.draft["id"],self.draft["text"],
+                             {"attachment_ids":[ident],"tags":["募集"]})
+        out=self.publisher.perform("tumblr.publish_draft",self.draft["id"],{"expected_digest":before})
+        self.assertTrue(out["verified"])
+        self.assertEqual(len(self.provider.posts),1)
+        self.assertTrue(self.publisher.reconcile_published_draft(self.draft["id"])["verified"])
+        self.assertEqual(len(self.provider.posts),1)
+
+    def test_rich_missing_media_does_not_send_text_only(self):
+        self.drafts.set_meta(self.draft["id"],self.draft["text"],{"media_job_ids":["2"*32]})
+        with self.assertRaisesRegex(ValueError,"tumblr_publish_media_not_connected"):
+            self.publisher.perform("tumblr.publish_draft",self.draft["id"],{})
+        self.assertEqual(self.provider.posts,[])
+
     def test_posted_once_after_exact_content_confirmation_then_readback(self):
         reader=TumblrReadAdapter("owner",self.folder/"access",
             transport=self.provider,token_provider=lambda:"sample-token")

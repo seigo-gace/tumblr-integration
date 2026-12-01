@@ -60,6 +60,12 @@ class PublishedPostLifecycle:
 
     @staticmethod
     def _db_snapshot(db,source,revision=None,op_key=None):
+        if revision is not None:
+            from tumblrkit.drafts import DraftStore
+            for ident in (source,revision):
+                meta=db.execute("SELECT meta FROM operation_drafts WHERE id=?",(ident,)).fetchone()
+                if meta and any(DraftStore._authoring(meta[0]).values()):
+                    raise ValueError("tumblr_post_rich_edit_not_supported")
         original=db.execute(
             "SELECT p.digest,p.state,p.post_id,d.text FROM tumblr_publish_receipts p "
             "JOIN operation_drafts d ON d.id=p.draft_id WHERE p.draft_id=?",

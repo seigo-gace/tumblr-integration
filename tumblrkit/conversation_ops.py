@@ -355,8 +355,8 @@ def _preview(services, payload):
 
 def _schedule(services, payload):
     drafts = _need(services, "drafts")
-    current = drafts.get(payload["draft_id"])
-    digest = hashlib.sha256(current["text"].encode("utf-8")).hexdigest()
+    current = drafts.preview(payload["draft_id"])
+    digest = current["publish_digest"]
     result = _need(services, "scheduler").queue(payload["draft_id"], payload["publish_at"], digest)
     return _done("予約を台帳に記録しました。時刻になるまでTumblrへは投稿しません。予約ID: " +
                  str(result.get("schedule_id", "")) + "。", published=False)

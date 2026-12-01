@@ -1086,12 +1086,15 @@ class Assistant:
                 publisher=getattr(tumblr,"publisher",None)
                 if publisher is not None:
                     try:
-                        saved=publisher.drafts.get(target)
+                        saved=(publisher.drafts.preview(target) if callable(getattr(publisher.drafts,"preview",None))
+                               else publisher.drafts.get(target))
                     except (ValueError,OSError):
                         return self._pack("failed","保存済み下書きを確認できません。投稿していません。",
                                           False,recovery=True,action=action,provider=provider)
-                    expected_digest=hashlib.sha256(saved["text"].encode("utf-8")).hexdigest()
+                    expected_digest=saved.get("publish_digest") or hashlib.sha256(saved["text"].encode("utf-8")).hexdigest()
                     text="Tumblr公開前確認。対象：本人のブログ\n投稿本文：\n"+saved["text"]+"\n確認ボタンを押すまで公開しません。"
+                    if any(saved.get(k) for k in ("attachment_ids","media_job_ids","tags")):
+                        text+="\n添付画像: "+str(len(saved.get("attachment_ids",[])))+"件、保存メディア: "+str(len(saved.get("media_job_ids",[])))+"件\nタグ: "+", ".join(saved.get("tags",[]))+"\n添付を公開する権利を確認してから承認してください。"
             if action in ("tumblr.edit_post","tumblr.delete_post"):
                 try:
                     intent=publisher.lifecycle.preview(action,target)
@@ -1126,11 +1129,11 @@ class Assistant:
             tumblr=self.bridge.adapters.get("tumblr")
             publisher=getattr(tumblr,"publisher",None)
             try:
-                current=publisher.drafts.get(target) if publisher is not None else None
+                current=(publisher.drafts.preview(target) if callable(getattr(publisher.drafts,"preview",None)) else publisher.drafts.get(target)) if publisher is not None else None
             except (ValueError,OSError):
                 current=None
             if (current is None or expected_digest is None or
-                    hashlib.sha256(current["text"].encode("utf-8")).hexdigest()!=expected_digest):
+                    (current.get("publish_digest") or hashlib.sha256(current["text"].encode("utf-8")).hexdigest())!=expected_digest):
                 self.pending.pop(request_id,None)
                 return self._pack("failed",
                     "確認した本文が変更または削除されました。公開していません。"

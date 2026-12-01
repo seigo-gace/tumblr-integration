@@ -45,10 +45,10 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `publisher.04` | 画像・動画を添付 | UI `drafts`, owner `POST /catalog-operations` | Source only; binds saved image or completed MP4, no Tumblr upload; runtime verification pending |
 | `publisher.05` | タグを提案 | UI `drafts`, owner `POST /catalog-operations` | Source only; observed Discovery tags only; runtime verification pending |
 | `publisher.06` | プレビューする | UI `drafts` | UI + owned operation (Source; Runtime unverified) |
-| `publisher.07` | 今すぐ投稿 | Bridge `tumblr.publish_draft` | Bridge adapter contract only |
-| `publisher.08` | 予約投稿 | UI `drafts` | Navigation only; individual action unverified |
+| `publisher.07` | 今すぐ投稿 | Bridge `tumblr.publish_draft` | JSON / NPF multipart + exact saved authoring approval and readback (Source; live provider unverified) |
+| `publisher.08` | 予約投稿 | UI `drafts`, existing scheduled publisher | Saved authoring digest bound through due dispatch (Source; live provider unverified) |
 | `publisher.09` | 予約を変更 | UI `drafts` | Navigation only; individual action unverified |
-| `publisher.10` | 投稿を編集 | Bridge `tumblr.edit_post` | Bridge adapter contract only |
+| `publisher.10` | 投稿を編集 | Bridge `tumblr.edit_post` | Text edit; rich edit rejected to avoid loss (rich edit pending) |
 | `publisher.11` | 投稿を削除 | Bridge `tumblr.delete_post` | Bridge adapter contract only |
 | `publisher.12` | 投稿結果を見る | Bridge `tumblr.reconcile_post` | Bridge adapter contract only |
 | `campaign.01` | 新規企画を作る | UI `campaign` | Navigation only; individual action unverified |

@@ -62,8 +62,10 @@ def _owner_tumblr_adapter(owner_oauth,blog,release):
     return reader
 
 
-def _bind_owner_adapters(bridge, owner_oauth, blog, release):
+def _bind_owner_adapters(bridge, owner_oauth, blog, release, attachments=None, media=None):
     reader=_owner_tumblr_adapter(owner_oauth,blog,release)
+    reader.publisher.attachments=attachments
+    reader.publisher.media=media
     bridge.adapters["tumblr"]=reader
     bridge.adapters["engagement"]=reader.engagement
 
@@ -375,7 +377,7 @@ class _Handler(BaseHTTPRequestHandler):
                 with self.server.account_lock:
                     _bind_owner_adapters(
                         self.server.assistant.bridge,self.server.owner_oauth,
-                        linked["blog"],self.server.release)
+                        linked["blog"],self.server.release,self.server.attachment_store,self.server.media_save)
             except (ValueError, PermissionError, OSError, TypeError):
                 self._send(400, "Tumblr認可に失敗しました。再ログイン後に連携をやり直してください。", "text/plain; charset=utf-8")
                 return
@@ -962,13 +964,13 @@ class _Handler(BaseHTTPRequestHandler):
                         self.server.owner_oauth = OwnerOAuth(self.server.oauth_folder, blog)
                         _bind_owner_adapters(
                             self.server.assistant.bridge,self.server.owner_oauth,
-                            blog,self.server.release)
+                            blog,self.server.release,self.server.attachment_store,self.server.media_save)
                     elif self.server.owner_oauth.blog != blog:
                         # Changed unconnected blog; use the same existing account adapter boundary.
                         self.server.owner_oauth = OwnerOAuth(self.server.oauth_folder, blog)
                         _bind_owner_adapters(
                             self.server.assistant.bridge,self.server.owner_oauth,
-                            blog,self.server.release)
+                            blog,self.server.release,self.server.attachment_store,self.server.media_save)
             except (ValueError, OSError, TypeError, UnicodeError, json.JSONDecodeError):
                 self._json(400, {"error": "oauth_blog_setup_failed"})
                 return
@@ -1555,6 +1557,10 @@ class AppServer:
                 self.httpd.assistant.bridge.adapters.get("tumblr"),"publisher",None))
         self.httpd.assistant.draft_store = self.httpd.draft_store
         self.httpd.attachment_store = AttachmentStore(self.release.resolve().parent.parent / "data")
+        publisher=getattr(self.httpd.assistant.bridge.adapters.get("tumblr"),"publisher",None)
+        if publisher is not None:
+            publisher.attachments=self.httpd.attachment_store
+            publisher.media=self.httpd.media_save
 
         def catalog_perform(action, payload):
             from contextlib import closing
