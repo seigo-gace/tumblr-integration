@@ -12,6 +12,7 @@ import time
 from contextlib import closing
 
 from tumblrkit.publisher_runtime import POST_ID, PublisherAdapter
+from tumblrkit.drafts import DraftStore
 
 HEX32 = re.compile(r"[a-f0-9]{32}\Z")
 LIFECYCLE_SCHEMA = """
@@ -23,7 +24,8 @@ CREATE TABLE IF NOT EXISTS tumblr_post_mutations(
  post_id TEXT NOT NULL,
  digest TEXT NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('reserved','sent','verified')),
- created_at INTEGER NOT NULL
+ created_at INTEGER NOT NULL,
+ target_spec TEXT
 );
 """
 
@@ -57,16 +59,18 @@ class PublishedPostLifecycle:
     def _schema(db):
         PublisherAdapter.ensure_schema(db)
         db.execute(LIFECYCLE_SCHEMA)
+        if "target_spec" not in {row[1] for row in db.execute("PRAGMA table_info(tumblr_post_mutations)")}:
+            try:
+                db.execute("ALTER TABLE tumblr_post_mutations ADD COLUMN target_spec TEXT")
+                db.commit()
+            except Exception:
+                if "target_spec" not in {row[1] for row in db.execute("PRAGMA table_info(tumblr_post_mutations)")}:
+                    raise
 
     @staticmethod
     def _db_snapshot(db,source,revision=None,op_key=None):
-        if revision is not None:
-            from tumblrkit.drafts import DraftStore
-            meta=db.execute("SELECT meta FROM operation_drafts WHERE id=?",(revision,)).fetchone()
-            if meta and any(DraftStore._authoring(meta[0]).values()):
-                raise ValueError("tumblr_post_rich_revision_not_supported")
         original=db.execute(
-            "SELECT p.digest,p.state,p.post_id,d.text FROM tumblr_publish_receipts p "
+            "SELECT p.digest,p.state,p.post_id,d.text,p.media_signature FROM tumblr_publish_receipts p "
             "JOIN operation_drafts d ON d.id=p.draft_id WHERE p.draft_id=?",
             (source,)).fetchone()
         if (not original or original[1]!="verified"
@@ -94,20 +98,25 @@ class PublishedPostLifecycle:
                     raise ValueError("tumblr_post_revision_missing")
                 current=result[0]
         next_text=None
+        authoring=DraftStore._authoring(None)
+        signature=json.loads(original[4]) if original[4] is not None else {"assets":[],"tags":[]}
         if revision is not None:
-            result=db.execute("SELECT text FROM operation_drafts WHERE id=?",
+            result=db.execute("SELECT text,meta FROM operation_drafts WHERE id=?",
                               (revision,)).fetchone()
             if not result:
                 raise ValueError("tumblr_post_revision_missing")
             next_text=result[0]
-            if not next_text or len(next_text)>2000 or next_text==current:
+            authoring=DraftStore._authoring(result[1])
+            if not next_text or len(next_text)>2000 or (next_text==current and not any(authoring.values())):
                 raise ValueError("tumblr_post_revision_invalid")
-        return post_id,current,next_text
+        return post_id,current,next_text,authoring,signature
 
     @staticmethod
-    def _approval(action,source,revision,post_id,current,new_text):
-        body=json.dumps([action,source,revision,post_id,current,new_text],
-                        ensure_ascii=False,separators=(",",":"))
+    def _approval(action,source,revision,post_id,current,new_text,authoring,signature):
+        value=[action,source,revision,post_id,current,new_text]
+        if any(authoring.values()) or any(signature.values()):
+            value.extend([authoring,signature])
+        body=json.dumps(value,ensure_ascii=False,separators=(",",":"),sort_keys=True)
         return _hash(body)
 
     def preview(self,action,target):
@@ -115,11 +124,12 @@ class PublishedPostLifecycle:
         key=kind+":"+(revision or source)
         with closing(self.drafts._connect()) as db:
             self._schema(db)
-            post_id,current,next_text=self._db_snapshot(db,source,revision,key)
-        fingerprint=self._approval(kind,source,revision,post_id,current,next_text)
+            post_id,current,next_text,authoring,signature=self._db_snapshot(db,source,revision,key)
+        fingerprint=self._approval(kind,source,revision,post_id,current,next_text,authoring,signature)
         return {"action":kind,"source":source,"revision":revision,
                 "post_id":post_id,"current_text":current,"new_text":next_text,
-                "approval":fingerprint}
+                "current_media_count":len(signature["assets"]),"current_tags":signature["tags"],
+                "authoring":authoring,"approval":fingerprint}
 
     def _claim(self,action,source,revision,approved):
         key=action+":"+(revision or source)
@@ -143,8 +153,8 @@ class PublishedPostLifecycle:
                 ).fetchone() if revision else None
                 db.commit()
                 return key,"verified",existing[2],None,(revised[0] if revised else None)
-            post_id,current,new_text=self._db_snapshot(db,source,revision,key)
-            fingerprint=self._approval(action,source,revision,post_id,current,new_text)
+            post_id,current,new_text,authoring,signature=self._db_snapshot(db,source,revision,key)
+            fingerprint=self._approval(action,source,revision,post_id,current,new_text,authoring,signature)
             if approved!=fingerprint:
                 raise ValueError("tumblr_post_approval_stale")
             row=db.execute(
@@ -164,15 +174,33 @@ class PublishedPostLifecycle:
             db.commit()
         return key,state,post_id,current,new_text
 
-    def _change_state(self,key,state):
+    def _set_target_spec(self,key,spec):
+        with closing(self.drafts._connect()) as db:
+            self._schema(db)
+            with db:
+                changed=db.execute("UPDATE tumblr_post_mutations SET target_spec=? WHERE operation_key=? AND state='reserved'",
+                    (json.dumps(spec,ensure_ascii=False,sort_keys=True),key)).rowcount
+                if changed!=1:
+                    raise ValueError("tumblr_post_receipt_missing")
+
+    def _target_spec(self,key):
+        with closing(self.drafts._connect()) as db:
+            self._schema(db)
+            row=db.execute("SELECT target_spec FROM tumblr_post_mutations WHERE operation_key=?",(key,)).fetchone()
+        return json.loads(row[0]) if row and row[0] else None
+
+    def _change_state(self,key,state,signature=None):
         with closing(self.drafts._connect()) as db:
             self._schema(db)
             db.execute("BEGIN IMMEDIATE")
             row=db.execute(
-                "SELECT state FROM tumblr_post_mutations WHERE operation_key=?",
+                "SELECT state,source_draft_id FROM tumblr_post_mutations WHERE operation_key=?",
                 (key,)).fetchone()
             if row is None:
                 raise ValueError("tumblr_post_receipt_missing")
+            if state=="verified" and signature is not None:
+                db.execute("UPDATE tumblr_publish_receipts SET media_signature=? WHERE draft_id=?",
+                    (json.dumps(signature,ensure_ascii=False,sort_keys=True),row[1]))
             db.execute("UPDATE tumblr_post_mutations SET state=? WHERE operation_key=?",
                        (state,key))
             db.commit()
@@ -188,7 +216,7 @@ class PublishedPostLifecycle:
             "/v2/blog/"+self.publisher.blog+".tumblr.com/posts/"+
             post_id+"?post_format=npf",bearer)
 
-    def _verify_text(self,post_id,expected,bearer,source):
+    def _verify_text(self,post_id,expected,bearer,source,spec=None):
         raw=self._get_post(post_id,bearer)
         post=raw.get("response") if isinstance(raw,dict) else None
         if (not isinstance(post,dict) or not isinstance(raw.get("meta"),dict)
@@ -211,7 +239,14 @@ class PublishedPostLifecycle:
         if not row:
             raise ValueError("tumblr_post_readback_unverified")
         expected_signature=json.loads(row[0]) if row[0] is not None else {"assets":[],"tags":[]}
-        if self.publisher.media_signature(post)!=expected_signature:
+        actual=self.publisher.media_signature(post)
+        if spec is None:
+            matches=actual==expected_signature
+        else:
+            matches=(actual["tags"]==spec["tags"] and
+                     ([asset[0] for asset in actual["assets"]]==spec["kinds"]
+                      if spec["replace"] else actual["assets"]==expected_signature["assets"]))
+        if not matches:
             raise ValueError("tumblr_post_readback_unverified")
         return post
 
@@ -264,11 +299,18 @@ class PublishedPostLifecycle:
                 new_text=revised[0]
         self.publisher.budget.reserve(1)
         bearer=self.publisher.token_provider()
+        signature=None
         if kind=="edit":
-            self._verify_text(post_id,new_text,bearer,source)
+            spec=self._target_spec(key)
+            if state=="reserved" and spec and spec["replace"]:
+                # No accepted provider receipt: matching media count/type
+                # alone cannot prove an uncertain upload was applied.
+                raise ValueError("tumblr_post_reconcile_required")
+            post=self._verify_text(post_id,new_text,bearer,source,spec)
+            signature=self.publisher.media_signature(post)
         else:
             self._verify_deleted(post_id,bearer)
-        self._change_state(key,"verified")
+        self._change_state(key,"verified",signature)
         return self._result(kind,post_id,new_text)
 
     def perform(self,action,target,payload):
@@ -297,12 +339,15 @@ class PublishedPostLifecycle:
         if state=="reserved":
             raise ValueError("tumblr_post_reconcile_required")
         if state in ("sent","verified"):
+            signature=None
             if kind=="edit":
-                self._verify_text(post_id,new_text,bearer,source)
+                post=self._verify_text(post_id,new_text,bearer,source,
+                    self._target_spec(key) if state=="sent" else None)
+                signature=self.publisher.media_signature(post)
             else:
                 self._verify_deleted(post_id,bearer)
             if state=="sent":
-                self._change_state(key,"verified")
+                self._change_state(key,"verified",signature)
             return self._result(kind,post_id,new_text)
         # Exactly one remote mutation per new operation, at most three calls.
         try:
@@ -312,33 +357,54 @@ class PublishedPostLifecycle:
             self._cancel_unwritten(key)
             raise ValueError("tumblr_post_external_changed") from None
         path="/v2/blog/"+self.publisher.blog+".tumblr.com/"
+        files=[]
+        spec=None
         if kind=="edit":
             method="PUT"
             path+="posts/"+post_id
-            # Existing approved media are retained by their verified provider
-            # references; editing text never uploads again or drops tags.
-            content=[{"type":"text","text":new_text}]
-            for block in original["content"][1:]:
-                media=block["media"]
-                entries=media if isinstance(media,list) else [media]
-                cleaned=[{k:item[k] for k in ("url","type","width","height") if k in item}
-                         for item in entries]
-                content.append({"type":block["type"],
-                                "media":cleaned if block["type"]=="image" else cleaned[0]})
-                if block["type"]=="video":
-                    content[-1]["provider"]="tumblr"
-            body={"state":"published","content":content,"send_to_twitter":False}
-            if original.get("tags"):
-                body["tags"]=",".join(original["tags"])
-            if original.get("layout"):
-                body["layout"]=original["layout"]
+            # Revision has been locked by the existing mutation reservation.
+            # Explicit saved refs replace all media; absent refs retain them.
+            # No new store, upload route, or independent authority.
+            try:
+                authoring=self.drafts.preview(revision)
+                replace=bool(authoring["attachment_ids"] or authoring["media_job_ids"])
+                tags=authoring["tags"] or original.get("tags",[])
+                if any("," in tag or "\n" in tag or "\r" in tag for tag in tags):
+                    raise ValueError("tumblr_publish_tags_invalid")
+                content=[{"type":"text","text":new_text}]
+                if replace:
+                    blocks,files=self.publisher._media_parts(authoring)
+                    if not callable(getattr(self.publisher.writer,"mutate_media",None)):
+                        raise ValueError("tumblr_publish_media_not_connected")
+                    content.extend(blocks)
+                else:
+                    for block in original["content"][1:]:
+                        media=block["media"]
+                        entries=media if isinstance(media,list) else [media]
+                        cleaned=[{k:item[k] for k in ("url","type","width","height") if k in item}
+                                 for item in entries]
+                        content.append({"type":block["type"],
+                                        "media":cleaned if block["type"]=="image" else cleaned[0]})
+                        if block["type"]=="video":
+                            content[-1]["provider"]="tumblr"
+                body={"state":"published","content":content,"send_to_twitter":False}
+                if tags:
+                    body["tags"]=",".join(tags)
+                if not replace and original.get("layout"):
+                    body["layout"]=original["layout"]
+                spec={"replace":replace,"tags":sorted(set(tags)),
+                      "kinds":[block["type"] for block in content[1:]]}
+                self._set_target_spec(key,spec)
+            except (ValueError,OSError):
+                self._cancel_unwritten(key)
+                raise
         else:
             method="POST"
             path+="post/delete"
             body={"id":post_id}
         try:
-            response=self.publisher.writer.mutate_json(
-                method,path,bearer,body,self.publisher.budget)
+            response=(self.publisher.writer.mutate_media(path,bearer,body,files,self.publisher.budget)
+                      if files else self.publisher.writer.mutate_json(method,path,bearer,body,self.publisher.budget))
         except ValueError as exc:
             if str(exc) in ("tumblr_rate_limited","tumblr_auth_expired",
                              "tumblr_permission_denied","tumblr_mutation_rejected"):
@@ -352,9 +418,11 @@ class PublishedPostLifecycle:
                 # Successful status but inconsistent provider receipt: unknown.
                 raise ValueError("tumblr_mutation_uncertain")
         self._change_state(key,"sent")
+        signature=None
         if kind=="edit":
-            self._verify_text(post_id,new_text,bearer,source)
+            post=self._verify_text(post_id,new_text,bearer,source,spec)
+            signature=self.publisher.media_signature(post)
         else:
             self._verify_deleted(post_id,bearer)
-        self._change_state(key,"verified")
+        self._change_state(key,"verified",signature)
         return self._result(kind,post_id,new_text)

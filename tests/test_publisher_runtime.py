@@ -109,6 +109,20 @@ class PublisherRuntimeTests(unittest.TestCase):
             {"content":[{"type":"video","media":{"identifier":"media0","type":"video/mp4"}}]},
             [("media0","video/mp4",b"\x00\x01video")],self.budget)["meta"]["status"],201)
 
+    def test_multipart_mutation_reuses_encoder_and_put_transport(self):
+        from tumblrkit.publisher_runtime import PostTransport
+        transport=PostTransport()
+        def capture(method,path,bearer,data,content_type,budget):
+            self.assertEqual(method,"PUT")
+            self.assertTrue(path.endswith("/posts/123"))
+            self.assertIn(b'name="json"',data)
+            self.assertIn(b'name="media0"',data)
+            return {"meta":{"status":200},"response":{"id":"123"}}
+        transport._mutate=capture
+        result=transport.mutate_media("/v2/blog/owner.tumblr.com/posts/123","token",
+            {"content":[]},[("media0","image/png",b"png")],self.budget)
+        self.assertEqual(result["meta"]["status"],200)
+
     def test_rich_missing_media_does_not_send_text_only(self):
         self.drafts.set_meta(self.draft["id"],self.draft["text"],{"media_job_ids":["2"*32]})
         with self.assertRaisesRegex(ValueError,"tumblr_publish_media_not_connected"):

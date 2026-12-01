@@ -1179,18 +1179,33 @@ class Assistant:
                         "既存投稿の状態または修正案を確認できません。実行していません。",
                         False,recovery=True,action=action,provider=provider)
                 expected_digest=intent["approval"]
+                edit_view=None
                 if action=="tumblr.edit_post":
                     text=("本人のTumblr公開投稿の編集前確認。投稿ID："+intent["post_id"]+
                           "\n現在の本文：\n"+intent["current_text"]+
                           "\n変更後の全文：\n"+intent["new_text"]+
                           "\n確認を押すまでTumblrには反映しません。")
+                    authoring=intent.get("authoring",{})
+                    if authoring.get("attachment_ids") or authoring.get("media_job_ids"):
+                        text+="\n既存の添付 "+str(intent.get("current_media_count",0))+"件を以下の保存済み添付に差し替えます。公開する権利を確認してください。"
+                        edit_view={"kind":"draft_preview","status":"connected","title":"変更後の添付",
+                                   "data":authoring}
+                    elif intent.get("current_media_count"):
+                        text+="\n既存添付は保持します。"
+                    if authoring.get("tags"):
+                        text+="\n変更後のタグ："+", ".join(authoring["tags"])
+                    elif intent.get("current_tags"):
+                        text+="\n既存タグは保持します。"
                 else:
                     text=("【取り消せない削除】本人のTumblr公開投稿を削除します。"+
                           "\n投稿ID："+intent["post_id"]+
                           "\n現在の本文：\n"+intent["current_text"]+
                           "\n削除後は元へ戻せません。確認まで実行しません。")
             self.pending[request_id] = (action, target, expected_digest, cm_disabled, preserved_buttons)
-            return self._pack("confirmation_required", text + omitted + question, False, request_id=request_id, action=action, provider=provider)
+            result=self._pack("confirmation_required", text + omitted + question, False, request_id=request_id, action=action, provider=provider)
+            if action=="tumblr.edit_post" and edit_view is not None:
+                result["view"]=edit_view
+            return result
         result = self.bridge.dispatch(ActionRequest(uuid.uuid4().hex, action, target))
         return self._from_bridge(result, provider)
 

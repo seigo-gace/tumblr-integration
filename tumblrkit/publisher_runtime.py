@@ -46,6 +46,15 @@ class PostTransport:
                           "application/json",budget)
 
     def post_media(self,path,bearer,body,files,budget):
+        data,content_type=self._multipart(body,files)
+        return self._post(path,bearer,data,content_type,budget)
+
+    def mutate_media(self,path,bearer,body,files,budget):
+        data,content_type=self._multipart(body,files)
+        return self._mutate("PUT",path,bearer,data,content_type,budget)
+
+    @staticmethod
+    def _multipart(body,files):
         boundary="Tumblr"+uuid.uuid4().hex
         parts=[("--"+boundary+'\r\nContent-Disposition: form-data; name="json"\r\n'
                 "Content-Type: application/json\r\n\r\n").encode("ascii"),
@@ -57,8 +66,7 @@ class PostTransport:
                            '"; filename="'+name+MIME_EXT[mime]+'"\r\nContent-Type: '+mime+
                            "\r\n\r\n").encode("ascii"),data,b"\r\n"])
         parts.append(("--"+boundary+"--\r\n").encode("ascii"))
-        return self._post(path,bearer,b"".join(parts),
-                          "multipart/form-data; boundary="+boundary,budget)
+        return b"".join(parts),"multipart/form-data; boundary="+boundary
 
     def _post(self,path,bearer,data,content_type,budget):
         if not re.fullmatch(r"/v2/blog/[a-z0-9-]+\.tumblr\.com/posts",path):
@@ -94,17 +102,20 @@ class PostTransport:
 
     def mutate_json(self, method, path, bearer, body, budget):
         """Official, single-attempt owner post edit/delete. No redirects/retry."""
+        return self._mutate(method,path,bearer,json.dumps(body,ensure_ascii=False).encode("utf-8"),
+                            "application/json",budget)
+
+    def _mutate(self,method,path,bearer,data,content_type,budget):
         edit=bool(method=="PUT" and re.fullmatch(
             r"/v2/blog/[a-z0-9-]+\.tumblr\.com/posts/[0-9]{1,25}",path))
         delete=bool(method=="POST" and re.fullmatch(
             r"/v2/blog/[a-z0-9-]+\.tumblr\.com/post/delete",path))
         if not edit and not delete:
             raise ValueError("tumblr_mutation_path_invalid")
-        request=Request(API+path,
-            data=json.dumps(body,ensure_ascii=False).encode("utf-8"),
+        request=Request(API+path,data=data,
             headers={"Authorization":"Bearer "+bearer,
                      "User-Agent":"TGtumbler-Operation-Assistant/1.0",
-                     "Content-Type":"application/json",
+                     "Content-Type":content_type,
                      "Accept":"application/json"},method=method)
         try:
             with build_opener(RejectRedirects()).open(request,timeout=15) as response:
@@ -249,7 +260,10 @@ class PublisherAdapter:
             name="media"+str(i)
             kind="video" if mime=="video/mp4" else "image"
             media={"type":mime,"identifier":name}
-            blocks.append({"type":kind,"media":media if kind=="video" else [media]})
+            block={"type":kind,"media":media if kind=="video" else [media]}
+            if kind=="video":
+                block["provider"]="tumblr"
+            blocks.append(block)
             files.append((name,mime,data))
         return blocks,files
 

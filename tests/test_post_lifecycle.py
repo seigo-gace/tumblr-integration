@@ -159,6 +159,48 @@ class PublishedLifecycleTests(unittest.TestCase):
         result=self.assistant.turn(confirm=True,request_id=proposal["request_id"])
         self.assertEqual(result["state"],"completed",result)
 
+    def test_replace_media_revision_and_tags_updates_existing_receipt(self):
+        from types import SimpleNamespace
+        revision=self.store.save(self.source["text"])
+        self.store.set_meta(revision["id"],revision["text"],
+                            {"attachment_ids":["1"*32],"tags":["変更"]})
+        self.publisher.attachments=SimpleNamespace(get=lambda ident:
+            {"media_type":"image/png","data":b"replacement"})
+        asset={"type":"image","media":[{"url":"https://64.media.tumblr.com/replaced.png","type":"image/png"}]}
+        old_get=self.fake.get
+        def get(path,bearer):
+            response=old_get(path,bearer)
+            if any(action=="edit" for action,_ in self.fake.calls):
+                response["response"]["content"].append(asset)
+                response["response"]["tags"]=["変更"]
+            return response
+        self.fake.get=get
+        def mutate(path,bearer,body,files,budget):
+            self.assertEqual(files,[("media0","image/png",b"replacement")])
+            self.assertEqual(body["tags"],"変更")
+            return self.fake.mutate_json("PUT",path,bearer,body,budget)
+        self.fake.mutate_media=mutate
+        target=self.source["id"]+":"+revision["id"]
+        proposal=self._propose("tumblr.edit_post",target)
+        self.assertIn("差し替え",proposal["text"])
+        result=self.assistant.turn(confirm=True,request_id=proposal["request_id"])
+        self.assertEqual(result["state"],"completed",result)
+        self.assertEqual(len([x for x in self.fake.calls if x[0]=="edit"]),1)
+        with sqlite3.connect(self.store.path) as db:
+            signature=json.loads(db.execute("SELECT media_signature FROM tumblr_publish_receipts WHERE draft_id=?",(self.source["id"],)).fetchone()[0])
+        self.assertEqual(signature,{"assets":[["image","https://64.media.tumblr.com/replaced.png"]],"tags":["変更"]})
+        self.assertTrue(next(x for x in self.store.list() if x["id"]==revision["id"])["locked"])
+
+    def test_replace_media_revision_metadata_changed_after_approval_never_writes(self):
+        revision=self.store.save("新しい本文")
+        self.store.set_meta(revision["id"],revision["text"],{"attachment_ids":["1"*32]})
+        target=self.source["id"]+":"+revision["id"]
+        proposal=self._propose("tumblr.edit_post",target)
+        self.store.set_meta(revision["id"],revision["text"],{"attachment_ids":["2"*32]})
+        result=self.assistant.turn(confirm=True,request_id=proposal["request_id"])
+        self.assertEqual(result["state"],"failed")
+        self.assertEqual(self.fake.calls,[])
+
     def test_multiple_owner_approved_revisions_never_create_new_post(self):
         first,_=self._edit("一回目の修正")
         req=self._propose("tumblr.edit_post",first)
