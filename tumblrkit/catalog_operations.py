@@ -173,7 +173,7 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
             "この文面は保存済みの企画条件から作成した下書きです。"
             "公開と当選通知は別の操作です。")
     from tumblrkit.gate_entry_runtime import GateEntry
-    public=GateEntry(db,telegram).prepare(campaign_id,"campaign-entry")
+    public=GateEntry(db,telegram).prepare(campaign_id,"campaign-entry",local_only=False)
     if public["public_url"]:
         text+="\n応募はこちら："+public["public_url"]
     else:
@@ -202,7 +202,7 @@ def _share_text(db, drafts, campaign_id, referrer_id, *, author=None, telegram=N
             "このコードは紹介台帳に保存済みです。")
     from tumblrkit.gate_entry_runtime import GateEntry
     public=GateEntry(db,telegram).prepare(campaign_id,"referral:"+issued["referral_code"],
-                                        referral_code=issued["referral_code"])
+                                        referral_code=issued["referral_code"],local_only=False)
     text+=("\n紹介はこちら："+public["public_url"] if public["public_url"] else "\n公開URLは未発行です。")
     saved = drafts.save(text)
     drafts.set_meta(saved["id"], saved["text"],

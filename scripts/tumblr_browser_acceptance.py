@@ -12,7 +12,7 @@ def main():
         root=Path(work)
         home=root/"home"
         home.mkdir()
-        with patch.dict(os.environ, {"HOME":str(home)}):
+        with patch.dict(os.environ, {"HOME":str(home), "PLAYWRIGHT_BROWSERS_PATH":os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(Path.home()/".cache/ms-playwright")}):
             release=build_release(Path("app"),root/"dist",os.environ.get("GITHUB_SHA","a"*40))
             token="isolated-browser-test-only"
             with AppServer(release,token,assistant=Assistant(providers=[])) as server:

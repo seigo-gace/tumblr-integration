@@ -42,9 +42,11 @@ class GateEntry:
     def __init__(self,db,telegram):
         self.db,self.telegram=db,telegram
 
-    def prepare(self,campaign,source,referral_code=None):
-        link=CoreLinkStore(self.db).create(campaign,source)
+    def prepare(self,campaign,source,referral_code=None,*,local_only=True):
         topic=campaign_topic(self.db,campaign)
+        if not local_only and not capable(self.telegram,topic):
+            return {"link_id":None,"public_url":None}
+        link=CoreLinkStore(self.db).create(campaign,source)
         previous=self.db.execute("SELECT posting_topic_id,referral_code,public_url FROM gate_entry_links WHERE link_id=?",(link,)).fetchone()
         if previous:
             if previous[0]!=topic or previous[1]!=referral_code:
