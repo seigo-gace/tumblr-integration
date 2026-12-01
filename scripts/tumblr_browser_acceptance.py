@@ -12,6 +12,7 @@ def main():
         root=Path(work)
         home=root/"home"
         home.mkdir()
+        (home/".config"/"tgtumbler"/"tumblr-oauth").mkdir(parents=True,mode=0o700)
         with patch.dict(os.environ, {"HOME":str(home), "PLAYWRIGHT_BROWSERS_PATH":os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(Path.home()/".cache/ms-playwright")}):
             release=build_release(Path("app"),root/"dist",os.environ.get("GITHUB_SHA","a"*40))
             token="isolated-browser-test-only"
@@ -35,7 +36,10 @@ def main():
                     page.locator("#draft-list").get_by_role("button",name="プレビュー",exact=True).click()
                     expect(page.locator("#messages")).to_contain_text("実ブラウザの保存試験")
                     assert any(d["text"]=="実ブラウザの保存試験" for d in server.httpd.draft_store.list())
-                    page.locator("#show-library").click()
+                    with page.expect_response(lambda res: "/library?" in res.url) as lib:
+                        page.locator("#show-library").click()
+                    assert lib.value.status==200, f"library HTTP {lib.value.status}"
+                    assert lib.value.json()["verified"] is True
                     expect(page.locator(".library-panel").first).to_be_visible()
                     page.locator('[data-goal="投稿"]').click()
                     expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","true")
