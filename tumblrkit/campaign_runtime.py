@@ -67,6 +67,11 @@ CREATE TABLE IF NOT EXISTS campaign_notifications(
  message_ref TEXT,
  updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS campaign_notification_authorizations(
+ event_id TEXT PRIMARY KEY REFERENCES campaign_notifications(event_id),
+ authorized_at INTEGER NOT NULL,
+ checked_at INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -504,6 +509,80 @@ class CampaignContest:
                 "WHERE o.campaign_id=? ORDER BY o.created_at,n.event_id",
                 (campaign_id,)).fetchall()
         ]
+
+    def winner_notice_preview(self,campaign_id):
+        """Actual current winners and delivery state, without sending anything."""
+        self._ident(campaign_id)
+        if not self.db.execute("SELECT 1 FROM campaign_contests WHERE campaign_id=?",
+                               (campaign_id,)).fetchone():
+            raise ValueError("campaign_missing")
+        now=int(self.clock())
+        rows=self.db.execute(
+            "SELECT n.event_id,o.applicant_id,n.state,a.authorized_at,a.checked_at,"
+            "e.status,e.claim_deadline,c.state "
+            "FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id "
+            "JOIN campaign_entries e ON e.campaign_id=o.campaign_id AND e.applicant_id=o.applicant_id "
+            "JOIN campaign_contests c ON c.campaign_id=o.campaign_id "
+            "LEFT JOIN campaign_notification_authorizations a ON a.event_id=n.event_id "
+            "WHERE o.campaign_id=? AND o.state='winner' ORDER BY o.created_at,n.event_id",
+            (campaign_id,)).fetchall()
+        selectable=[]
+        progress=[]
+        for event,user,state,approved,checked,status,deadline,contest_state in rows:
+            active=status=="winner" and deadline is not None and deadline>now and contest_state=="drawn"
+            select=active and state!="verified" and (
+                approved is None or (state=="needs_reconcile" and checked!=0))
+            if select:
+                selectable.append(event)
+            label=("送信確認済み" if state=="verified" else
+                   "送信対象外・受取終了" if not active else
+                   "結果不明・再照合可能" if state in ("sending","needs_reconcile") and select else
+                   "送信待ち" if approved is not None else "未送信")
+            progress.append({"event_id":event,"applicant_id":user,"state":state,
+                             "label":label,"selectable":select})
+        return {"campaign_id":campaign_id,"notice_ids":selectable,"items":progress,
+                "queued":sum(x["label"]=="送信待ち" for x in progress),
+                "verified":sum(x["state"]=="verified" for x in progress)}
+
+    def authorize_winner_notices(self,campaign_id,notice_ids):
+        """Persist only the owner-confirmed exact snapshot."""
+        if (not isinstance(notice_ids,list) or not notice_ids or len(notice_ids)>10000
+                or any(not isinstance(x,str) or len(x)!=64
+                       or any(c not in "0123456789abcdef" for c in x) for x in notice_ids)
+                or len(set(notice_ids))!=len(notice_ids)):
+            raise ValueError("campaign_notice_selection_invalid")
+        with self.db:
+            if not self.db.in_transaction:
+                self.db.execute("BEGIN IMMEDIATE")
+            if self.winner_notice_preview(campaign_id)["notice_ids"]!=notice_ids:
+                raise ValueError("campaign_notice_selection_changed")
+            now=int(self.clock())
+            self.db.executemany(
+                "INSERT INTO campaign_notification_authorizations(event_id,authorized_at,checked_at) "
+                "VALUES(?,?,0) ON CONFLICT(event_id) DO UPDATE SET authorized_at=excluded.authorized_at,checked_at=0",
+                [(event,now) for event in notice_ids])
+        return len(notice_ids)
+
+    def next_authorized_notice(self):
+        """One bounded attempt, with durable authorization and no blind replay."""
+        now=int(self.clock())
+        with self.db:
+            if not self.db.in_transaction:
+                self.db.execute("BEGIN IMMEDIATE")
+            row=self.db.execute(
+                "SELECT n.event_id,o.campaign_id FROM campaign_notification_authorizations a "
+                "JOIN campaign_notifications n ON n.event_id=a.event_id "
+                "JOIN campaign_outcomes o ON o.event_id=n.event_id "
+                "JOIN campaign_entries e ON e.campaign_id=o.campaign_id AND e.applicant_id=o.applicant_id "
+                "JOIN campaign_contests c ON c.campaign_id=o.campaign_id "
+                "WHERE c.state='drawn' AND o.state='winner' AND e.status='winner' AND e.claim_deadline>? "
+                "AND (a.checked_at=0 OR a.checked_at<=?) "
+                "AND (n.state IN ('pending','sending') OR (n.state='needs_reconcile' AND a.checked_at=0)) "
+                "ORDER BY a.checked_at,a.authorized_at,n.event_id LIMIT 1",(now,now-60)).fetchone()
+            if row:
+                self.db.execute("UPDATE campaign_notification_authorizations SET checked_at=? WHERE event_id=?",
+                                (now,row[0]))
+        return {"event_id":row[0],"campaign_id":row[1]} if row else None
 
     def pending_notifications(self,campaign_id):
         """Read-only delivery work for existing MPB; never invent a Bot DM."""

@@ -81,4 +81,54 @@ class GateEntryTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM events WHERE kind='entry'").fetchone()[0],2)
         self.assertEqual(self.db.execute("SELECT cursor FROM gate_entry_links WHERE link_id=?",(link,)).fetchone()[0],2)
 
+    def test_conversation_winner_notifications_bind_preview_and_use_real_outbox(self):
+        import time
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.conversation_ops import perform
+        from tumblrkit.gate_entry_runtime import deliver_authorized_notice
+        now=int(time.time())
+        contest=CampaignContest(self.db,clock=lambda:now,eligibility=lambda *_:True)
+        contest.create("contest","賞品",deadline=now+60,winners=2,gate_topic_id="100")
+        contest.enter("contest","43")
+        contest.enter("contest","44")
+        contest.clock=lambda:now+61
+        contest.draw("contest")
+        self.allowed=True
+        assistant=Assistant()
+        assistant.catalog_perform=lambda action,payload:perform(action,payload,{"campaign_db":self.db,"telegram":self.owner})
+        turn=assistant.turn("当選者へ通知\n企画ID: contest")
+        self.assertEqual(turn["state"],"confirmation_required")
+        self.assertIn("2件",turn["text"])
+        self.assertEqual(len(turn["view"]["rows"]),2)
+        self.assertIsNone(deliver_authorized_notice(self.db,self.owner))
+        self.assertFalse(any(p["action"]=="winner_dm" for p in self.calls))
+        confirmed=assistant.turn(confirm=True,request_id=turn["request_id"])
+        self.assertEqual(confirmed["state"],"completed")
+        self.assertFalse(confirmed["executed"])
+        self.assertIn("送信完了ではありません",confirmed["text"])
+        self.assertTrue(deliver_authorized_notice(self.db,self.owner)["verified"])
+        self.assertTrue(deliver_authorized_notice(self.db,self.owner)["verified"])
+        self.assertIsNone(deliver_authorized_notice(self.db,self.owner))
+        sent=[p for p in self.calls if p["action"]=="winner_dm"]
+        self.assertEqual({p["user_id"] for p in sent},{"43","44"})
+        self.assertEqual(len(sent),2)
+        self.assertEqual(CampaignContest(self.db).winner_notice_preview("contest")["verified"],2)
+        self.assertFalse(any(p["action"]=="publish" for p in self.calls))
+
+    def test_confirmed_winner_snapshot_refuses_changed_ledger(self):
+        import time
+        now=int(time.time())
+        contest=CampaignContest(self.db,clock=lambda:now,eligibility=lambda *_:True)
+        contest.create("contest","賞品",deadline=now+60,winners=2,gate_topic_id="100")
+        contest.enter("contest","43");contest.enter("contest","44")
+        contest.clock=lambda:now+61;contest.draw("contest")
+        ids=contest.winner_notice_preview("contest")["notice_ids"]
+        self.assertEqual(len(ids),2)
+        self.allowed=True
+        self.assertTrue(deliver_notice(self.db,self.owner,"contest",ids[0])["verified"])
+        with self.assertRaisesRegex(ValueError,"campaign_notice_selection_changed"):
+            contest.authorize_winner_notices("contest",ids)
+        self.assertIsNone(contest.next_authorized_notice())
+        self.assertEqual(len([p for p in self.calls if p["action"]=="winner_dm"]),1)
+
 if __name__=="__main__":unittest.main()

@@ -166,13 +166,19 @@ def _wanted(action):
     return FIELDS[action]
 
 
+def _required(action):
+    # The owner chooses a campaign, not an internal notification event ID.
+    return tuple(field for field in _wanted(action)
+                 if not (action=="campaign.08" and field=="event_id"))
+
+
 def ingest(dialog, text):
     """Return active when the utterance belongs to the catalog conversation."""
     found = find_actions(text)
     extracted = extract(text)
     current = dialog.get("current")
     if current and not found:
-        missing = [field for field in _wanted(current) if field not in dialog["fields"]]
+        missing = [field for field in _required(current) if field not in dialog["fields"]]
         if missing and text.strip():
             value = extracted.get(missing[0], text.strip())
             if value:
@@ -205,7 +211,7 @@ def step(dialog):
     action = dialog.get("current")
     if not action:
         return {"kind": "done"}
-    missing = [field for field in _wanted(action) if field not in dialog["fields"]]
+    missing = [field for field in _required(action) if field not in dialog["fields"]]
     name = BY_ID[action].name
     if missing:
         question = _ASK.get((action, missing[0]), "「" + name + "」の" + QUESTIONS[missing[0]])

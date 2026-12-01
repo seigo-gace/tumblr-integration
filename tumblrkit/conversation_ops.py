@@ -561,9 +561,12 @@ def _campaign_outcome(services, payload):
     if not any(row["campaign_id"] == payload["campaign_id"] for row in contest.list_campaigns()):
         raise ValueError("campaign_missing")
     rows = contest.outcomes(payload["campaign_id"])
-    return _done("企画結果の台帳です。件数: " + str(len(rows)) + "。通知の到達を示すものではありません。",
-                 view=_records_view("企画結果", ["name", "status", "value"], [
-                     {"name": row["applicant_id"], "status": row["state"], "value": row["event_id"]}
+    notices={item["event_id"]:item["label"] for item in
+             contest.winner_notice_preview(payload["campaign_id"])["items"]}
+    return _done("企画結果の台帳です。件数: " + str(len(rows)) + "。当選通知は実際の配送記録と区別して表示します。",
+                 view=_records_view("企画結果", ["name", "status", "label", "value"], [
+                     {"name": row["applicant_id"], "status": row["state"],
+                      "label":notices.get(row["event_id"],""), "value": row["event_id"]}
                      for row in rows]))
 
 
@@ -641,6 +644,20 @@ def _registered_tags(services, payload):
 
 
 def perform(action, payload, services):
+    if action == "campaign.winner_notice_preview":
+        if not isinstance(payload,dict) or set(payload)!={"campaign_id"}:
+            raise ValueError("campaign_notice_selection_invalid")
+        preview=_contest(services).winner_notice_preview(payload["campaign_id"])
+        return _done("現在の当選通知を確認しました。", notice_ids=preview["notice_ids"],
+                     queued_count=preview["queued"], verified_count=preview["verified"],
+                     view=_records_view("当選通知",["name","status"],[
+                         {"name":x["applicant_id"],"status":x["label"]} for x in preview["items"]]))
+    if action == "campaign.08" and isinstance(payload,dict) and "notice_ids" in payload:
+        if set(payload)!={"campaign_id","notice_ids"}:
+            raise ValueError("campaign_notice_selection_invalid")
+        count=_contest(services).authorize_winner_notices(payload["campaign_id"],payload["notice_ids"])
+        return _done(str(count)+"件の当選DMを送信待ちに登録しました。到達確認は企画結果で確認できます。まだ送信完了ではありません。",
+                     queued=True,queued_count=count)
     if action == "discovery.registered_tags":
         return _registered_tags(services, payload if isinstance(payload, dict) else {})
     handler = HANDLERS.get(action)

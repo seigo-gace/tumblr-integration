@@ -101,3 +101,8 @@ All these entries are Source modifications. Actual Host release, external Tumblr
 - `campaign.08`: retained pending outbox; public MPB announcement cannot deliver a winner DM. Existing recipient-specific messenger and readback contract still required.
 - `referral.03`: retain opaque ledger preparation; public URL and owner attribution binding required before send.
 - `referral.05`: `conversation_ops._referral_member` → `ReferralManager.check_attribution`; distinguish GATE membership from actual recorded referral, no write on lookup. `core.confirm_membership` alone records verified attribution/rewards in the existing ledger, with atomic revocation and first attribution protection.
+
+### campaign.08 — owner conversation to existing recipient outbox (Source)
+- Campaign selection no longer requires an internal notification ID. The owner-ledger preview supplies exact current winner events; confirmation binds the event set and rejects a changed ledger. Existing explicit-ID clients are preserved.
+- `assistant.py` → `conversation_ops.py` → `CampaignContest` existing notification outbox and durable owner authorization → existing `appserve.py` timer → `gate_entry_runtime.deliver_notice` → recipient-specific GATE owner DM and readback. Queue acceptance is not delivery; campaign.12 displays actual delivery state. No new Bot, database or worker service.
+- Source tests distinguish prior confirmation, changed-snapshot rejection and recipient dispatch. Actual Telegram delivery, new-follower/join identity, combined criteria and claimant-side form remain separate acceptance conditions; offline tests cannot establish them.

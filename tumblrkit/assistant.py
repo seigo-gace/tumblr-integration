@@ -72,7 +72,7 @@ CATALOG_FIELDS = {
     "engagement.02": (frozenset({"candidate_id", "comment"}),),
     "engagement.07": (frozenset({"engagement_action", "target"}),),
     "campaign.02": (frozenset({"campaign_id"}),),
-    "campaign.08": (frozenset({"campaign_id", "event_id"}),),
+    "campaign.08": (frozenset({"campaign_id"}), frozenset({"campaign_id", "event_id"})),
     "referral.02": (frozenset({"campaign_id", "referrer_id"}),),
     "referral.03": (
         frozenset({"campaign_id", "source_post_id"}),
@@ -804,7 +804,44 @@ class Assistant:
                                 "evidence": "existing_bridge_registry", "executed": False}
         return response
 
+    def _hold_winner_notices(self, fields, provider):
+        # The exact recipient set comes only from the existing owner ledger.
+        if self.catalog_perform is None:
+            return self._pack("not_connected","通知の保存先が未接続です。送信していません。",
+                              False,recovery=True,action="campaign.08",provider=provider)
+        try:
+            result=self.catalog_perform("campaign.winner_notice_preview",
+                                        {"campaign_id":fields["campaign_id"]})
+        except (KeyError,ValueError,TypeError,OSError):
+            return self._pack("failed","当選通知の対象を確認できません。送信していません。",
+                              False,recovery=True,action="campaign.08",provider=provider)
+        ids=result.get("notice_ids") if isinstance(result,dict) and result.get("verified") is True else None
+        if (not isinstance(ids,list) or any(not isinstance(x,str) or not re.fullmatch(r"[0-9a-f]{64}",x)
+                                          for x in ids) or len(set(ids))!=len(ids)):
+            return self._pack("failed","当選通知の対象を確認できません。送信していません。",
+                              False,recovery=True,action="campaign.08",provider=provider)
+        if not ids:
+            self.dialog["current"]=None
+            self.dialog["fields"]={}
+            response=self._pack("completed","新たに送信または照合する当選通知はありません。送信待ち: "+
+                                str(result.get("queued_count",0))+"件、到達確認済み: "+
+                                str(result.get("verified_count",0))+"件。",
+                                False,action="campaign.08",provider=provider)
+        else:
+            request_id=uuid.uuid4().hex
+            self.pending[request_id]={"kind":"catalog","action":"campaign.08",
+                                      "payload":{"campaign_id":fields["campaign_id"],"notice_ids":list(ids)}}
+            self.dialog["paused"]=True
+            response=self._pack("confirmation_required","企画 "+fields["campaign_id"]+" の当選通知 "+
+                                str(len(ids))+"件を送信・照合します。確認を押すまで送信しません。",
+                                False,request_id=request_id,action="campaign.08",provider=provider)
+        if isinstance(result.get("view"),dict):
+            response["view"]=result["view"]
+        return response
+
     def _hold(self, decision):
+        if decision["action"]=="campaign.08" and not decision["fields"].get("event_id"):
+            return self._hold_winner_notices(decision["fields"],"conversation")
         request_id = uuid.uuid4().hex
         self.pending[request_id] = {"kind": "catalog", "action": decision["action"],
                                     "payload": decision["fields"]}
@@ -840,7 +877,7 @@ class Assistant:
             return self._pack("failed", "操作の結果を確認できません。完了扱いしません。",
                               False, recovery=True, action=action, provider="conversation")
         text = result.get("summary") if isinstance(result.get("summary"), str) else "操作を実行しました。"
-        external = action in CATALOG_EXTERNAL or result.get("external") is True
+        external = (action in CATALOG_EXTERNAL and result.get("queued") is not True) or result.get("external") is True
         # Saved preview text and bounded authoring metadata must not be truncated.
         limit = 6000 if action == "publisher.06" else 2000
         response = self._pack("completed", text[:limit], external, action=action, provider="conversation")
@@ -1021,6 +1058,8 @@ class Assistant:
                 "この運営操作に必要な入力が不足しています。画面の項目を指定してください。実行していません。",
                 False, recovery=True, action=action, provider=provider)
         external = action in CATALOG_EXTERNAL or (action == "referral.03" and "destination" in payload)
+        if action=="campaign.08" and "event_id" not in payload:
+            return self._hold_winner_notices(payload,provider)
         if (external or not owner_selected) and provider != "confirmed":
             request_id = uuid.uuid4().hex
             self.pending[request_id] = {"kind": "catalog", "action": action, "payload": payload}

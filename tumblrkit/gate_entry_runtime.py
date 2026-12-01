@@ -168,3 +168,11 @@ def deliver_notice(db,telegram,campaign,event):
     else:
         result=owner.reconcile_notification(event,messenger)
     return {**result,"verified":result["state"]=="verified"}
+
+
+def deliver_authorized_notice(db,telegram):
+    """Use the existing owner timer and recipient-bound delivery receipt."""
+    task=CampaignContest(db).next_authorized_notice()
+    if task is None:
+        return None
+    return deliver_notice(db,telegram,task["campaign_id"],task["event_id"])

@@ -1616,6 +1616,17 @@ class AppServer:
                             GateEntry(db,telegram).sync_once()
                 except (sqlite3.Error,OSError,ValueError):
                     pass
+                # Independent owner-confirmed winner delivery via existing timer.
+                try:
+                    from tumblrkit.gate_entry_runtime import deliver_authorized_notice
+                    from contextlib import closing
+                    from tumblrkit.core import connect
+                    telegram=self.httpd.assistant.bridge.adapters.get("telegram")
+                    if callable(getattr(telegram,"winner_dm",None)):
+                        with closing(connect(str(self.httpd.draft_store.path))) as db:
+                            deliver_authorized_notice(db,telegram)
+                except (sqlite3.Error,OSError,ValueError):
+                    pass
         self.scheduler_thread=threading.Thread(target=process_schedules,daemon=True)
         self.scheduler_thread.start()
 
