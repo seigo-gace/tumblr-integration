@@ -778,6 +778,10 @@
       if(view.kind==="media_history"){
         mediaHistoryQuery=view.candidate_id||"";mediaHistory(view.data.offset,null,view.data);return;
       }
+      if(view.kind==="analytics_download"&&["today","week","month"].includes(view.period)){
+        const a=document.createElement("a");a.href="/analytics/report?period="+encodeURIComponent(view.period);
+        a.textContent="CSVレポートを取得";messages.appendChild(a);return;
+      }
       if(view.kind==="media_download"&&/^[0-9a-f]{32}$/.test(view.id)){
         const a=document.createElement("a");a.href="/media/file/"+view.id;
         a.textContent="保存済みファイルを取得";messages.appendChild(a);return;

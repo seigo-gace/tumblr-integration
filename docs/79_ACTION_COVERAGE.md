@@ -54,23 +54,23 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `campaign.01` | 新規企画を作る | UI `campaign` | Navigation only; individual action unverified |
 | `campaign.02` | 企画文を作る | UI `campaign`, owner `POST /catalog-operations` | Source only; draft from saved contest terms; runtime verification pending |
 | `campaign.03` | 応募条件を設定 | UI `campaign`, `POST /campaigns` configure (pre-entry only) | Source only; runtime verification pending |
-| `campaign.04` | 応募状況を見る | UI `campaign` | Navigation only; individual action unverified |
-| `campaign.05` | 重複・無効候補を見る | UI `campaign`, `POST /campaigns` audit (bounded GATE recheck) | Source only; runtime verification pending |
+| `campaign.04` | 応募状況を見る | UI `campaign` | Existing conversation result view; Source, runtime unverified |
+| `campaign.05` | 重複・無効候補を見る | UI `campaign`, `POST /campaigns` audit (bounded GATE recheck) | Existing conversation result view; Source, runtime unverified |
 | `campaign.06` | 応募締切を変更 | UI `campaign` | Navigation only; individual action unverified |
 | `campaign.07` | 抽選を実行 | UI `campaign` | Navigation only; individual action unverified |
 | `campaign.08` | 当選者へ通知 | UI `campaign`, owner `POST /catalog-operations` | Source only; existing outbox plus bound Telegram owner; runtime verification pending |
-| `campaign.09` | 期限切れを確認 | UI `campaign`, `POST /campaigns` expiries (read-only preview) | Source only; runtime verification pending |
+| `campaign.09` | 期限切れを確認 | UI `campaign`, `POST /campaigns` expiries (read-only preview) | Existing conversation result view; Source, runtime unverified |
 | `campaign.10` | 繰り上げを行う | UI `campaign` | Navigation only; individual action unverified |
 | `campaign.11` | 企画を終了 | UI `campaign` | Navigation only; individual action unverified |
-| `campaign.12` | 企画結果を見る | UI `campaign` | Navigation only; individual action unverified |
+| `campaign.12` | 企画結果を見る | UI `campaign` | Existing conversation result view; Source, runtime unverified |
 | `referral.01` | 紹介リンクを発行 | UI `referral` | Navigation only; individual action unverified |
 | `referral.02` | ワンタッチ共有文を作る | UI `referral`, owner `POST /catalog-operations` | Source only; ledger code copied into a local draft, no public URL; runtime verification pending |
 | `referral.03` | リンクを共有 | UI `referral`, owner `POST /catalog-operations` | Source only; opaque link reference, Telegram send only after confirmation; runtime verification pending |
 | `referral.04` | 紹介キャンペーンを設定 | UI `referral`, owner `POST /catalog-operations` | Source only; existing campaign ledger, tiers remain referral.06; runtime verification pending |
 | `referral.05` | 紹介成立を確認 | UI `referral` | Navigation only; individual action unverified |
 | `referral.06` | 段階特典を設定 | UI `referral`, `POST /referrals` set_tier (before first code) | Source only; runtime verification pending |
-| `referral.07` | 特典達成を確認 | UI `referral` | UI + owned operation (Source; CI pending/readback) |
-| `referral.08` | 付与履歴を見る | UI `referral` | Navigation only; individual action unverified |
+| `referral.07` | 特典達成を確認 | UI `referral` | Existing conversation result view; Source, runtime unverified |
+| `referral.08` | 付与履歴を見る | UI `referral` | Existing conversation result view; Source, runtime unverified |
 | `referral.09` | 紹介リンクを停止 | UI `referral` | Navigation only; individual action unverified |
 | `analytics.01` | 今日の集計 | Bridge `analytics.get_summary` | Bridge adapter contract only |
 | `analytics.02` | 今週の集計 | Bridge `analytics.get_summary` | Bridge adapter contract only |
@@ -78,11 +78,11 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `analytics.04` | 期間比較 | UI `analytics` | Conversation displays measured comparisons; Source, runtime unverified |
 | `analytics.05` | フォロワー推移 | UI `analytics` | Conversation displays stored follower history; Source, runtime unverified |
 | `analytics.06` | 投稿別反応 | UI `analytics` | Conversation displays saved mixed notes and own verified actions; Source, runtime unverified |
-| `analytics.07` | キャンペーン成果 | UI `analytics` | Navigation only; individual action unverified |
-| `analytics.08` | 紹介成果 | UI `analytics` | Navigation only; individual action unverified |
-| `analytics.09` | Telegram流入経路 | UI `analytics`, owner `POST /catalog-operations` | Source only; recorded telegram sources only; runtime verification pending |
-| `analytics.10` | 未分類流入を見る | UI `analytics`, owner `POST /catalog-operations` | Source only; recorded events with no known channel; runtime verification pending |
-| `analytics.11` | レポートを出す | UI `analytics` | UI + owned operation (Source; CI pending/readback) |
+| `analytics.07` | キャンペーン成果 | UI `analytics` | Existing conversation result view; Source, runtime unverified |
+| `analytics.08` | 紹介成果 | UI `analytics` | Existing conversation result view; Source, runtime unverified |
+| `analytics.09` | Telegram流入経路 | UI `analytics`, owner `POST /catalog-operations` | Existing conversation result view; Source, runtime unverified |
+| `analytics.10` | 未分類流入を見る | UI `analytics`, owner `POST /catalog-operations` | Existing conversation result view; Source, runtime unverified |
+| `analytics.11` | レポートを出す | UI `analytics` | Existing conversation result view; Source, runtime unverified |
 
 ## Counts and verification contract
 

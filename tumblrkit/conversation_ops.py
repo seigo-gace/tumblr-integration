@@ -111,6 +111,13 @@ def _catalog(services, action, payload):
         raise ValueError("catalog_operation_invalid")
     result = dict(result)
     result["summary"] = _catalog_summary(action, result)
+    if action in ("analytics.09", "analytics.10") and result.get("verified") is True:
+        if result.get("basis") == "campaign_ledger_not_connected":
+            raise ValueError("analytics_ledger_not_connected")
+        result["view"] = _records_view("記録済み流入", ["name", "label", "value"], [
+            {"name": row["source"], "label": row["kind"], "value": row["count"]}
+            for row in result.get("items", [])])
+        result["summary"] += "。未計測: " + "、".join(result.get("not_measured", []))
     return result
 
 
@@ -342,8 +349,10 @@ def _reschedule(services, payload):
 
 
 def _contest(services):
-    from tumblrkit.campaign_runtime import CampaignContest
-    return CampaignContest(_need(services, "campaign_db"))
+    from tumblrkit.campaign_runtime import CampaignContest, GateEligibility
+    db = _need(services, "campaign_db")
+    telegram = services.get("telegram")
+    return CampaignContest(db, eligibility=GateEligibility(db, telegram) if telegram is not None else None)
 
 
 def _campaign_create(services, payload):
@@ -364,13 +373,26 @@ def _campaign_terms(services, payload):
 
 
 def _campaign_rows(services, payload, method, label):
-    rows = getattr(_contest(services), method)(payload["campaign_id"])
-    if isinstance(rows, dict):
-        counted = rows.get("entries", rows.get("due_unclaimed"))
-        count = len(counted) if isinstance(counted, list) else rows.get("total_entries", 0)
+    contest = _contest(services)
+    campaign_id = payload["campaign_id"]
+    if not any(row["campaign_id"] == campaign_id for row in contest.list_campaigns()):
+        raise ValueError("campaign_missing")
+    result = getattr(contest, method)(campaign_id)
+    if method == "audit_entries":
+        rows = [{"name": row["applicant_id"], "status": row["gate_state"]}
+                for row in result["entries"]]
+        label += "確認 " + str(result["checked"]) + " / " + str(result["total_entries"]) + "件。過去の重複応募回数は未記録です。"
+    elif method == "expiry_preview":
+        rows = [{"name": row["applicant_id"], "status": status,
+                 "value": row.get("rank", "")}
+                for key, status in (("due_unclaimed", "受取期限切れ"), ("waitlisted", "補欠"), ("already_expired", "失効済み"))
+                for row in result[key]]
+        label += "繰り上げは実行していません。"
     else:
-        count = len(rows)
-    return _done(label + "件数: " + str(count) + "。")
+        rows = [{"name": row["applicant_id"], "status": row["status"], "value": row.get("rank", "")}
+                for row in result]
+    return _done(label + "表示対象: " + str(len(rows)) + "件。",
+                 view=_records_view(label, ["name", "status", "value"], rows))
 
 
 def _campaign_deadline(services, payload):
@@ -399,7 +421,10 @@ def _campaign_close(services, payload):
 
 def _referrals(services):
     from tumblrkit.referral_runtime import ReferralManager
-    return ReferralManager(_need(services, "campaign_db"))
+    from tumblrkit.campaign_runtime import GateEligibility
+    db = _need(services, "campaign_db")
+    telegram = services.get("telegram")
+    return ReferralManager(db, gate=GateEligibility(db, telegram) if telegram is not None else None)
 
 
 def _referral_issue(services, payload):
@@ -423,8 +448,23 @@ def _referral_tier(services, payload):
 
 def _referral_report(services, payload, label):
     result = _referrals(services).report(payload["campaign_id"])
-    rows = result.get("referrers", []) if isinstance(result, dict) else result
-    return _done(label + "件数: " + str(len(rows)) + "。")
+    rows = []
+    for person in result["referrers"]:
+        if label == "付与履歴です。":
+            for tier in person["tier_progress"]:
+                if tier["awarded"]:
+                    rows.append({"name": person["referrer_id"], "label": tier["reward"],
+                                 "value": tier["threshold"], "status": "付与記録あり",
+                                 "date": _observed_date(tier["awarded_at"])})
+        elif label == "特典達成の台帳です。":
+            for tier in person["tier_progress"]:
+                rows.append({"name": person["referrer_id"], "label": tier["reward"],
+                             "value": tier["remaining"], "status": "付与済み" if tier["awarded"] else "達成までの残人数"})
+        else:
+            rows.append({"name": person["referrer_id"], "value": person["verified_members"],
+                         "status": person["status"], "label": "確認済み紹介人数"})
+    return _done(label + "記録: " + str(len(rows)) + "件。実際のGATE確認台帳に基づきます。",
+                 view=_records_view(label, ["name", "label", "value", "status", "date"], rows))
 
 
 def _referral_revoke(services, payload):
@@ -436,11 +476,21 @@ def _analytics(services):
     return _need(services, "analytics")
 
 
-def _metric_view(title, pairs):
+def _records_view(title, columns, rows):
     return {"kind": "records", "status": "connected", "title": title,
-            "columns": ["label", "value"], "rows": [
-                {"label": label, "value": round(value, 1) if isinstance(value, float) else value}
-                for label, value in pairs]}
+            "columns": columns, "rows": rows[:100], "total": len(rows),
+            "truncated": len(rows) > 100}
+
+
+def _observed_date(value):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(value, timezone.utc).isoformat() if type(value) is int else ""
+
+
+def _metric_view(title, pairs):
+    return _records_view(title, ["label", "value"], [
+        {"label": label, "value": round(value, 1) if isinstance(value, float) else value}
+        for label, value in pairs])
 
 
 def _compare(services, payload):
@@ -477,14 +527,22 @@ def _reactions(services, payload):
 
 
 def _campaign_outcome(services, payload):
-    rows = _contest(services).outcomes(payload["campaign_id"])
-    return _done("企画結果の台帳です。件数: " + str(len(rows)) + "。")
+    contest = _contest(services)
+    if not any(row["campaign_id"] == payload["campaign_id"] for row in contest.list_campaigns()):
+        raise ValueError("campaign_missing")
+    rows = contest.outcomes(payload["campaign_id"])
+    return _done("企画結果の台帳です。件数: " + str(len(rows)) + "。通知の到達を示すものではありません。",
+                 view=_records_view("企画結果", ["name", "status", "value"], [
+                     {"name": row["applicant_id"], "status": row["state"], "value": row["event_id"]}
+                     for row in rows]))
 
 
 def _report_csv(services, payload):
     result = _analytics(services).report_csv(payload["period"])
-    text = result if isinstance(result, str) else str(result.get("csv", result.get("text", "")))
-    return _done("保存済み記録のレポートです。\n" + text[:400])
+    if not isinstance(result, str) or not result:
+        raise ValueError("analytics_report_unverified")
+    return _done("保存済み記録からCSVを作成できます。下のリンクから取得してください。",
+                 view={"kind": "analytics_download", "status": "connected", "period": payload["period"]})
 
 
 HANDLERS = {

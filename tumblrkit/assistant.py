@@ -816,7 +816,7 @@ class Assistant:
         response = self._pack("completed", text[:limit], external, action=action, provider="conversation")
         if isinstance(result.get("view"), dict) and result["view"].get("kind") in (
                 "draft_preview", "library_page", "library_viewer", "library_source",
-                "media_history", "media_download", "records"): 
+                "media_history", "media_download", "analytics_download", "records"): 
             response["view"] = result["view"]
         return response
 

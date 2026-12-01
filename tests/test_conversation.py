@@ -351,6 +351,29 @@ class ConversationTests(unittest.TestCase):
         turn = assistant.turn(BY_ID["analytics.04"].name + "\n期間: week")
         self.assertEqual(turn["views"][0]["rows"], result["view"]["rows"])
 
+    def test_campaign_reports_use_the_existing_gate_and_ledger(self):
+        from tumblrkit.core import connect
+        from tumblrkit.campaign_runtime import CampaignContest
+        from contextlib import closing
+        import time
+        with tempfile.TemporaryDirectory() as folder, closing(connect(str(Path(folder) / "core.sqlite3"))) as db:
+            contest = CampaignContest(db, eligibility=lambda *_: True)
+            contest.create("launch", "賞品", deadline=int(time.time())+600, winners=1,
+                           claim_seconds=60, gate_topic_id="100")
+            contest.enter("launch", "123")
+            calls = []
+            telegram = SimpleNamespace(perform=lambda action, target, payload:
+                                       calls.append((action, target)) or {"verified": True})
+            services = {"campaign_db": db, "telegram": telegram}
+            result = perform("campaign.04", {"campaign_id": "launch"}, services)
+            self.assertEqual(result["view"]["rows"][0]["name"], "123")
+            result = perform("campaign.05", {"campaign_id": "launch"}, services)
+            self.assertEqual(result["view"]["rows"][0]["status"], "verified")
+            self.assertEqual(calls, [("telegram.check_membership", "100:123")])
+            self.assertEqual(contest.entries("launch")[0]["applicant_id"], "123")
+            with self.assertRaises(ValueError):
+                perform("campaign.04", {"campaign_id": "unknown"}, services)
+
     def test_conversation_preview_keeps_entire_saved_text_and_authoring(self):
         with tempfile.TemporaryDirectory() as folder:
             store = DraftStore(Path(folder) / "drafts.sqlite3")
