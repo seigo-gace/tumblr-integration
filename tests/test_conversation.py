@@ -566,6 +566,25 @@ class ConversationTests(unittest.TestCase):
             self.assertFalse(result["executed"])
             self.assertEqual(store.get(ident)["text"], body)
 
+    def test_tag_suggestions_visible_in_both_assistant_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DraftStore(Path(folder) / "drafts.sqlite3")
+            discovery = SimpleNamespace(suggest_tags=lambda text: ["art", "night"])
+            services = {"drafts": store, "discovery": discovery}
+            draft = store.save("art night")["id"]
+            assistant = Assistant(providers=[], catalog_perform=lambda action, payload: perform(action, payload, services))
+            first = assistant.turn(catalog_action="publisher.05", catalog_payload={"draft_id": draft})
+            self.assertEqual(first["state"], "completed")
+            self.assertEqual(first["catalog_result"]["suggestions"], ["art", "night"])
+            self.assertIn("タグ候補: art、night", first["text"])
+            second = assistant.turn(BY_ID["publisher.05"].name + "\n下書きID: " + draft + "\n適用タグ: art")
+            if second["state"] == "confirmation_required":
+                second = assistant.turn(confirm=True, request_id=second["request_id"])
+            self.assertEqual(second["state"], "completed")
+            self.assertIn("今回適用したタグ: art", second["text"])
+            self.assertEqual(store.preview(draft)["tags"], ["art"])
+            self.assertFalse(second["executed"])
+
     def test_reused_draft_id_is_visible_for_next_conversation_operation(self):
         with tempfile.TemporaryDirectory() as folder:
             store = DraftStore(Path(folder) / "drafts.sqlite3")

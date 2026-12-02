@@ -151,6 +151,11 @@ def _catalog_summary(action, result):
         text = "操作を実行しました。"
     if isinstance(result.get("draft_id"), str):
         text += "下書きID: " + result["draft_id"] + "。"
+    if action == "publisher.05":
+        suggestions = result.get("suggestions", [])
+        applied = result.get("applied", [])
+        text += "\nタグ候補: " + ("、".join(suggestions) if suggestions else "なし")
+        text += "\n今回適用したタグ: " + ("、".join(applied) if applied else "なし")
     if isinstance(result.get("text"), str):
         if action in ("campaign.02", "referral.02"):
             text += ("AI生成文と確定条件を保存しました。" if result.get("authoring") == "ai"

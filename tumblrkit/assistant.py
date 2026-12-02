@@ -1116,11 +1116,13 @@ class Assistant:
             text = "運営操作を既存の保存先で実行しました。Tumblrへは公開していません。"
         if action in ("analytics.09", "analytics.10"):
             text = "記録済みの流入を確認しました。新しい計測はしていません。件数: " + str(result.get("total", 0))
-        if isinstance(result.get("draft_id"), str):
+        if action == "publisher.05" and isinstance(result.get("summary"), str):
+            text = result["summary"]
+        elif isinstance(result.get("draft_id"), str):
             text += " 下書きID: " + result["draft_id"]
         response = self._pack("completed", text, external_done, action=action, provider=provider)
         response["catalog_result"] = {
-            key: result[key] for key in ("verified", "draft_id", "published", "tumblr_upload", "total", "kind")
+            key: result[key] for key in ("verified", "draft_id", "published", "tumblr_upload", "total", "kind", "suggestions", "applied")
             if key in result
         }
         return response
