@@ -130,8 +130,8 @@ def blank_dialog():
             "choices": None, "goal_set": ()}
 
 
-def find_actions(text):
-    """Official names, longest first, in the order the owner wrote them."""
+def _action_spans(text):
+    """Official names, longest first, preserving the original positions."""
     if not isinstance(text, str) or not text:
         return []
     # Labelled owner data (draft text, prize, candidate IDs, etc.) is
@@ -152,7 +152,11 @@ def find_actions(text):
                     occupied[cursor] = True
             start = index + len(name)
     spans.sort()
-    return [action_id for _, action_id in spans]
+    return spans
+
+
+def find_actions(text):
+    return [action_id for _, action_id in _action_spans(text)]
 
 
 def _extract_fields(text):
@@ -161,11 +165,10 @@ def _extract_fields(text):
     masked = text
     found = {}
     for label, key in LABELS:
-        match = re.search(re.escape(label) + r"\s*[:：]\s*([^\n\r]{1,2000})", masked)
-        if not match:
-            continue
-        found[key] = match.group(1).strip()
-        masked = masked[:match.start()] + (" " * (match.end() - match.start())) + masked[match.end():]
+        matches = list(re.finditer(re.escape(label) + r"[ \t]*[:：][ \t]*([^\n\r]{1,2000})", masked))
+        for match in matches:
+            found.setdefault(key, match.group(1).strip())
+            masked = masked[:match.start()] + (" " * (match.end() - match.start())) + masked[match.end():]
     return found, masked
 
 
@@ -187,9 +190,29 @@ def _required(action,fields=None):
                  and not (field=="winners" and multi))
 
 
+def _commands(text, spans):
+    # Bind each operation to its own explicitly labelled section.
+    # A shared label must not silently target a second operation.
+    result = []
+    for index, (start, action) in enumerate(spans):
+        end = spans[index + 1][0] if index + 1 < len(spans) else len(text)
+        fields = extract(text[(0 if index == 0 else start):end])
+        result.append({"action": action, "fields": {k:v for k,v in fields.items() if k in _wanted(action)}})
+    return result
+
+
+def advance_dialog(dialog):
+    item = dialog["queue"].pop(0)
+    if isinstance(item, str):
+        dialog["current"], dialog["fields"] = item, {}
+    else:
+        dialog["current"], dialog["fields"] = item["action"], dict(item["fields"])
+
+
 def ingest(dialog, text):
     """Return active when the utterance belongs to the catalog conversation."""
-    found = find_actions(text)
+    spans = _action_spans(text)
+    found = [action for _,action in spans]
     extracted = extract(text)
     current = dialog.get("current")
     if current and not found:
@@ -211,24 +234,26 @@ def ingest(dialog, text):
         return "active"
     if not found:
         return "passthrough"
-    useful = {key: value for key, value in extracted.items() if current and key in _wanted(current)}
+    commands = _commands(text, spans)
     if current and current not in found and not dialog.get("fields"):
         dialog["choices"] = None
-        dialog["current"] = found[0]
-        dialog["queue"] = found[1:]
-        dialog["fields"] = {key: value for key, value in extracted.items() if key in _wanted(found[0])}
+        dialog["queue"] = commands
+        advance_dialog(dialog)
         return "active"
     if current and current not in found:
-        dialog["queue"].extend(found)
-        dialog["fields"].update(useful)
+        # Only explicitly labelled answers before the next operation belong
+        # to the current operation; do not borrow another operation's data.
+        prefix = extract(text[:spans[0][0]])
+        dialog["fields"].update({k:v for k,v in prefix.items() if k in _wanted(current)})
+        dialog["queue"].extend(commands)
         return "active"
     if current:
-        dialog["fields"].update(useful)
-        dialog["queue"].extend(item for item in found if item != current)
+        index = found.index(current)
+        dialog["fields"].update(commands[index]["fields"])
+        dialog["queue"].extend(commands[:index] + commands[index+1:])
         return "active"
-    dialog["current"] = found[0]
-    dialog["queue"] = found[1:]
-    dialog["fields"] = {key: value for key, value in extracted.items() if key in _wanted(found[0])}
+    dialog["queue"] = commands
+    advance_dialog(dialog)
     return "active"
 
 

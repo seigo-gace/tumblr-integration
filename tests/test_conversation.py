@@ -237,6 +237,43 @@ class ConversationTests(unittest.TestCase):
         self.assertIsNone(registered_patrol("本文: 登録タグを巡回してフォローする"))
         self.assertEqual(registered_patrol("登録タグを巡回してフォローする"), {"follow": True})
 
+    def test_multiple_operations_keep_their_own_fields(self):
+        seen = []
+        assistant = Assistant(providers=[], catalog_perform=lambda action,payload:
+                              seen.append((action,payload)) or {"verified":True,"summary":"done"})
+        command = (BY_ID["publisher.01"].name + "\n本文: 最初の投稿\n"
+                   + BY_ID["publisher.01"].name + "\n本文: 次の投稿と" + BY_ID["campaign.04"].name)
+        self.assertEqual(find_actions(command),["publisher.01","publisher.01"])
+        result=assistant.turn(command,session_id="owner")
+        self.assertEqual(result["state"],"completed",result)
+        self.assertEqual(seen,[("publisher.01",{"text":"最初の投稿"}),
+                               ("publisher.01",{"text":"次の投稿と"+BY_ID["campaign.04"].name})])
+
+    def test_queued_fields_survive_confirmation(self):
+        seen = []
+        assistant = Assistant(providers=[], catalog_perform=lambda action,payload:
+                              seen.append((action,payload)) or {"verified":True,"summary":"done"})
+        command=(BY_ID["campaign.06"].name+"\n企画ID: first\n締切: 2000000000\n"
+                 + BY_ID["publisher.01"].name+"\n本文: 後続の投稿")
+        first=assistant.turn(command,session_id="owner")
+        self.assertEqual(first["state"],"confirmation_required",first)
+        self.assertEqual(seen,[])
+        done=assistant.turn(confirm=True,request_id=first["request_id"],session_id="owner")
+        self.assertEqual(done["state"],"completed",done)
+        self.assertEqual(seen,[("campaign.06",{"campaign_id":"first","deadline":"2000000000"}),
+                               ("publisher.01",{"text":"後続の投稿"})])
+
+    def test_bounded_batch_preserves_remaining_operation(self):
+        seen=[]
+        assistant=Assistant(providers=[],catalog_perform=lambda action,payload:
+                            seen.append(action) or {"verified":True,"summary":"done"})
+        result=assistant.turn("。".join([BY_ID["analytics.10"].name]*9),session_id="owner")
+        self.assertEqual(result["state"],"input_required",result)
+        self.assertEqual(len(seen),8)
+        done=assistant.turn("続ける",session_id="owner",request_id=result["request_id"])
+        self.assertEqual(done["state"],"completed",done)
+        self.assertEqual(seen,["analytics.10"]*9)
+
     def test_two_named_operations_run_in_one_reply(self):
         owner = []
 

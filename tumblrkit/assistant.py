@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 
 from tumblrkit.bridge import ALLOWED, CONFIRM, Bridge, ActionRequest
 from tumblrkit.conversation import (
-    BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, blank_dialog, choice_prompt,
+    BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
     everyday, extract, find_actions, ingest, operation_names, pick_waiting,
     registered_patrol, step,
 )
@@ -657,6 +657,9 @@ class Assistant:
                 return self._pack("guidance", "未巡回の登録タグが残っています。「続ける」で残りを取得します。",
                                   False, recovery=True, provider="conversation")
             self.dialog = blank_dialog()
+        if (self.dialog.get("queue") and not self.dialog.get("current")
+                and text.strip() in ("続ける", "続けて", "続行")):
+            return self._drain(goals)
         patrol = registered_patrol(text)
         if patrol and not self.dialog.get("paused"):
             return self._start_registered_patrol(patrol["follow"], goals)
@@ -753,8 +756,7 @@ class Assistant:
             if not self.dialog.get("current"):
                 if not self.dialog.get("queue"):
                     break
-                self.dialog["current"] = self.dialog["queue"].pop(0)
-                self.dialog["fields"] = {}
+                advance_dialog(self.dialog)
             decision = step(self.dialog)
             if decision["kind"] == "done":
                 break
@@ -803,6 +805,11 @@ class Assistant:
                 response["text"] = "\n".join(texts)
                 response["executed"] = executed
                 break
+        if (response is not None and response.get("state") == "completed"
+                and (self.dialog.get("current") or self.dialog.get("queue"))):
+            response = self._pack("guidance", "\n".join(texts + [
+                "残りの操作があります。「続ける」で再開できます。"]), False,
+                recovery=True, provider="conversation")
         if response is None:
             response = self._pack("guidance", "やりたい操作名を書いてください。実行はまだしていません。",
                                   False, recovery=True, provider="conversation")
@@ -1033,7 +1040,7 @@ class Assistant:
             self.dialog["current"] = "engagement.05"
             self.dialog["fields"] = {"target": self.dialog["follow_queue"].pop(0)}
         elif self.dialog.get("queue"):
-            self.dialog["current"] = self.dialog["queue"].pop(0)
+            advance_dialog(self.dialog)
         else:
             return response
         extra = self._drain(goals)
