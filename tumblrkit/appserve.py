@@ -716,6 +716,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not _authorized(self):
                 self._unauthorized()
                 return
+            from urllib.parse import parse_qs
             params = parse_qs(parts.query, keep_blank_values=True)
             if set(params)-{"blog_offset", "blog_limit"} or any(len(v)!=1 for v in params.values()):
                 self._json(400, {"error": "discovery_query_invalid"})
