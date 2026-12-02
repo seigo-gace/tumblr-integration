@@ -5,6 +5,7 @@ does not execute anything. The assistant asks, confirms, then calls the
 existing store or Bridge.
 """
 import re
+from datetime import datetime, timedelta, timezone
 
 from tumblrkit.action_catalog import BRIDGE_ROUTES, BY_ID, CATALOG
 
@@ -80,7 +81,7 @@ QUESTIONS = {
     "engagement_action": "取り消す操作（like、reblog、follow）を書いてください。",
     "campaign_id": "企画IDを書いてください。",
     "prize": "景品の内容を書いてください。",
-    "deadline": "締切のUNIX時刻を数字で書いてください。",
+    "deadline": "締切の日時を書いてください。例: 2030年12月10日 21時00分 JST（日本時間）、またはタイムゾーン付きISO日時。",
     "winners": "当選人数を数字で書いてください。",
     "claim_seconds": "受取期限の秒数を数字で書いてください。",
     "gate_topic_id": "GATE話題IDを書くか、なければ「なし」と書いてください。",
@@ -96,7 +97,7 @@ QUESTIONS = {
     "threshold": "段階の人数を数字で書いてください。",
     "reward": "特典の内容を書いてください。",
     "period": "期間（today、week、month）を書いてください。",
-    "publish_at": "予約時刻のUNIX時刻を数字で書いてください。",
+    "publish_at": "予約する日時を書いてください。例: 2030年12月10日 21時00分 JST（日本時間）、またはタイムゾーン付きISO日時。",
     "schedule_id": "予約IDを書いてください。",
     "media_index": "メディア番号を数字で書いてください。",
     "rights": "保存する権利を確認できた場合は「承諾」と書いてください。",
@@ -185,8 +186,11 @@ def ingest(dialog, text):
     extracted = extract(text)
     current = dialog.get("current")
     if current and not found:
-        if current in ("campaign.01","campaign.03") and any(k in extracted for k in ("entry_mode","channel_counts","channel_quantities")):
-            dialog["fields"].update({k:v for k,v in extracted.items() if k in _wanted(current)})
+        # Accept all explicitly labelled fields for the current operation;
+        # do not discard the owner's remaining answers or apply unrelated labels.
+        useful = {k: v for k, v in extracted.items() if k in _wanted(current)}
+        if useful:
+            dialog["fields"].update(useful)
             return "active"
         missing = [field for field in _required(current,dialog["fields"]) if field not in dialog["fields"]]
         if missing and text.strip():
@@ -217,6 +221,36 @@ def ingest(dialog, text):
     return "active"
 
 
+_TIME_FIELDS = ("deadline", "publish_at")
+_JST = timezone(timedelta(hours=9), "JST")
+
+
+def operation_timestamp(value):
+    """Absolute, explicitly zoned dates only; retain legacy UNIX seconds."""
+    try:
+        if type(value) is int or (isinstance(value, str) and re.fullmatch(r"[0-9]{1,12}", value.strip())):
+            stamp = int(value)
+        elif isinstance(value, str):
+            raw = value.strip()
+            japanese = re.fullmatch(
+                r"([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日\s+([0-9]{1,2})時([0-9]{1,2})分\s*(?:JST|日本時間)",
+                raw)
+            if japanese:
+                stamp = int(datetime(*(int(part) for part in japanese.groups()), tzinfo=_JST).timestamp())
+            elif re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-][0-9]{2}:[0-9]{2})", raw):
+                stamp = int(datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp())
+            else:
+                raise ValueError
+        else:
+            raise ValueError
+        if stamp < 0:
+            raise ValueError
+        datetime.fromtimestamp(stamp, _JST)
+        return stamp
+    except (ValueError, OverflowError, OSError):
+        raise ValueError("operation_time_invalid") from None
+
+
 def step(dialog):
     action = dialog.get("current")
     if not action:
@@ -227,10 +261,25 @@ def step(dialog):
         question = _ASK.get((action, missing[0]), "「" + name + "」の" + QUESTIONS[missing[0]])
         return {"kind": "ask", "action": action,
                 "text": question + "実行はまだしていません。"}
+    fields = dict(dialog["fields"])
+    details = []
+    for field in _TIME_FIELDS:
+        if field not in fields:
+            continue
+        try:
+            stamp = operation_timestamp(fields[field])
+        except ValueError:
+            dialog["fields"].pop(field, None)
+            return {"kind": "ask", "action": action,
+                    "text": "日時を特定できません。推測で実行しません。" + QUESTIONS[field]}
+        fields[field] = str(stamp)
+        label = "締切" if field == "deadline" else "予約日時"
+        details.append(label + ": " + datetime.fromtimestamp(stamp, _JST).strftime("%Y-%m-%d %H:%M:%S JST"))
     if action in LOCAL_CONFIRM:
-        return {"kind": "confirm", "action": action, "fields": dict(dialog["fields"]),
-                "text": "「" + name + "」を実行します。確認を押すまで実行しません。"}
-    return {"kind": "run", "action": action, "fields": dict(dialog["fields"])}
+        note = ("\n" + "\n".join(details)) if details else ""
+        return {"kind": "confirm", "action": action, "fields": fields,
+                "text": "「" + name + "」を実行します。" + note + "\n確認を押すまで実行しません。"}
+    return {"kind": "run", "action": action, "fields": fields}
 
 
 def operation_names():

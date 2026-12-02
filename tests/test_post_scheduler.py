@@ -49,6 +49,20 @@ class ScheduledPublisherTests(unittest.TestCase):
         reopened=ScheduledPublisher(self.drafts,self.remote,lambda:self.now)
         self.assertEqual(reopened.list()[0]["state"],"verified")
 
+    def test_natural_language_reservation_and_reschedule_store_exact_time(self):
+        from tumblrkit.conversation_ops import perform
+        from tumblrkit.conversation import operation_timestamp
+        services = {"drafts": self.drafts, "scheduler": self.owner}
+        requested = "2030年12月10日 21時00分 JST"
+        result = perform("publisher.08", {"draft_id": self.draft["id"], "publish_at": requested}, services)
+        self.assertTrue(result["verified"])
+        saved = self.owner.list()[0]
+        self.assertEqual(saved["publish_at"], operation_timestamp("2030-12-10T12:00Z"))
+        result = perform("publisher.09", {"schedule_id": saved["schedule_id"], "publish_at": "2030-12-11T21:00+09:00"}, services)
+        self.assertTrue(result["verified"])
+        self.assertEqual(self.owner.list()[0]["publish_at"], operation_timestamp("2030-12-11T12:00Z"))
+        self.assertEqual(self.remote.calls, [])
+
     def test_cancelled_schedule_never_sends(self):
         item=self.owner.queue(self.draft["id"],1200,self.digest)
         self.assertTrue(self.owner.cancel(item["schedule_id"]))

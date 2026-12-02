@@ -167,6 +167,46 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(seen, ["こんにちは"])
         self.assertFalse(done["executed"])
 
+    def test_multi_field_followup_preserves_all_owner_answers(self):
+        seen = []
+        def owner(action, payload):
+            seen.append((action, payload))
+            return {"verified": True, "summary": "保存"}
+        assistant = Assistant(providers=[], catalog_perform=owner)
+        asked = assistant.turn(BY_ID["publisher.02"].name)
+        self.assertEqual(asked["state"], "guidance")
+        done = assistant.turn("下書きID: " + "ab" * 16 + "\n本文: 新しい文\n現在の本文: 元の文")
+        if done["state"] == "confirmation_required":
+            self.assertEqual(seen, [])
+            done = assistant.turn(confirm=True, request_id=done["request_id"])
+        self.assertEqual(done["state"], "completed", done)
+        self.assertEqual(seen, [("publisher.02", {"draft_id": "ab" * 16, "text": "新しい文", "expected_text": "元の文"})])
+
+    def test_invalid_time_asks_again_without_losing_other_fields(self):
+        from tumblrkit.conversation import ingest, step, operation_timestamp
+        dialog = blank_dialog()
+        ingest(dialog, BY_ID["publisher.08"].name + "\n下書きID: " + "ab" * 16 + "\n予約時刻: 明日の夜")
+        decision = step(dialog)
+        self.assertEqual(decision["kind"], "ask")
+        self.assertNotIn("publish_at", dialog["fields"])
+        self.assertEqual(dialog["fields"]["draft_id"], "ab" * 16)
+        ingest(dialog, "2030年12月10日 21時00分 JST")
+        decision = step(dialog)
+        self.assertIn(decision["kind"], ("confirm", "run"))
+        self.assertEqual(decision["fields"]["publish_at"], str(operation_timestamp("2030-12-10T12:00:00Z")))
+        if decision["kind"] == "confirm":
+            self.assertIn("2030-12-10 21:00:00 JST", decision["text"])
+
+    def test_absolute_time_parser_rejects_ambiguous_invalid_dates(self):
+        from tumblrkit.conversation import operation_timestamp
+        expected = operation_timestamp("2030-12-10T12:00Z")
+        self.assertEqual(operation_timestamp("2030年12月10日 21時00分 日本時間"), expected)
+        self.assertEqual(operation_timestamp("2030-12-10T21:00+09:00"), expected)
+        self.assertEqual(operation_timestamp(str(expected)), expected)
+        for value in ("明日", "2030-12-10 21:00", "2030年2月30日 21時00分 JST", "2030-12-10T25:00Z", True, "999999999999"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "operation_time_invalid"):
+                operation_timestamp(value)
+
     def test_two_named_operations_run_in_one_reply(self):
         owner = []
 

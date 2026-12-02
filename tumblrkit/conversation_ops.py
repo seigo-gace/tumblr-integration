@@ -7,7 +7,7 @@ import hashlib
 import re
 import sqlite3
 
-from tumblrkit.conversation import FIELDS
+from tumblrkit.conversation import FIELDS, operation_timestamp
 
 _BLANK = frozenset({"なし", "なし。", "ない", "-"})
 _INTS = frozenset({"deadline", "winners", "claim_seconds", "publish_at", "media_index", "threshold"})
@@ -57,7 +57,9 @@ def normalize(action, payload):
             value = value.strip()
         if key in _OPTIONAL and _blank(value):
             continue
-        if key in _INTS:
+        if key in ("deadline", "publish_at"):
+            value = operation_timestamp(value)
+        elif key in _INTS:
             value = _integer(value)
         elif key in _LISTS:
             value = _strings(value)
