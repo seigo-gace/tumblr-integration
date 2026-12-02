@@ -3,6 +3,7 @@ The Bot owns source visits, identity and DM receipts. Tumblr owns all terms,
 attribution and entries. No new HTTP service or second database.
 """
 import hashlib
+import secrets
 import re
 import time
 from tumblrkit.integration import CoreLinkStore
@@ -79,6 +80,51 @@ class GateEntry:
                 except (OSError,ValueError,TypeError):pass
         pending=self.db.execute("SELECT i.link_id,i.event_seq,i.user_id,g.posting_topic_id,g.referral_code,c.campaign_id FROM gate_entry_inbox i JOIN gate_entry_links g ON g.link_id=i.link_id JOIN campaign_links c ON c.link_id=g.link_id WHERE i.state='pending' AND i.checked_at<=? ORDER BY i.checked_at,i.event_seq LIMIT 1",(now-30,)).fetchone()
         if pending:self._admit(pending,now)
+        self._offer_reverse_link(now)
+
+    def _offer_reverse_link(self,now):
+        """One private link offer for a qualified Telegram-only applicant; never blind resend."""
+        from tumblrkit import campaign_channels as c
+        from tumblrkit.campaign_participant import ORIGIN,public_url
+        from urllib.parse import urlencode
+        method=getattr(self.telegram,"offer_account_link",None)
+        support=getattr(self.telegram,"supports_account_link",None)
+        if not callable(method) or not callable(support):
+            return
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_reverse_links'").fetchone():
+            return
+        row=self.db.execute("SELECT e.campaign_id,e.applicant_id,c.deadline,g.posting_topic_id "
+            "FROM campaign_entries e JOIN campaign_contests c ON c.campaign_id=e.campaign_id "
+            "JOIN campaign_channel_terms t ON t.campaign_id=e.campaign_id "
+            "JOIN campaign_gate_topics g ON g.campaign_id=e.campaign_id "
+            "JOIN campaigns a ON a.id=e.campaign_id "
+            "WHERE c.state='open' AND a.active=1 AND c.deadline>? AND t.both_winners>0 AND e.status='entered' "
+            "AND EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=e.campaign_id AND x.applicant_id=e.applicant_id AND x.channel='telegram') "
+            "AND NOT EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=e.campaign_id AND x.applicant_id=e.applicant_id AND x.channel='tumblr') "
+            "AND NOT EXISTS(SELECT 1 FROM campaign_reverse_links x WHERE x.campaign_id=e.campaign_id AND x.telegram_user=e.applicant_id) "
+            "ORDER BY e.entered_at,e.applicant_id LIMIT 1",(now,)).fetchone()
+        if not row:return
+        campaign,user,deadline,topic=row
+        try:
+            if not support(topic):return
+        except (OSError,ValueError,TypeError):return
+        # Result redirect uses the same existing public campaign route.
+        public_url(self.db,campaign)
+        token=secrets.token_urlsafe(32);key=c.digest(token)
+        with self.db:
+            inserted=self.db.execute("INSERT OR IGNORE INTO campaign_reverse_links VALUES(?,?,?,?,NULL,'sending')",
+                                     (key,campaign,user,deadline)).rowcount
+        if inserted!=1:return
+        event=hashlib.sha256(("campaign-account-link:"+campaign+":"+user).encode()).hexdigest()
+        url=ORIGIN+"/participate?"+urlencode({"reverse":token})
+        verified=False
+        try:
+            result=method(topic,user,event,url)
+            verified=isinstance(result,dict) and result.get("verified") is True
+        except (OSError,ValueError,TypeError):pass
+        with self.db:
+            self.db.execute("UPDATE campaign_reverse_links SET delivery_state=? WHERE token_digest=?",
+                            ("sent" if verified else "needs_reconcile",key))
 
     def _receive(self,link,topic,cursor):
         reply=self.telegram.entry_events(topic,link,cursor)

@@ -54,6 +54,19 @@ CREATE TABLE IF NOT EXISTS campaign_participant_sessions(
  tumblr_subject TEXT,
  expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS campaign_reverse_links(
+ token_digest TEXT PRIMARY KEY,
+ campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
+ telegram_user TEXT NOT NULL,
+ expires_at INTEGER NOT NULL,
+ used_subject TEXT,
+ delivery_state TEXT NOT NULL CHECK(delivery_state IN ('sending','sent','needs_reconcile')),
+ UNIQUE(campaign_id,telegram_user)
+);
+CREATE TABLE IF NOT EXISTS campaign_reverse_sessions(
+ session_digest TEXT PRIMARY KEY REFERENCES campaign_participant_sessions(session_digest) ON DELETE CASCADE,
+ token_digest TEXT NOT NULL REFERENCES campaign_reverse_links(token_digest)
+);
 CREATE TABLE IF NOT EXISTS campaign_participant_oauth(
  state_digest TEXT PRIMARY KEY,
  session_digest TEXT NOT NULL REFERENCES campaign_participant_sessions(session_digest) ON DELETE CASCADE,
@@ -190,7 +203,17 @@ def _entry(db,campaign,applicant,now):
     db.execute("INSERT OR IGNORE INTO campaign_entries(campaign_id,applicant_id,entered_at,status) "
                "VALUES(?,?,?,'entered')",(campaign,applicant,now))
 
-def record_tumblr(db,campaign,evidence,now):
+def reverse_target(db,key,now):
+    row=db.execute("SELECT campaign_id,telegram_user,expires_at,used_subject FROM campaign_reverse_links WHERE token_digest=?",(key,)).fetchone()
+    if not row or row[2]<=now or row[3] is not None:
+        raise ValueError("campaign_identity_link_invalid")
+    open_window(db,row[0],now)
+    if not db.execute("SELECT 1 FROM campaign_channel_evidence WHERE campaign_id=? AND channel='telegram' AND subject=? AND applicant_id=?",(row[0],row[1],row[1])).fetchone():
+        raise ValueError("campaign_telegram_not_qualified")
+    return row[:2]
+
+
+def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
     subject=evidence.get("subject") if isinstance(evidence,dict) else None
     if not isinstance(subject,str) or not UUID.fullmatch(subject):
         raise ValueError("campaign_tumblr_identity_unverified")
@@ -204,6 +227,20 @@ def record_tumblr(db,campaign,evidence,now):
         row=db.execute("SELECT applicant_id FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND subject=?",
                        (campaign,subject)).fetchone()
         applicant=row[0] if row else "tumblr:"+subject
+        if reverse_key is not None:
+            bound_campaign,user=reverse_target(db,reverse_key,now)
+            if bound_campaign!=campaign or applicant not in (user,"tumblr:"+subject):
+                raise ValueError("campaign_identity_already_linked")
+            other=db.execute("SELECT subject FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND applicant_id=?",(campaign,user)).fetchone()
+            if other and other[0]!=subject:
+                raise ValueError("campaign_identity_already_linked")
+            _entry(db,campaign,user,now)
+            if row and applicant!=user:
+                db.execute("UPDATE campaign_channel_evidence SET applicant_id=? WHERE campaign_id=? AND channel='tumblr' AND subject=?",(user,campaign,subject))
+                db.execute("DELETE FROM campaign_entries WHERE campaign_id=? AND applicant_id=? AND status='entered'",(campaign,applicant))
+            applicant=user
+            if db.execute("UPDATE campaign_reverse_links SET used_subject=? WHERE token_digest=? AND used_subject IS NULL",(subject,reverse_key)).rowcount!=1:
+                raise ValueError("campaign_identity_link_invalid")
         blog=evidence.get("blog_name")
         if blog is not None:
             blog=normalize_blog(blog)

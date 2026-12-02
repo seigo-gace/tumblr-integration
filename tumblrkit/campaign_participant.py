@@ -176,7 +176,10 @@ def callback_if_participant(handler,query):
             subject=evidence["subject"];now=int(time.time())
             current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
             if current and current[0]=="open" and now<current[1]:
-                c.record_tumblr(db,campaign,evidence,now)
+                reverse=db.execute("SELECT token_digest FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
+                result=c.record_tumblr(db,campaign,evidence,now,reverse_key=reverse[0] if reverse else None)
+                if reverse and not result["qualified"]:
+                    raise ValueError("campaign_tumblr_not_qualified")
             elif not c.applicant_for_tumblr(db,campaign,subject):
                 raise ValueError("campaign_entry_missing")
             with db:
@@ -191,7 +194,15 @@ def handle_get(handler,parts):
         now=int(time.time())
         with closing(connect(str(handler.server.draft_store.path))) as db:
             if parts.path=="/participate":
-                data=_query(parts.query,{"link"});_view(handler,db,data["link"],now)
+                if parts.query.startswith("reverse="):
+                    data=_query(parts.query,{"reverse"})
+                    campaign,_user=c.reverse_target(db,c.digest(data["reverse"]),now)
+                    _page(handler,'<h1>Tumblr応募・本人確認</h1><p>Telegramの応募にTumblrの新規フォローを追加します。</p>'
+                          '<form method="post" action="/participate/start">'+_hidden("reverse",data["reverse"])+
+                          '<p><label><input name="consent" value="yes" type="checkbox" required> 両アカウントの応募情報の照合に同意します。</label></p>'
+                          '<button>Tumblr認証・応募</button></form>')
+                else:
+                    data=_query(parts.query,{"link"});_view(handler,db,data["link"],now)
             else:
                 data=_query(parts.query,{"ticket"})
                 campaign,applicant=_ticket_owner(db,data["ticket"],now)
@@ -208,8 +219,17 @@ def handle_post(handler,parts,same_origin):
         now=int(time.time())
         with closing(connect(str(handler.server.draft_store.path))) as db:
             if parts.path=="/participate/start":
-                data=_form(handler,{"link","consent"})
-                campaign,*_=_public_campaign(db,data["link"])
+                if handler.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/x-www-form-urlencoded":
+                    raise ValueError("campaign_request_invalid")
+                raw=handler._read_body(4096).decode("utf-8")
+                reverse_key=None
+                if raw.startswith("reverse="):
+                    data=_query(raw,{"reverse","consent"})
+                    reverse_key=c.digest(data["reverse"])
+                    campaign,_user=c.reverse_target(db,reverse_key,now)
+                else:
+                    data=_query(raw,{"link","consent"})
+                    campaign,*_=_public_campaign(db,data["link"])
                 if data["consent"]!="yes" or handler.server.owner_oauth is None:
                     raise ValueError("campaign_oauth_not_connected")
                 start=handler.server.owner_oauth._client().begin(("basic",))
@@ -221,6 +241,8 @@ def handle_post(handler,parts,same_origin):
                         raise ValueError("campaign_oauth_pending_limit")
                     db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,NULL,?)",(key,campaign,now+1800))
                     db.execute("INSERT INTO campaign_participant_oauth VALUES(?,?,?)",(c.digest(start.state),key,now+600))
+                    if reverse_key:
+                        db.execute("INSERT INTO campaign_reverse_sessions VALUES(?,?)",(key,reverse_key))
                 handler._send(303,"","text/plain; charset=utf-8",
                               [("Location",start.url),("Set-Cookie",COOKIE+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800")])
             elif parts.path=="/participate/link":

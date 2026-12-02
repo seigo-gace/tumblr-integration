@@ -141,8 +141,8 @@ class IntegratedChannelTests(unittest.TestCase):
         services={"campaign_db":self.db,"telegram":self.tg,
                   "tumblr":SimpleNamespace(blog="owner")}
         assistant.catalog_perform=lambda action,payload:perform(action,payload,services)
-        command=("新規企画を作る\n企画ID: aroma-test\n賞品: イエローミニアロマキット"
-                 +"\n締切: "+str(self.deadline)+"\n受取期限: 60\nGATE話題: 100"
+        command=("新規企画を作る\n企画ID: aroma-test\n景品: イエローミニアロマキット"
+                 +"\n締切: "+str(self.deadline)+"\n受取秒数: 60\nGATE話題: 100"
                  +"\n応募条件: Tumblr・Telegramの条件別\n条件別当選人数: 3,3,3"
                  +"\n条件別賞品個数: 1,1,2")
         # Natural-language field extraction and same existing action executor.
@@ -151,8 +151,10 @@ class IntegratedChannelTests(unittest.TestCase):
         fields=normalize("campaign.01",extract(command))
         self.assertEqual(fields["channel_quantities"],{"tumblr":1,"telegram":1,"both":2})
         self.assertEqual(fields["winners"],9)
-        result=perform("campaign.01",fields,services)
-        self.assertTrue(result["verified"])
+        result=assistant.turn(command)
+        self.assertEqual(result["state"],"confirmation_required")
+        result=assistant.turn(confirm=True,request_id=result["request_id"])
+        self.assertEqual(result["state"],"completed")
         self.assertEqual(c.terms(self.db,"aroma-test")["quantities"],fields["channel_quantities"])
         # Separate campaign with different prize quantities; no aroma-specific default.
         self.owner.create("generic","別の賞品",deadline=self.deadline,winners=3,
@@ -167,6 +169,28 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(c.award(self.db,"generic",draw.winners[0])["quantity"],4)
         self.assertEqual(self.owner.entries("generic")[0]["quantity"],4)
         self.assertEqual(c.terms(self.db,"aroma-test")["quantities"],{"tumblr":1,"telegram":1,"both":2})
+
+    def test_reverse_account_link_merges_existing_entry_and_rejects_replay(self):
+        from urllib.parse import parse_qs,urlsplit
+        general=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(general,"45",1)
+        self.tumblr(UUIDS[0])
+        offered=[]
+        self.tg.supports_account_link=lambda topic:True
+        self.tg.offer_account_link=lambda topic,user,event,url:offered.append((user,url)) or {"verified":True}
+        self.sync._offer_reverse_link(self.now)
+        self.assertEqual(len(offered),1)
+        self.assertEqual(offered[0][0],"45")
+        self.sync._offer_reverse_link(self.now)
+        self.assertEqual(len(offered),1)
+        key=c.digest(parse_qs(urlsplit(offered[0][1]).query)["reverse"][0])
+        self.assertEqual(c.reverse_target(self.db,key,self.now),("multi","45"))
+        evidence={"subject":UUIDS[0],"followed":True,"earliest_follow_at":self.now,"observed_at":self.now}
+        self.assertTrue(c.record_tumblr(self.db,"multi",evidence,self.now,reverse_key=key)["qualified"])
+        self.assertEqual(c.cohort(self.db,"multi","45"),"both")
+        self.assertEqual(len(self.owner.entries("multi")),1)
+        with self.assertRaises(ValueError):
+            c.record_tumblr(self.db,"multi",dict(evidence,subject=UUIDS[1]),self.now,reverse_key=key)
 
     def test_channel_audit_preserves_tumblr_receipts_when_gate_unavailable(self):
         self.tumblr(UUIDS[0])
