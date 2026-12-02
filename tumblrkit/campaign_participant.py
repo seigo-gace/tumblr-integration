@@ -118,7 +118,8 @@ def _view(handler,db,link,now,notice=""):
     page="<h1>"+_e(prize)+"</h1>"
     if notice:page+="<p>"+_e(notice)+"</p>"
     page+="<p>新規フォロー・新規参加の条件を満たした応募者が対象です。</p>"
-    page+="<p>Tumblrのみ："+str(allocation["counts"]["tumblr"])+"名（1点）、Telegramのみ："+str(allocation["counts"]["telegram"])+"名（1点）、両方："+str(allocation["counts"]["both"])+"名（2点）</p>"
+    labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
+    page+="<p>"+"、".join(labels[k]+"："+str(allocation["counts"][k])+"名（"+str(allocation["quantities"][k])+"点）" for k in c.COHORTS if allocation["counts"][k]>0)+"</p>"
     session=_session(db,handler,now)
     if session and session[1]==campaign and session[2]:
         applicant=c.applicant_for_tumblr(db,campaign,session[2])
@@ -129,7 +130,7 @@ def _view(handler,db,link,now,notice=""):
             group=c.cohort(db,campaign,applicant)
             page+="<p>応募条件："+{"tumblr":"Tumblr","telegram":"Telegram","both":"両方"}[group]+"</p>"
             if row[0]=="winner" and row[1] and now<row[1] and row[3]=="drawn":
-                page+="<p>賞品："+str(2 if group=="both" else 1)+"点</p>"+_shipping_form(_hidden("link",link))
+                page+="<p>賞品："+str(c.award(db,campaign,applicant)["quantity"])+"点</p>"+_shipping_form(_hidden("link",link))
             elif state=="open" and now<deadline and group=="tumblr":
                 page+=('<form method="post" action="/participate/link">'+_hidden("link",link)+
                        '<p><label><input type="checkbox" name="consent" value="yes" required> '

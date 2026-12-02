@@ -42,7 +42,8 @@ class IntegratedChannelTests(unittest.TestCase):
         self.owner=CampaignContest(self.db,clock=lambda:self.now)
         self.now=self.start
         self.owner.create("multi","アロマキット",deadline=self.deadline,winners=3,claim_seconds=60,
-                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC)
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,
+                          channel_quantities={"tumblr":1,"telegram":1,"both":2})
         self.now=self.start+8
         key=Path(self.tmp.name)/"key";key.write_text("x"*40)
         self.events={};self.join={};self.sent={}
@@ -133,6 +134,40 @@ class IntegratedChannelTests(unittest.TestCase):
         promoted=self.owner.promote_expired("multi")
         self.assertEqual({c.award(self.db,"multi",u)["cohort"] for u in promoted},{"tumblr","telegram"})
         self.assertEqual(self.owner.draw("multi"),draw)
+    def test_generic_quantities_and_assistant_campaign_fixture(self):
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.conversation_ops import perform
+        assistant=Assistant(providers=[])
+        services={"campaign_db":self.db,"telegram":self.tg,
+                  "tumblr":SimpleNamespace(blog="owner")}
+        assistant.catalog_perform=lambda action,payload:perform(action,payload,services)
+        command=("新規企画を作る\n企画ID: aroma-test\n賞品: イエローミニアロマキット"
+                 +"\n締切: "+str(self.deadline)+"\n受取期限: 60\nGATE話題: 100"
+                 +"\n応募条件: Tumblr・Telegramの条件別\n条件別当選人数: 3,3,3"
+                 +"\n条件別賞品個数: 1,1,2")
+        # Natural-language field extraction and same existing action executor.
+        from tumblrkit.conversation import extract
+        from tumblrkit.conversation_ops import normalize
+        fields=normalize("campaign.01",extract(command))
+        self.assertEqual(fields["channel_quantities"],{"tumblr":1,"telegram":1,"both":2})
+        self.assertEqual(fields["winners"],9)
+        result=perform("campaign.01",fields,services)
+        self.assertTrue(result["verified"])
+        self.assertEqual(c.terms(self.db,"aroma-test")["quantities"],fields["channel_quantities"])
+        # Separate campaign with different prize quantities; no aroma-specific default.
+        self.owner.create("generic","別の賞品",deadline=self.deadline,winners=3,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts=ALLOC,channel_quantities={"tumblr":4,"telegram":3,"both":5})
+        self.assertEqual(c.terms(self.db,"generic")["quantities"],{"tumblr":4,"telegram":3,"both":5})
+        c.record_tumblr(self.db,"generic",{"subject":UUIDS[0],"followed":True,
+             "earliest_follow_at":self.now,"observed_at":self.now},self.now)
+        self.now=self.deadline+1
+        draw=self.owner.draw("generic")
+        self.assertEqual(len(draw.winners),1)
+        self.assertEqual(c.award(self.db,"generic",draw.winners[0])["quantity"],4)
+        self.assertEqual(self.owner.entries("generic")[0]["quantity"],4)
+        self.assertEqual(c.terms(self.db,"aroma-test")["quantities"],{"tumblr":1,"telegram":1,"both":2})
+
     def test_channel_audit_preserves_tumblr_receipts_when_gate_unavailable(self):
         self.tumblr(UUIDS[0])
         general=self.sync.prepare("multi","campaign-entry")["link_id"]

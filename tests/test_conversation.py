@@ -30,6 +30,7 @@ SAMPLES = {
     "gate_topic_id": "GATE話題: なし",
     "entry_mode": "応募条件: 既存会員も対象",
     "channel_counts": "条件別当選人数: なし",
+    "channel_quantities": "条件別賞品個数: なし",
     "event_id": "通知ID: event-1",
     "referrer_id": "紹介者: user-1",
     "source_post_id": "投稿ID: post-1",

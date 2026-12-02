@@ -11,7 +11,7 @@ from tumblrkit.conversation import FIELDS
 _BLANK = frozenset({"なし", "なし。", "ない", "-"})
 _INTS = frozenset({"deadline", "winners", "claim_seconds", "publish_at", "media_index", "threshold"})
 _LISTS = frozenset({"attachment_ids", "media_job_ids", "apply"})
-_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id", "entry_mode", "channel_counts"})
+_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities"})
 
 
 def _need(services, name):
@@ -64,13 +64,13 @@ def normalize(action, payload):
             value={"新規参加":"new_join","既存会員も対象":"member","Tumblr・Telegramの条件別":"channels"}.get(value,value)
             if value not in ("member","new_join","channels"):
                 raise ValueError("campaign_entry_mode_invalid")
-        elif key == "channel_counts":
-            from tumblrkit.campaign_channels import counts,COHORTS
+        elif key in ("channel_counts","channel_quantities"):
+            from tumblrkit.campaign_channels import counts,quantities,COHORTS
             if isinstance(value,str):
                 parts=value.replace("、",",").split(",")
                 if len(parts)!=3:raise ValueError("campaign_channel_counts_invalid")
                 value=dict(zip(COHORTS,(_integer(x) for x in parts)))
-            counts(value)
+            (counts if key=="channel_counts" else quantities)(value)
         elif key == "rights":
             if value != "承諾":
                 raise ValueError("media_rights_required")
@@ -405,7 +405,7 @@ def _campaign_create(services, payload):
         payload["campaign_id"], payload["prize"], deadline=payload["deadline"],
         winners=payload["winners"], claim_seconds=payload["claim_seconds"],
         gate_topic_id=payload.get("gate_topic_id"),entry_mode=payload.get("entry_mode","member"),
-        channel_counts=payload.get("channel_counts"),owner_blog=getattr(services.get("tumblr"),"blog",None))
+        channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),owner_blog=getattr(services.get("tumblr"),"blog",None))
     return _done("企画を台帳に作成しました。公開と抽選は別の操作です。", **{
         key: result[key] for key in ("campaign_id", "deadline", "winners") if key in result
     })
@@ -415,7 +415,7 @@ def _campaign_terms(services, payload):
     _contest(services).configure_entry_terms(
         payload["campaign_id"], deadline=payload["deadline"], winners=payload["winners"],
         claim_seconds=payload["claim_seconds"], gate_topic_id=payload.get("gate_topic_id"),
-        entry_mode=payload.get("entry_mode"),channel_counts=payload.get("channel_counts"))
+        entry_mode=payload.get("entry_mode"),channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"))
     return _done("応募条件を保存しました。応募者へは通知していません。")
 
 

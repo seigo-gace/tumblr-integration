@@ -161,6 +161,7 @@ class CampaignContest:
             self.db.executescript(SCHEMA + channels.SCHEMA)
         from tumblrkit.core import ensure_optional_column
         ensure_optional_column(self.db, "campaign_channel_evidence", "blog_name")
+        channels.migrate_award_quantities(self.db)
 
     @staticmethod
     def _ident(value):
@@ -169,7 +170,7 @@ class CampaignContest:
             raise ValueError("campaign_identifier_invalid")
         return value
 
-    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member", channel_counts=None, owner_blog=None):
+    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member", channel_counts=None, owner_blog=None, channel_quantities=None):
         self._ident(campaign_id)
         if not isinstance(prize, str) or not 1 <= len(prize.strip()) <= 200:
             raise ValueError("campaign_prize_invalid")
@@ -185,8 +186,12 @@ class CampaignContest:
                 not 1<=len(gate_topic_id)<=13 or gate_topic_id[0]=="0"):
             raise ValueError("campaign_gate_topic_invalid")
         allocation=None
+        if channel_quantities is not None and channel_counts is None:
+            raise ValueError("campaign_channel_terms_invalid")
         if channel_counts is not None:
             allocation=channels.counts(channel_counts)
+            channel_quantities=channel_quantities if channel_quantities is not None else dict.fromkeys(channels.COHORTS,1)
+            channels.quantities(channel_quantities)
             if entry_mode!="channels" or not gate_topic_id or sum(allocation)!=winners:
                 raise ValueError("campaign_channel_terms_invalid")
             from tumblrkit.tumblr_read import normalize_blog
@@ -208,6 +213,7 @@ class CampaignContest:
             if allocation is not None:
                 self.db.execute("INSERT INTO campaign_channel_terms VALUES(?,?,?,?,?)",
                                 (campaign_id,owner_blog,*allocation))
+                channels.save_quantities(self.db,campaign_id,channel_quantities)
             if gate_topic_id is not None:
                 self.db.execute(
                     "INSERT INTO campaign_gate_topics VALUES(?,?)",
@@ -215,7 +221,7 @@ class CampaignContest:
         return {"campaign_id":campaign_id,"seed_commitment":commitment,
                 "deadline":deadline,"winners":winners}
 
-    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None,channel_counts=None):
+    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None,channel_counts=None,channel_quantities=None):
         """Edit only the original adopted terms, before the first entry.
 
         Preserve the draw seed and commitment. After an entrant appears the
@@ -254,8 +260,15 @@ class CampaignContest:
                         raise ValueError("campaign_entry_mode_locked")
                     self.db.execute("UPDATE campaign_channel_terms SET tumblr_winners=?,telegram_winners=?,both_winners=? WHERE campaign_id=?",
                                     (*allocation,campaign_id))
+                if channel_quantities is not None:
+                    channels.quantities(channel_quantities)
+                    if channel_quantities!=channel_terms["quantities"]:
+                        if (self.db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=?",(campaign_id,)).fetchone()
+                            or self.db.execute("SELECT 1 FROM campaign_participant_sessions WHERE campaign_id=?",(campaign_id,)).fetchone()):
+                            raise ValueError("campaign_entry_mode_locked")
+                        channels.save_quantities(self.db,campaign_id,channel_quantities)
                 entry_mode=None
-            elif entry_mode=="channels" or channel_counts is not None:
+            elif entry_mode=="channels" or channel_counts is not None or channel_quantities is not None:
                 raise ValueError("campaign_channel_mode_requires_new_campaign")
             if entry_mode is not None and entry_mode!=previous:
                 if self.db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=?",(campaign_id,)).fetchone():
@@ -317,10 +330,12 @@ class CampaignContest:
                 item["telegram_username"]=name[0]
             if blog and blog[0]:
                 item["tumblr_blog"]=blog[0]
-        if channels.terms(self.db,campaign_id):
+        allocation=channels.terms(self.db,campaign_id)
+        if allocation:
             for item in result:
                 item["cohort"]=channels.cohort(self.db,campaign_id,item["applicant_id"])
-                item["quantity"]=2 if item["cohort"]=="both" else 1
+                award=channels.award(self.db,campaign_id,item["applicant_id"])
+                item["quantity"]=award["quantity"] if award else allocation["quantities"][item["cohort"]]
         return result
 
     def audit_entries(self, campaign_id, limit=20):
@@ -435,7 +450,7 @@ class CampaignContest:
                         winner=remaining[group]>0
                         if winner:remaining[group]-=1
                         self.db.execute("INSERT INTO campaign_channel_awards VALUES(?,?,?,?,?)",
-                                        (campaign_id,applicant,group,2 if group=="both" else 1,int(winner)))
+                                        (campaign_id,applicant,group,allocation["quantities"][group],int(winner)))
                     self.db.execute(
                         "UPDATE campaign_entries SET rank=?,status=?,claim_deadline=? "
                         "WHERE campaign_id=? AND applicant_id=?",
@@ -849,6 +864,7 @@ class CampaignContest:
             if allocation:
                 item["entry_mode"]="channels"
                 item["channel_counts"]=allocation["counts"]
+                item["channel_quantities"]=allocation["quantities"]
                 item["owner_blog"]=allocation["owner_blog"]
         return result
 

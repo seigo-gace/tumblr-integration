@@ -16,6 +16,12 @@ CREATE TABLE IF NOT EXISTS campaign_channel_terms(
  telegram_winners INTEGER NOT NULL CHECK(telegram_winners>=0),
  both_winners INTEGER NOT NULL CHECK(both_winners>=0)
 );
+CREATE TABLE IF NOT EXISTS campaign_channel_quantities(
+ campaign_id TEXT PRIMARY KEY REFERENCES campaign_channel_terms(campaign_id),
+ tumblr_quantity INTEGER NOT NULL CHECK(tumblr_quantity BETWEEN 1 AND 10000),
+ telegram_quantity INTEGER NOT NULL CHECK(telegram_quantity BETWEEN 1 AND 10000),
+ both_quantity INTEGER NOT NULL CHECK(both_quantity BETWEEN 1 AND 10000)
+);
 CREATE TABLE IF NOT EXISTS campaign_channel_evidence(
  campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
  channel TEXT NOT NULL CHECK(channel IN ('tumblr','telegram')),
@@ -37,7 +43,7 @@ CREATE TABLE IF NOT EXISTS campaign_channel_awards(
  campaign_id TEXT NOT NULL,
  applicant_id TEXT NOT NULL,
  cohort TEXT NOT NULL CHECK(cohort IN ('tumblr','telegram','both')),
- quantity INTEGER NOT NULL CHECK(quantity IN (1,2)),
+ quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 10000),
  initial_winner INTEGER NOT NULL CHECK(initial_winner IN (0,1)),
  PRIMARY KEY(campaign_id,applicant_id),
  FOREIGN KEY(campaign_id,applicant_id) REFERENCES campaign_entries(campaign_id,applicant_id)
@@ -83,13 +89,59 @@ def counts(value):
         raise ValueError("campaign_channel_counts_invalid")
     return result
 
+def quantities(value):
+    if not isinstance(value,dict) or set(value)!=set(COHORTS):
+        raise ValueError("campaign_channel_quantities_required")
+    if any(type(value[k]) is not int or not 1<=value[k]<=10000 for k in COHORTS):
+        raise ValueError("campaign_channel_quantities_invalid")
+    return tuple(value[k] for k in COHORTS)
+
+
+def save_quantities(db,campaign,value):
+    db.execute("INSERT INTO campaign_channel_quantities VALUES(?,?,?,?) "
+               "ON CONFLICT(campaign_id) DO UPDATE SET tumblr_quantity=excluded.tumblr_quantity,"
+               "telegram_quantity=excluded.telegram_quantity,both_quantity=excluded.both_quantity",
+               (campaign,*quantities(value)))
+
+
+def migrate_award_quantities(db):
+    """Preserve frozen awards while widening only the old 1/2 quantity constraint."""
+    def old():
+        row=db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='campaign_channel_awards'").fetchone()
+        return row and "quantity IN (1,2)" in row[0]
+    if not old():
+        return
+    with db:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        if not old():
+            return
+        db.execute("ALTER TABLE campaign_channel_awards RENAME TO campaign_channel_awards_legacy")
+        db.execute("""CREATE TABLE campaign_channel_awards(
+             campaign_id TEXT NOT NULL,
+             applicant_id TEXT NOT NULL,
+             cohort TEXT NOT NULL CHECK(cohort IN ('tumblr','telegram','both')),
+             quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 10000),
+             initial_winner INTEGER NOT NULL CHECK(initial_winner IN (0,1)),
+             PRIMARY KEY(campaign_id,applicant_id),
+             FOREIGN KEY(campaign_id,applicant_id) REFERENCES campaign_entries(campaign_id,applicant_id)
+            )""")
+        db.execute("INSERT INTO campaign_channel_awards SELECT * FROM campaign_channel_awards_legacy")
+        db.execute("DROP TABLE campaign_channel_awards_legacy")
+
+
 def terms(db,campaign):
     # Older referral-only connections may not have initialized the contest schema.
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_channel_terms'").fetchone():
         return None
     row=db.execute("SELECT owner_blog,tumblr_winners,telegram_winners,both_winners "
                    "FROM campaign_channel_terms WHERE campaign_id=?",(campaign,)).fetchone()
-    return {"owner_blog":row[0],"counts":dict(zip(COHORTS,row[1:]))} if row else None
+    if not row:
+        return None
+    configured=db.execute("SELECT tumblr_quantity,telegram_quantity,both_quantity FROM campaign_channel_quantities WHERE campaign_id=?",(campaign,)).fetchone()
+    # Only historical campaigns without an explicit quantity retain the former rule.
+    return {"owner_blog":row[0],"counts":dict(zip(COHORTS,row[1:])),
+            "quantities":dict(zip(COHORTS,configured or (1,1,2)))}
 
 def open_window(db,campaign,now):
     row=db.execute("SELECT m.starts_at,c.deadline,c.state,a.active FROM campaign_contests c "

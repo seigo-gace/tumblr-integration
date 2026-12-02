@@ -176,7 +176,9 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
         from tumblrkit.campaign_participant import public_url
         counts=row["channel_counts"]
         text+="\n応募条件：期間内のTumblr新規フォロー、Telegram新規参加、または両方。"
-        text+=f"\nTumblrのみ：{counts['tumblr']}名（1点）／Telegramのみ：{counts['telegram']}名（1点）／両方：{counts['both']}名（2点）"
+        quantities=row["channel_quantities"]
+        labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
+        text+="\n"+"／".join(f"{labels[k]}：{counts[k]}名（{quantities[k]}点）" for k in labels if counts[k]>0)
         text+="\nTumblr応募・両方の本人確認・結果確認："+public_url(db,campaign_id)
     elif row["entry_mode"]=="new_join":
         text+="\n応募条件：この応募リンクから新規にGATE参加を完了すること（既存会員は対象外）。"
