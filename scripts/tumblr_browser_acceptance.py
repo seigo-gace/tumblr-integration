@@ -29,9 +29,9 @@ def main():
                 [{"name": "candidate-"+str(i).zfill(3),
                   "url": "https://candidate-"+str(i).zfill(3)+".tumblr.com"} for i in range(1,103)],
                 [], 102, True)
-            store.save_page("tag:browser-fixture", [{"name":"fixture","url":"https://fixture.tumblr.com"}],
-                [{"candidate_id":"fixture:1","blog":"fixture","post_id":"1",
-                  "url":"https://fixture.tumblr.com/post/1","title":"Isolated library test",
+            store.save_page("tag:browser-fixture", [],
+                [{"candidate_id":"candidate-001:1","blog":"candidate-001","post_id":"1",
+                  "url":"https://candidate-001.tumblr.com/post/1","title":"Isolated library test",
                   "type":"image","date":"","thumbnail_url":"","text_excerpt":"",
                   "tags":[],"note_count":0,"media_refs":[]}],1,True)
             adapter=EngagementAdapter("owner",store,no_provider,None,None)
@@ -102,16 +102,16 @@ def main():
                     expect(candidates.get_by_role("button",name="次へ")).to_be_disabled()
                     for command, field in (("既読にする","seen"),("お気に入りに登録","favorite"),
                                            ("あとで見るに登録","watch_later")):
-                        page.locator("#instruction").fill(command+"\n候補ID: fixture:1")
+                        page.locator("#instruction").fill(command+"\n候補ID: candidate-001:1")
                         with page.expect_response(lambda res: res.url==base+"/assistant") as reply:
                             page.locator("#send").click()
                         assert reply.value.json()["state"]=="completed"
-                        assert server.httpd.library.selected(["fixture:1"])["items"][0][field] is True
-                    page.locator("#instruction").fill("登録を解除\n候補ID: fixture:1")
+                        assert server.httpd.library.selected(["candidate-001:1"])["items"][0][field] is True
+                    page.locator("#instruction").fill("登録を解除\n候補ID: candidate-001:1")
                     with page.expect_response(lambda res: res.url==base+"/assistant") as reply:
                         page.locator("#send").click()
                     assert reply.value.json()["state"]=="completed"
-                    item=server.httpd.library.selected(["fixture:1"])["items"][0]
+                    item=server.httpd.library.selected(["candidate-001:1"])["items"][0]
                     assert item["seen"] and not item["favorite"] and not item["watch_later"]
                     page.locator("#instruction").fill("レポートを出す\n期間: week")
                     page.locator("#send").click()
