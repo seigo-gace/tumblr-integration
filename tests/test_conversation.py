@@ -566,6 +566,18 @@ class ConversationTests(unittest.TestCase):
             self.assertFalse(result["executed"])
             self.assertEqual(store.get(ident)["text"], body)
 
+    def test_reused_draft_id_is_visible_for_next_conversation_operation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DraftStore(Path(folder) / "drafts.sqlite3")
+            first = perform("publisher.01", {"text": "再利用する文"}, {"drafts": store})
+            copied = perform("publisher.03", {"draft_id": first["draft_id"]}, {"drafts": store})
+            self.assertEqual(copied["draft_id"], copied["id"])
+            self.assertNotEqual(copied["draft_id"], first["draft_id"])
+            self.assertIn("下書きID: " + copied["draft_id"], copied["summary"])
+            preview = perform("publisher.06", {"draft_id": copied["draft_id"]}, {"drafts": store})
+            self.assertEqual(preview["draft_id"], copied["draft_id"])
+            self.assertFalse(preview["published"])
+
     def test_new_draft_text_is_saved_by_the_existing_store(self):
         with tempfile.TemporaryDirectory() as folder:
             store = DraftStore(Path(folder) / "drafts.sqlite3")

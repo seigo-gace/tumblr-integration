@@ -41,7 +41,8 @@ def perform(action, payload, *, drafts, discovery=None, engagement=None,
         return {"verified": True, "draft_id": updated["id"], "text": updated["text"],
                 "published": False}
     if action == "publisher.03" and keys == {"draft_id"}:
-        return {"verified": True, **drafts.reuse(_draft_id(payload["draft_id"]))}
+        reused = drafts.reuse(_draft_id(payload["draft_id"]))
+        return {"verified": True, **reused, "draft_id": reused["id"]}
     if action == "publisher.04" and keys == {"draft_id", "attachment_ids", "media_job_ids"}:
         return _attach(drafts, attachments, media, payload)
     if action == "publisher.05" and keys in ({"draft_id"}, {"draft_id", "apply"}):
