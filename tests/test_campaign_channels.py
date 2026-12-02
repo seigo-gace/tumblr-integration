@@ -152,8 +152,7 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(fields["channel_quantities"],{"tumblr":1,"telegram":1,"both":2})
         self.assertEqual(fields["winners"],9)
         result=assistant.turn(command)
-        self.assertEqual(result["state"],"confirmation_required")
-        result=assistant.turn(confirm=True,request_id=result["request_id"])
+        # Creating an unpublished local campaign is intentionally non-confirming.
         self.assertEqual(result["state"],"completed")
         self.assertEqual(c.terms(self.db,"aroma-test")["quantities"],fields["channel_quantities"])
         # Separate campaign with different prize quantities; no aroma-specific default.
