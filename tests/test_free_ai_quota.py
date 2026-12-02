@@ -56,6 +56,14 @@ class DurableFreeQuotaTests(unittest.TestCase):
         with patch("time.time", return_value=86400 * 100 + 71):
             self.quota().reserve("gemini")
 
+    def test_cooldown_is_not_reset_at_utc_midnight(self):
+        with patch("time.time", return_value=86400 * 100 - 10):
+            self.quota().reserve("groq")
+        with patch("time.time", return_value=86400 * 100 + 10):
+            self.assert_code(lambda: self.quota().reserve("gemini"), "quota_cooldown")
+        with patch("time.time", return_value=86400 * 100 + 51):
+            self.quota().reserve("gemini")
+
     def test_unwritable_quota_path_fails_closed(self):
         gate = DurableFreeQuota({
             "TUMBLR_AI_LIVE_ENABLED": "1",

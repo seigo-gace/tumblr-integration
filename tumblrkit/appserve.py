@@ -724,6 +724,13 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"posts": rows, "blogs": blogs})
             return
+        if parts.path == "/ai/status":
+            if not _authorized(self):
+                self._unauthorized()
+                return
+            from tumblrkit.assistant import ai_runtime_status
+            self._json(200, ai_runtime_status(os.environ))
+            return
         if parts.path == "/oauth/status":
             if not _authorized(self):
                 self._unauthorized()

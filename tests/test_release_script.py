@@ -63,12 +63,19 @@ class ReleaseScriptContract(unittest.TestCase):
             quota=private/"ai-quota.sqlite3"
             quota.write_bytes(b"")
             os.chmod(quota,0o600)
-            opt={"TUMBLR_AI_LIVE_ENABLED":"1","TUMBLR_GEMINI_API_KEY":"not-real-key",
+            opt={"TUMBLR_AI_LIVE_ENABLED":"1","TUMBLR_OPENROUTER_API_KEY":"not-real-key",
                  "TUMBLR_AI_QUOTA_DB":str(quota)}
             self.assertFalse(release.validated_live_ai(root,{}))
             self.assertTrue(release.validated_live_ai(root,opt))
+            gemini_only = {k:v for k,v in opt.items() if k!="TUMBLR_OPENROUTER_API_KEY"}
+            gemini_only["TUMBLR_GEMINI_API_KEY"] = "not-real-key"
             with self.assertRaisesRegex(release.ReleaseError,"AI_PROVIDER_KEY_NOT_CONFIGURED"):
-                release.validated_live_ai(root,{k:v for k,v in opt.items() if k!="TUMBLR_GEMINI_API_KEY"})
+                release.validated_live_ai(root,gemini_only)
+            self.assertTrue(release.validated_live_ai(root,{**gemini_only,"TUMBLR_AI_ROUTING_MODE":"legacy_split"}))
+            with self.assertRaisesRegex(release.ReleaseError,"AI_PROVIDER_ROUTING_INVALID"):
+                release.validated_live_ai(root,{**opt,"TUMBLR_OPENROUTER_MODEL":"paid/model"})
+            with self.assertRaisesRegex(release.ReleaseError,"AI_PROVIDER_KEY_NOT_CONFIGURED"):
+                release.validated_live_ai(root,{k:v for k,v in opt.items() if k!="TUMBLR_OPENROUTER_API_KEY"})
             with self.assertRaisesRegex(release.ReleaseError,"AI_QUOTA_PERSISTENT_PATH_REQUIRED"):
                 release.validated_live_ai(root,{k:v for k,v in opt.items() if k!="TUMBLR_AI_QUOTA_DB"})
             os.chmod(quota,0o644)

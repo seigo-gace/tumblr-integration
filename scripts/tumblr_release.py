@@ -183,11 +183,11 @@ def validated_live_ai(root, environ=None):
     env = os.environ if environ is None else environ
     if env.get("TUMBLR_AI_LIVE_ENABLED") != "1":
         return False
-    if not any(env.get(name) for name in (
-        "TUMBLR_GEMINI_API_KEY",
-        "TUMBLR_GROQ_API_KEY",
-        "TUMBLR_OPENROUTER_API_KEY",
-    )):
+    from tumblrkit.assistant import ai_runtime_status
+    status = ai_runtime_status(env)
+    if status["configuration_error"]:
+        raise ReleaseError("AI_PROVIDER_ROUTING_INVALID")
+    if not status["configured"]:
         raise ReleaseError("AI_PROVIDER_KEY_NOT_CONFIGURED")
     raw = env.get("TUMBLR_AI_QUOTA_DB", "")
     if not raw or not os.path.isabs(raw):

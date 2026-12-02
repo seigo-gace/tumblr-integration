@@ -152,8 +152,8 @@ class DurableFreeQuota:
                     (day,)
                 ).fetchall())
                 recent = db.execute(
-                    "SELECT MAX(last_attempt) FROM ai_request_budget WHERE day=?",
-                    (day,)
+                    "SELECT MAX(last_attempt) FROM ai_request_budget WHERE day IN (?, ?)",
+                    (day, day - 1)
                 ).fetchone()[0]
                 if sum(rows.values()) >= self.DAILY_TOTAL or rows.get(provider, 0) >= self.DAILY_PER_PROVIDER:
                     db.execute("ROLLBACK")
@@ -267,6 +267,22 @@ def providers_from_env(env, transport=None):
             quota=quota,
         ))
     return chosen
+
+
+def ai_runtime_status(env):
+    """Configuration only: no provider requests, quota writes or secret output."""
+    mode = env.get("TUMBLR_AI_ROUTING_MODE", "free_router")
+    result = {"routing_mode": mode if mode in ("free_router", "legacy_split") else "invalid",
+              "live_enabled": env.get("TUMBLR_AI_LIVE_ENABLED") == "1",
+              "quota_configured": bool(env.get("TUMBLR_AI_QUOTA_DB", "").strip()),
+              "providers": [], "configuration_error": None, "provider_verified": False}
+    try:
+        result["providers"] = [provider.name for provider in providers_from_env(env)]
+    except ProviderError as exc:
+        result["configuration_error"] = exc.code if exc.code in (
+            "invalid_routing_mode", "paid_model_forbidden") else "invalid_configuration"
+    result["configured"] = bool(result["providers"]) and result["configuration_error"] is None
+    return result
 
 
 def _http_failure(status, payload):

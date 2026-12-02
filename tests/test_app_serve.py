@@ -33,6 +33,29 @@ class AppServeTests(unittest.TestCase):
         self.addCleanup(self.work.cleanup)
         self.tmp = Path(self.work.name)
 
+    def test_ai_status_is_owner_only_and_does_not_expose_values(self):
+        from unittest.mock import patch
+        build_release(APP, self.tmp, SHA_A)
+        with AppServer(self.tmp / "current", TOKEN) as server:
+            base = f"http://127.0.0.1:{server.port}"
+            self.assertEqual(fetch(base + "/ai/status")[0], 401)
+            with patch.dict("os.environ", {
+                "TUMBLR_AI_ROUTING_MODE": "free_router",
+                "TUMBLR_AI_LIVE_ENABLED": "0",
+                "TUMBLR_OPENROUTER_API_KEY": "test-only-secret",
+                "TUMBLR_OPENROUTER_MODEL": "openrouter/free",
+                "TUMBLR_AI_QUOTA_DB": "/test-only-private/quota.sqlite3",
+            }, clear=False):
+                status, body, _ = fetch(base + "/ai/status", TOKEN)
+                self.assertEqual(status, 200)
+                result = json.loads(body)
+                self.assertEqual(result["providers"], ["openrouter"])
+                self.assertFalse(result["live_enabled"])
+                self.assertFalse(result["provider_verified"])
+                self.assertTrue(result["configured"])
+                self.assertNotIn(b"test-only-secret", body)
+                self.assertNotIn(b"test-only-private", body)
+
     def test_build_stamps_commit_and_keeps_script_bytes(self):
         release = build_release(APP, self.tmp, SHA_A)
         html = (release / "index.html").read_text(encoding="utf-8")
