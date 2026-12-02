@@ -196,6 +196,26 @@ class OwnerAccountTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"tumblr_write_consent_required"):
             oauth.publish_access_token()
 
+    def test_publish_rechecks_write_consent_after_refresh_narrows_scope(self):
+        class NarrowRefresh(FakeTransport):
+            def post_form(self, url, data):
+                response = super().post_form(url, data)
+                if data["grant_type"] == "refresh_token":
+                    return {**response, "scope": "basic offline_access"}
+                return response
+
+        oauth = OwnerOAuth(self.root, "recruitment", NarrowRefresh())
+        params = parse_qs(urlsplit(oauth.start()).query)
+        oauth.callback("state=" + params["state"][0] + "&code=grant-code")
+        self.assertTrue(oauth.status()["can_publish"])
+        record = oauth.store.read()
+        record["expires_at"] = int(time.time()) - 1
+        oauth.store._atomic(oauth.store.tokens, json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "tumblr_write_consent_required"):
+            oauth.publish_access_token()
+        self.assertFalse(oauth.status()["can_publish"])
+        self.assertEqual(oauth.refresh_if_needed(), "new-access-token-123")
+
     def test_refresh_must_not_escalate_saved_scopes(self):
         from tumblrkit.oauth import AccountTokens
         class ElevatedRefresh(FakeTransport):

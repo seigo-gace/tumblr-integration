@@ -154,7 +154,7 @@ class OwnerOAuth:
         self.redirect_uri = redirect_uri
         self._pending = {}
         self._generation = 0
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     def _client(self):
         if self.oauth is None:
@@ -247,10 +247,17 @@ class OwnerOAuth:
 
     def publish_access_token(self):
         # Tokens saved before owner reauthorization never receive write access.
-        record=self.store.read()
-        if record is None or "write" not in record.get("scopes",[]):
-            raise ValueError("tumblr_write_consent_required")
-        return self.refresh_if_needed()
+        with self._lock:
+            record = self.store.read()
+            if record is None or "write" not in record.get("scopes", []):
+                raise ValueError("tumblr_write_consent_required")
+            token = self.refresh_if_needed()
+            # A refresh may narrow the grant. Never pass a read-only token
+            # to a writer, even when the previous grant included write.
+            refreshed = self.store.read()
+            if refreshed is None or "write" not in refreshed.get("scopes", []):
+                raise ValueError("tumblr_write_consent_required")
+            return token
 
     def refresh_if_needed(self):
         with self._lock:
