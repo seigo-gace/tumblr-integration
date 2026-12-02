@@ -826,10 +826,10 @@
     }
     if(!view||view.kind!=="records"||view.status!=="connected"||
        !Array.isArray(view.columns)||!Array.isArray(view.rows))return;
-    const allowed=new Set(["title","type","date","url","label","value","period","name","status","thumbnail_url"]);
+    const allowed=new Set(["title","type","date","url","label","value","period","name","status","thumbnail_url","rank","cohort","quantity"]);
     const columns=view.columns.filter(function(key){return typeof key==="string"&&allowed.has(key);}).slice(0,6);
     if(!columns.length)return;
-    const labels={title:"タイトル",type:"種類",date:"日付",url:"リンク",label:"項目",value:"値",period:"期間",name:"名前",status:"状態",thumbnail_url:"画像"};
+    const labels={title:"タイトル",type:"種類",date:"日付",url:"リンク",label:"項目",value:"値",period:"期間",name:"名前",status:"状態",thumbnail_url:"画像",rank:"抽選順位（0始まり）",cohort:"応募区分",quantity:"賞品個数"};
     const section=document.createElement("section");
     section.className="result-view";
     const heading=document.createElement("h3");

@@ -89,6 +89,12 @@ class IntegratedChannelTests(unittest.TestCase):
         general=self.sync.prepare("multi","campaign-entry")["link_id"]
         self.telegram(general,"45",3);self.telegram(general,"46",4)
         self.assertEqual(len(self.owner.entries("multi")),6)
+        from tumblrkit.conversation_ops import perform
+        services = {"campaign_db": self.db, "telegram": self.tg}
+        view = perform("campaign.04", {"campaign_id": "multi"}, services)["view"]
+        self.assertEqual(view["total"], 6)
+        self.assertEqual({r["cohort"] for r in view["rows"]}, {"Tumblrのみ", "Telegramのみ", "両方"})
+        self.assertEqual(sorted(r["quantity"] for r in view["rows"]), [1, 1, 1, 1, 2, 2])
         self.assertEqual(c.applicant_for_tumblr(self.db,"multi",UUIDS[0]),"43")
         self.assertEqual(c.cohort(self.db,"multi","43"),"both")
         with self.assertRaises(PermissionError):self.owner.enter("multi","999")
@@ -97,6 +103,14 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(len(draw.winners),3)
         self.assertEqual({c.award(self.db,"multi",u)["cohort"] for u in draw.winners},set(c.COHORTS))
         self.assertEqual(sum(c.award(self.db,"multi",u)["quantity"] for u in draw.winners),4)
+        view = perform("campaign.07", {"campaign_id": "multi"}, services)["view"]
+        self.assertEqual({r["name"] for r in view["rows"]}, set(draw.winners))
+        self.assertEqual(sum(r["quantity"] for r in view["rows"]), 4)
+        result = perform("campaign.12", {"campaign_id": "multi"}, services)["view"]
+        self.assertEqual({r["cohort"] for r in result["rows"]}, {"Tumblrのみ", "Telegramのみ", "両方"})
+        self.assertEqual(sum(r["quantity"] for r in result["rows"]), 4)
+        self.assertEqual(result["shipping_campaign"], "multi")
+        self.assertTrue(all("address" not in r for r in result["rows"]))
         self.assertEqual(self.owner.draw("multi"),draw)
         both=next(u for u in draw.winners if c.award(self.db,"multi",u)["cohort"]=="both")
         event=next(x["event_id"] for x in self.owner.pending_notifications("multi") if x["applicant_id"]==both)

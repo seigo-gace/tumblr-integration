@@ -415,6 +415,26 @@ def _campaign_terms(services, payload):
     return _done("応募条件を保存しました。応募者へは通知していません。")
 
 
+def _campaign_entry_view(title, entries, *, selected=None):
+    """Return owner-only ledger details, never claimant shipping information."""
+    rows = []
+    grouped = any("cohort" in entry for entry in entries)
+    for entry in entries:
+        if selected is not None and entry["applicant_id"] not in selected:
+            continue
+        row = {"name": entry["applicant_id"], "status": entry["status"],
+               "rank": entry.get("rank")}
+        if grouped:
+            row.update(cohort={"tumblr": "Tumblrのみ", "telegram": "Telegramのみ",
+                               "both": "両方"}[entry["cohort"]],
+                       quantity=entry["quantity"])
+        rows.append(row)
+    columns = ["name", "status", "rank"]
+    if grouped:
+        columns += ["cohort", "quantity"]
+    return _records_view(title, columns, rows)
+
+
 def _campaign_rows(services, payload, method, label):
     contest = _contest(services)
     campaign_id = payload["campaign_id"]
@@ -432,8 +452,8 @@ def _campaign_rows(services, payload, method, label):
                 for row in result[key]]
         label += "繰り上げは実行していません。"
     else:
-        rows = [{"name": row["applicant_id"], "status": row["status"], "value": row.get("rank", "")}
-                for row in result]
+        return _done(label + "表示対象: " + str(len(result)) + "件。",
+                     view=_campaign_entry_view(label, result))
     return _done(label + "表示対象: " + str(len(rows)) + "件。",
                  view=_records_view(label, ["name", "status", "value"], rows))
 
@@ -444,17 +464,22 @@ def _campaign_deadline(services, payload):
 
 
 def _campaign_draw(services, payload):
-    result = _contest(services).draw(payload["campaign_id"])
-    winners = getattr(result, "winners", ())
-    return _done("抽選を台帳で実行しました。当選者数: " + str(len(winners)) +
-                 "。当選通知は別の操作です。")
+    contest = _contest(services)
+    result = contest.draw(payload["campaign_id"])
+    winners = set(result.winners)
+    return _done("初回抽選の確定当選者数: " + str(len(winners)) +
+                 "。状態は現在の台帳です。当選通知は別の操作です。",
+                 view=_campaign_entry_view("初回抽選の当選者", contest.entries(payload["campaign_id"]),
+                                           selected=winners))
 
 
 def _campaign_promote(services, payload):
-    promoted = _contest(services).promote_expired(payload["campaign_id"])
-    count = len(promoted) if isinstance(promoted, list) else 0
-    return _done("期限切れの繰り上げを台帳で実行しました。繰り上げ件数: " + str(count) +
-                 "。通知は別の操作です。")
+    contest = _contest(services)
+    promoted = contest.promote_expired(payload["campaign_id"])
+    return _done("期限切れの繰り上げを台帳で実行しました。繰り上げ件数: " + str(len(promoted)) +
+                 "。通知は別の操作です。",
+                 view=_campaign_entry_view("今回の繰り上げ当選者", contest.entries(payload["campaign_id"]),
+                                           selected=set(promoted)))
 
 
 def _campaign_close(services, payload):
@@ -583,10 +608,21 @@ def _campaign_outcome(services, payload):
     rows = contest.outcomes(payload["campaign_id"])
     notices={item["event_id"]:item["label"] for item in
              contest.winner_notice_preview(payload["campaign_id"])["items"]}
-    view=_records_view("企画結果", ["name", "status", "label", "value"], [
-                     {"name": row["applicant_id"], "status": row["state"],
-                      "label":notices.get(row["event_id"],""), "value": row["event_id"]}
-                     for row in rows])
+    entries = {entry["applicant_id"]: entry for entry in contest.entries(payload["campaign_id"])}
+    grouped = any("cohort" in entry for entry in entries.values())
+    columns = ["name", "status", "label", "value"]
+    if grouped:
+        columns += ["cohort", "quantity"]
+    display = []
+    for row in rows:
+        item = {"name": row["applicant_id"], "status": row["state"],
+                "label": notices.get(row["event_id"], ""), "value": row["event_id"]}
+        entry = entries.get(row["applicant_id"])
+        if grouped and entry and "cohort" in entry:
+            item.update(cohort={"tumblr": "Tumblrのみ", "telegram": "Telegramのみ",
+                                "both": "両方"}[entry["cohort"]], quantity=entry["quantity"])
+        display.append(item)
+    view = _records_view("企画結果", columns, display)
     # No shipping address flows through the conversational/AI layer.
     view["shipping_campaign"]=payload["campaign_id"]
     return _done("企画結果の台帳です。件数: " + str(len(rows)) + "。当選通知は実際の配送記録と区別して表示します。",view=view)
