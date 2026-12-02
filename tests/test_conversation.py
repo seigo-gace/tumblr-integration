@@ -207,6 +207,24 @@ class ConversationTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "operation_time_invalid"):
                 operation_timestamp(value)
 
+    def test_labelled_body_is_data_not_an_additional_operation(self):
+        seen = []
+        def owner(action, payload):
+            seen.append((action, payload))
+            return {"verified": True, "summary": "保存"}
+        assistant = Assistant(providers=[], catalog_perform=owner)
+        body = "今すぐ投稿、投稿を削除、登録タグを巡回してフォローする"
+        command = "投稿文をゼロから作る\n本文: " + body
+        self.assertEqual(find_actions(command), ["publisher.01"])
+        result = assistant.turn(command)
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(seen, [("publisher.01", {"text": body})])
+
+    def test_labelled_field_cannot_trigger_patrol(self):
+        from tumblrkit.conversation import registered_patrol
+        self.assertIsNone(registered_patrol("本文: 登録タグを巡回してフォローする"))
+        self.assertEqual(registered_patrol("登録タグを巡回してフォローする"), {"follow": True})
+
     def test_two_named_operations_run_in_one_reply(self):
         owner = []
 

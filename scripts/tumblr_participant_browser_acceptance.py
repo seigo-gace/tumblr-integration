@@ -1,0 +1,193 @@
+"""Real Chromium, HTTP and private SQLite; provider responses are isolated fixtures.
+No actual OAuth, Telegram, prize, public campaign, or external service call.
+"""
+import os
+import tempfile
+import time
+import secrets
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
+from playwright.sync_api import sync_playwright, expect
+from tumblrkit.appserve import AppServer, build_release
+from tumblrkit.assistant import Assistant
+from tumblrkit.bridge import Bridge
+from tumblrkit.campaign_runtime import CampaignContest
+from tumblrkit.campaign_participant import public_url, COOKIE
+from tumblrkit.core import connect
+from tumblrkit.gate_entry_runtime import GateEntry, deliver_notice
+from tumblrkit.oauth import AuthorizationStart
+from tumblrkit import campaign_channels as channels
+
+class ProviderFixture:
+    def __init__(self):
+        self.subject = "t:BrowserFixture001"
+        self.calls = 0
+    def get(self, path, bearer):
+        assert bearer == "isolated-participant-token"
+        self.calls += 1
+        if path == "/v2/user/info":
+            return {"meta":{"status":200},"response":{"user":{"blogs":[
+                {"name":"fixture","primary":True,"uuid":self.subject}]}}}
+        assert path.startswith("/v2/blog/owner.tumblr.com/info?")
+        return {"meta":{"status":200},"response":{"blog":{
+            "name":"owner","followed":True,"duration_following_blog":1}}}
+
+class OAuthFixture:
+    def begin(self, scopes):
+        assert scopes == ("basic",)
+        state=secrets.token_urlsafe(32)
+        return AuthorizationStart("https://www.tumblr.com/oauth2/authorize?state="+state,state)
+    def exchange(self, query, state):
+        assert parse_qs(query)=={"state":[state],"code":["isolated"]}
+        return SimpleNamespace(access_token="isolated-participant-token")
+
+class GateFixture:
+    def __init__(self):
+        self.events={}
+        self.joined={}
+        self.offers=[]
+        self.notices={}
+    def campaign_capabilities(self,topic):return topic=="100"
+    def supports_account_link(self,topic):return topic=="100"
+    def prepare_entry(self,topic,link):
+        assert topic=="100"
+        return {"verified":True,"public_url":"https://t.me/GayBBS_bot?start=tc_"+link}
+    def entry_events(self,topic,link,after):
+        return {"verified":True,"events":[v for v in self.events.get(link,[]) if int(v["seq"])>after]}
+    def perform(self,action,target,payload):
+        assert action=="telegram.check_membership"
+        return {"verified":target.split(":")[1] in self.joined}
+    def entry_join_status(self,topic,link,user):
+        joined=self.joined.get(user)
+        return {"verified":True,"join_status":"verified","joined_at":joined[1]} if joined and joined[0]==link else {"verified":False}
+    def offer_account_link(self,topic,user,event,url):
+        self.offers.append((user,url))
+        return {"verified":True}
+    def winner_dm(self,topic,user,event,text):
+        self.notices[event]=text
+        return {"verified":True,"message_id":"100"}
+    def winner_readback(self,topic,user,event,reference=None):
+        return {"verified":event in self.notices,"message_id":"100"}
+
+def local_url(base,url):
+    parts=urlsplit(url)
+    return base+parts.path+("?"+parts.query if parts.query else "")
+
+def main():
+    with tempfile.TemporaryDirectory() as work:
+        root=Path(work)
+        home=root/"home"
+        home.mkdir()
+        (home/".config"/"tgtumbler"/"tumblr-oauth").mkdir(parents=True,mode=0o700)
+        with patch.dict(os.environ,{"HOME":str(home),"PLAYWRIGHT_BROWSERS_PATH":os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(Path.home()/".cache/ms-playwright")}):
+            release=build_release(Path("app"),root/"dist",os.environ.get("GITHUB_SHA","a"*40))
+            provider=ProviderFixture()
+            gate=GateFixture()
+            reader=SimpleNamespace(blog="owner",transport=provider,publisher=None)
+            assistant=Assistant(bridge=Bridge({"tumblr":reader,"telegram":gate}),providers=[])
+            with AppServer(release,"isolated-browser-test-only",assistant=assistant) as server:
+                server.httpd.owner_oauth=SimpleNamespace(_client=lambda:OAuthFixture(),callback=lambda query:None)
+                base="http://127.0.0.1:"+str(server.port)
+                dbpath=str(server.httpd.draft_store.path)
+                now=int(time.time())
+                with closing(connect(dbpath)) as db:
+                    owner=CampaignContest(db,clock=lambda:now-10)
+                    for name in ("forward","reverse"):
+                        owner.create(name,"検証専用",deadline=now+180,winners=1,claim_seconds=180,gate_topic_id="100",
+                          entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":0,"telegram":0,"both":1},
+                          channel_quantities={"tumblr":1,"telegram":1,"both":2})
+                    forward=local_url(base,public_url(db,"forward"))
+                    public_url(db,"reverse")
+                    reverse_entry=GateEntry(db,gate).prepare("reverse","campaign-entry")["link_id"]
+                def entry(name,link,user):
+                    moment=int(time.time())
+                    gate.events[link]=[{"seq":"1","user_id":user,"opened_at":moment,"username":"FixtureUser"}]
+                    gate.joined[user]=(link,moment)
+                    with closing(connect(dbpath)) as db:
+                        sync=GateEntry(db,gate)
+                        sync._receive(link,"100",0)
+                        sync._admit((link,1,user,"100",None,name),moment)
+                        assert db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone()==("verified",)
+                with sync_playwright() as pw:
+                    browser=pw.chromium.launch()
+                    def context():
+                        ctx=browser.new_context()
+                        def route(req):
+                            url=req.request.url
+                            if url.startswith(base+"/"):
+                                req.continue_()
+                            elif url.startswith("https://www.tumblr.com/oauth2/authorize?"):
+                                state=parse_qs(urlsplit(url).query)["state"][0]
+                                # Isolated provider navigation, not a live authorization.
+                                req.fulfill(status=303,headers={"Location":base+"/oauth/callback?state="+state+"&code=isolated"})
+                            else:
+                                req.abort()
+                        ctx.route("**/*",route)
+                        return ctx
+                    ctx=context()
+                    page=ctx.new_page()
+                    page.goto(forward)
+                    page.get_by_role("checkbox").check()
+                    page.get_by_role("button",name="Tumblr認証・結果確認").click()
+                    expect(page.get_by_text("あなたの結果：応募済み")).to_be_visible()
+                    expect(page.get_by_text("応募条件：Tumblr")).to_be_visible()
+                    cookies=ctx.cookies()
+                    cookie=next(x for x in cookies if x["name"]==COOKIE)
+                    assert cookie["secure"] and cookie["httpOnly"] and cookie["sameSite"]=="Lax"
+                    page.get_by_role("checkbox").first.check()
+                    page.get_by_role("button",name="Telegram新規参加へ").click()
+                    href=page.get_by_role("link",name="Telegramへ").get_attribute("href")
+                    link=parse_qs(urlsplit(href).query)["start"][0][3:]
+                    entry("forward",link,"41")
+                    page.goto(forward)
+                    expect(page.get_by_text("応募条件：両方")).to_be_visible()
+                    with closing(connect(dbpath)) as db:
+                        assert [(x["applicant_id"],x["cohort"]) for x in CampaignContest(db).entries("forward")]==[("41","both")]
+                    print("CHROMIUM_PARTICIPANT_FORWARD_CONSENT=PASS",flush=True)
+                    entry("reverse",reverse_entry,"42")
+                    with closing(connect(dbpath)) as db:
+                        GateEntry(db,gate)._offer_reverse_link(int(time.time()))
+                    assert len(gate.offers)==1 and gate.offers[0][0]=="42"
+                    reverse=local_url(base,gate.offers[0][1])
+                    second=context()
+                    p2=second.new_page()
+                    provider.subject="t:BrowserFixture002"
+                    p2.goto(reverse)
+                    p2.get_by_role("checkbox").check()
+                    p2.get_by_role("button",name="Tumblr認証・応募").click()
+                    expect(p2.get_by_text("応募条件：両方")).to_be_visible()
+                    with closing(connect(dbpath)) as db:
+                        assert [(x["applicant_id"],x["cohort"]) for x in CampaignContest(db).entries("reverse")]==[("42","both")]
+                    assert p2.request.get(reverse).status==400
+                    print("CHROMIUM_PARTICIPANT_REVERSE_CONSENT=PASS",flush=True)
+                    with closing(connect(dbpath)) as db:
+                        contest=CampaignContest(db,clock=lambda:now+181)
+                        assert list(contest.draw("forward").winners)==["41"]
+                        event=next(x["event_id"] for x in contest.pending_notifications("forward"))
+                        assert deliver_notice(db,gate,"forward",event)["verified"]
+                        text=gate.notices[event]
+                        assert "2点" in text
+                        claim=local_url(base,text.split("受取フォーム：")[1])
+                    # A separate recipient browser uses the existing private claim capability.
+                    recipient=context()
+                    p3=recipient.new_page()
+                    p3.goto(claim)
+                    p3.get_by_label("お届け先氏名").fill("Fixture recipient")
+                    p3.get_by_label("郵便番号").fill("000-0000")
+                    p3.get_by_label("住所").fill("Fixture address")
+                    p3.get_by_role("checkbox").check()
+                    p3.get_by_role("button",name="受取手続きを確定").click()
+                    expect(p3.get_by_text("受取手続きが完了しました")).to_be_visible()
+                    assert p3.request.get(claim).status==400
+                    assert p3.request.get(base+"/campaigns/shipping?campaign=forward").status==401
+                    with closing(connect(dbpath)) as db:
+                        assert db.execute("SELECT status FROM campaign_entries WHERE campaign_id='forward' AND applicant_id='41'").fetchone()==("claimed",)
+                        assert db.execute("SELECT recipient FROM campaign_shipping_claims WHERE campaign_id='forward'").fetchall()==[("Fixture recipient",)]
+                    print("CHROMIUM_PARTICIPANT_CLAIM=PASS",flush=True)
+                    assert provider.calls==4
+                    browser.close()
+if __name__=="__main__":
+    main()

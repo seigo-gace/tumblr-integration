@@ -134,6 +134,9 @@ def find_actions(text):
     """Official names, longest first, in the order the owner wrote them."""
     if not isinstance(text, str) or not text:
         return []
+    # Labelled owner data (draft text, prize, candidate IDs, etc.) is
+    # not an additional operation, even when it contains a catalog name.
+    _, text = _extract_fields(text)
     occupied = [False] * len(text)
     spans = []
     for name, action_id in _NAMES:
@@ -152,9 +155,9 @@ def find_actions(text):
     return [action_id for _, action_id in spans]
 
 
-def extract(text):
+def _extract_fields(text):
     if not isinstance(text, str):
-        return {}
+        return {}, ""
     masked = text
     found = {}
     for label, key in LABELS:
@@ -163,7 +166,11 @@ def extract(text):
             continue
         found[key] = match.group(1).strip()
         masked = masked[:match.start()] + (" " * (match.end() - match.start())) + masked[match.end():]
-    return found
+    return found, masked
+
+
+def extract(text):
+    return _extract_fields(text)[0]
 
 
 def _wanted(action):
@@ -410,6 +417,7 @@ def registered_patrol(text):
     """「登録されている#を巡回してフォローして」is one concrete request."""
     if not isinstance(text, str) or not text:
         return None
+    _, text = _extract_fields(text)
     registered = "登録" in text and ("#" in text or "タグ" in text or "ハッシュ" in text)
     if not (registered and "巡回" in text):
         return None
@@ -420,7 +428,7 @@ def everyday(dialog, text, goals):
     """Turn 「巡回をしろ」 into a concrete operation or one plain question."""
     if find_actions(text or ""):
         return False
-    action = _plain(text or "")
+    action = _plain(_extract_fields(text)[1])
     if action and not dialog.get("current"):
         dialog["choices"] = None
         dialog["current"] = action

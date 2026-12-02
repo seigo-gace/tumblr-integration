@@ -264,11 +264,19 @@ class ParticipantHttpTests(unittest.TestCase):
                 self.assertEqual(req("GET","/")[0],401)
                 self.assertEqual(req("GET","/participate?link="+link)[0],200)
                 self.assertEqual(req("POST","/participate/start",{"link":link,"consent":"yes"},origin=False)[0],403)
+                # Expired OAuth state must not accumulate or displace active sessions.
+                with closing(connect(dbpath)) as db:
+                    with db:
+                        db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,NULL,?)",("old-session","multi",now+120))
+                        db.execute("INSERT INTO campaign_participant_oauth VALUES(?,?,?)",("expired-state","old-session",now-1))
                 status,_,headers=req("POST","/participate/start",{"link":link,"consent":"yes"})
                 self.assertEqual(status,303)
                 self.assertIn("Secure",headers["Set-Cookie"])
                 self.assertTrue(headers["Location"].startswith("https://www.tumblr.com/oauth2/authorize?"))
                 self.assertIn("HttpOnly",headers["Set-Cookie"])
+                with closing(connect(dbpath)) as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM campaign_participant_oauth WHERE state_digest='expired-state'").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM campaign_participant_sessions WHERE session_digest='old-session'").fetchone()[0],1)
                 cookie=headers["Set-Cookie"].split(";",1)[0]
                 query="/oauth/callback?state="+"s"*43+"&code=ci-test"
                 self.assertEqual(req("GET",query,cookie=cookie)[0],303)

@@ -137,7 +137,10 @@ def _view(handler,db,link,now,notice=""):
                        '両方の応募を同一応募者として扱うため、Telegramの本人確認と応募情報の照合に同意します。</label></p>'
                        '<button>Telegram新規参加へ</button></form>')
         else:
-            page+="<p>新規フォローの条件を確認できませんでした。フォロー後に再認証してください。</p>"
+            if state=="open" and now<deadline:
+                page+="<p>新規フォローの条件を確認できませんでした。フォロー後に再認証してください。</p>"
+            else:
+                page+="<p>この企画の応募受付は終了しています。確認済みの応募記録はありません。</p>"
     page+=('<form method="post" action="/participate/start">'+_hidden("link",link)+
            '<p><label><input name="consent" value="yes" type="checkbox" required> '
            '応募・本人確認・結果確認のためTumblr認証情報の必要最小限の利用に同意します。</label></p>'
@@ -237,6 +240,7 @@ def handle_post(handler,parts,same_origin):
                 with db:
                     if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
                     db.execute("DELETE FROM campaign_participant_sessions WHERE expires_at<=?",(now,))
+                    db.execute("DELETE FROM campaign_participant_oauth WHERE expires_at<=?",(now,))
                     if db.execute("SELECT COUNT(*) FROM campaign_participant_oauth WHERE expires_at>?",(now,)).fetchone()[0]>=1000:
                         raise ValueError("campaign_oauth_pending_limit")
                     db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,NULL,?)",(key,campaign,now+1800))
