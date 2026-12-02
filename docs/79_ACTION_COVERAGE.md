@@ -26,8 +26,8 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `library.07` | 検索する | UI `library` | Conversation delivers existing search results; Source, runtime unverified |
 | `library.08` | 登録を解除 | UI `library` | Navigation only; individual action unverified |
 | `media.01` | 保存候補を見る | UI `library` | Conversation delivers saved candidate panel; Source, runtime unverified |
-| `media.02` | 動画をMP4で保存 | UI `library` | Conversation returns verified saved file link; Source, runtime unverified |
-| `media.03` | 画像を保存 | UI `library` | Conversation returns verified saved file link; Source, runtime unverified |
+| `media.02` | 動画をMP4で保存 | UI `library` | Conversation requires a video selection before any download/job or cached return and returns verified MP4 file link; Source, runtime unverified |
+| `media.03` | 画像を保存 | UI `library` | Conversation requires an image selection before any download/job or cached return and returns verified image file link; Source, runtime unverified |
 | `media.04` | 保存状況を見る | UI `media_history` | Conversation delivers history panel; Source, runtime unverified |
 | `media.05` | 保存失敗を再試行 | UI `media_history` | Conversation returns verified retry file link; Source, runtime unverified |
 | `media.06` | 保存済みを探す | UI `media_history` | Conversation delivers filtered history; Source, runtime unverified |
@@ -37,7 +37,7 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `engagement.03` | リブログする | Bridge `engagement.reblog` | Bridge adapter contract only |
 | `engagement.04` | フォロー候補を見る | UI `follow_candidates`, existing saved `/discovery/candidates`; follow requires separate existing Bridge confirmation | Source only; provider result unverified |
 | `engagement.05` | フォローする | Bridge `engagement.follow` | Bridge adapter contract only |
-| `engagement.06` | 交流履歴を見る | UI `engagement_history` | UI + owned operation (Source; CI pending/readback) |
+| `engagement.06` | 交流履歴を見る | UI `engagement_history` | Conversation displays owner-private receipt rows, confirmed/unconfirmed undo state, and exact total versus bounded page; Source, runtime unverified |
 | `engagement.07` | 操作を取り消す | UI `engagement_history`, owner `POST /catalog-operations` | Source only; verified like/reblog/follow undo; runtime verification pending |
 | `publisher.01` | 投稿文をゼロから作る | UI `drafts`, existing `POST /drafts` and owner compose | Existing store + explicit AI composition route; live provider acceptance pending |
 | `publisher.02` | 元文を手直しする | UI `drafts`, existing `PUT /drafts` | Source only; runtime verification pending |

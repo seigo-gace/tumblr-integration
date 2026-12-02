@@ -121,6 +121,7 @@ class EngagementAdapter:
                 "items":[{"action":a,"target":target,"state":state,
                           "provider_post_id":post_id if state=="verified" else "",
                           "updated_at":updated,
+                          "undo_state":undone.get((a,target),""),
                           "undone":undone.get((a,target))=="verified"}
                          for a,target,state,post_id,updated in rows]}
 

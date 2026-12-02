@@ -140,6 +140,32 @@ class EngagementTests(unittest.TestCase):
         self.assertEqual(self.writer.calls,[])
         self.assertEqual(self.reader.calls,[])
 
+    def test_conversation_history_shows_real_receipts_and_unknown_undo_without_provider(self):
+        from tumblrkit.conversation_ops import perform
+        from tumblrkit.engagement_runtime import RECEIPTS, UNDOS
+        with sqlite3.connect(self.store.path) as db:
+            db.executescript(RECEIPTS)
+            db.executescript(UNDOS)
+            db.executemany("INSERT INTO engagement_receipts(action,target,state,provider_post_id,updated_at) VALUES(?,?,?,?,?)", [
+                ("engagement.follow","source","verified","",1000),
+                ("engagement.like","source:123","verified","123",999),
+                ("engagement.reblog","source:123","sent","",998),
+            ] + [("engagement.like","source:"+str(i),"reserved","",i) for i in range(1,100)])
+            db.execute("INSERT INTO engagement_undos(action,target,state,updated_at) VALUES(?,?,?,?)",("engagement.follow","source","sent",1001))
+            db.execute("INSERT INTO engagement_undos(action,target,state,updated_at) VALUES(?,?,?,?)",("engagement.like","source:123","verified",1001))
+        result=perform("engagement.06",{},{"engagement":self.adapter})
+        view=result["view"]
+        self.assertEqual(result["total"],102)
+        self.assertEqual(view["total"],102)
+        self.assertEqual(len(view["rows"]),100)
+        self.assertTrue(view["truncated"])
+        self.assertIn("取消未確認",view["rows"][0]["status"])
+        self.assertIn("取消確認済み",view["rows"][1]["status"])
+        self.assertIn("送信済み・未確認",view["rows"][2]["status"])
+        self.assertEqual(view["rows"][0]["name"],"source")
+        self.assertEqual(self.writer.calls,[])
+        self.assertEqual(self.reader.calls,[])
+
     def test_like_requires_confirmation_real_candidate_and_readback(self):
         chat=self.bot()
         preview=chat.turn(selected_action="engagement.like",

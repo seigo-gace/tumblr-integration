@@ -353,8 +353,29 @@ def _follow_candidates(services, payload):
 
 
 def _engagement_history(services, payload):
-    history = _need(services, "engagement").history()
-    return _done("保存済みの交流履歴です。件数: " + str(_count(history)) + "。")
+    history = _need(services, "engagement").history(offset=0, limit=100)
+    if (not isinstance(history, dict) or history.get("verified") is not True
+            or type(history.get("total")) is not int or not isinstance(history.get("items"), list)
+            or not 0 <= len(history["items"]) <= min(100, history["total"])):
+        raise ValueError("engagement_history_unverified")
+    actions = {"engagement.like": "スキ", "engagement.reblog": "リブログ", "engagement.follow": "フォロー"}
+    states = {"reserved": "予約済み・未確認", "sent": "送信済み・未確認", "verified": "確認済み"}
+    rows = []
+    for item in history["items"]:
+        status = states.get(item["state"], "未確認")
+        if item.get("undone") is True:
+            status += "／取消確認済み"
+        elif item.get("undo_state") in ("reserved", "sent"):
+            status += "／取消未確認"
+        rows.append({"name": item["target"], "type": actions.get(item["action"], item["action"]),
+                     "status": status, "date": _observed_date(item["updated_at"])})
+    view = _records_view("交流履歴", ["name", "type", "status", "date"], rows)
+    view["total"] = history["total"]
+    view["truncated"] = len(rows) < history["total"]
+    text = "保存済みの交流履歴です。全 " + str(history["total"]) + "件（表示 " + str(len(rows)) + "件）。新しい外部操作はしていません。"
+    if view["truncated"]:
+        text += " 続きは既存の交流履歴画面で確認できます。"
+    return _done(text, total=history["total"], view=view)
 
 
 def _preview(services, payload):
