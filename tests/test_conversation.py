@@ -418,6 +418,35 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(len(probe.seen),12)
             self.assertEqual(set(target for _,target in probe.seen),{"refresh:tag:"+tag for tag in tags})
 
+    def test_registered_patrol_budget_preflight_preserves_unprocessed_tag(self):
+        probe=Probe()
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            raise ValueError("tumblr_budget_exhausted")
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["a","b","c"]})
+        result=assistant.turn("登録タグを巡回して",session_id="owner")
+        self.assertEqual(len(probe.seen),1)
+        self.assertIn("失敗 0件、未巡回 3件",result["text"])
+        self.assertFalse(result["continue_patrol"])
+
+    def test_selected_discovery_error_reports_only_known_code(self):
+        probe=Probe()
+        def scan(action,target,payload):
+            raise ValueError("discovery_page_post_unverified")
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe}),providers=[])
+        result=assistant.turn(selected_action="tumblr.discover",selected_target="blog:demo")
+        self.assertEqual(result["error_code"],"discovery_page_post_unverified")
+        self.assertFalse(result["executed"])
+        def unknown(action,target,payload):
+            raise ValueError("secret remote text")
+        probe.perform=unknown
+        result=assistant.turn(selected_action="tumblr.discover",selected_target="blog:demo")
+        self.assertNotIn("error_code",result)
+        self.assertNotIn("secret remote text",result["text"])
+
     def test_registered_patrol_rate_limit_stops_current_batch(self):
         probe=Probe()
         def scan(action,target,payload):

@@ -993,10 +993,16 @@ class Assistant:
                             if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog) and blog not in found:
                                 found.append(blog)
                 continue
-            self.dialog["registered_failed"].append(tag)
             failure = self._from_bridge(result, "conversation")
             texts.append("#"+tag+"："+("新着の取得を確認できません。" if result.state=="completed" else failure["text"]))
             code = result.detail.get("error_code")
+            if code in ("tumblr_budget_cooldown", "tumblr_budget_exhausted", "tumblr_budget_unavailable", "tumblr_budget_directory_unsafe", "tumblr_budget_file_unsafe", "tumblr_budget_symlink"):
+                # Local quota preflight did not issue a provider request.
+                # Retain this tag as unprocessed, not as a failed remote read.
+                queue.insert(0,tag)
+                blocked = True
+                break
+            self.dialog["registered_failed"].append(tag)
             if result.state=="not_connected" or code in (
                     "tumblr_rate_limited","tumblr_auth_expired","tumblr_permission_denied",
                     "oauth_not_connected","oauth_refresh_unavailable","oauth_token_permissions"):
@@ -1349,6 +1355,26 @@ class Assistant:
             "oauth_refresh_unavailable":"認証の更新に必要な情報がありません。再連携してください。",
             "oauth_token_permissions":"Tumblrの認証情報の保存権限が不適切です。安全のため停止しました。",
             "tumblr_unavailable":"Tumblrへの接続に失敗しました。取得済みデータは変更しません。",
+            "tumblr_budget_cooldown":"Tumblr APIの利用間隔制限中です。取得はまだ行っていません。",
+            "tumblr_budget_exhausted":"Tumblr APIの利用枠に達しました。取得はまだ行っていません。",
+            "tumblr_budget_unavailable":"Tumblr API利用枠台帳を確認できません。",
+            "tumblr_budget_directory_unsafe":"Tumblr API利用枠台帳の保存先を確認できません。",
+            "tumblr_budget_file_unsafe":"Tumblr API利用枠台帳の保存権限を確認できません。",
+            "tumblr_budget_symlink":"Tumblr API利用枠台帳の保存先が不正です。",
+            "discovery_blog_not_selected":"保存済みの巡回対象を確認できません。",
+            "discovery_blog_identity_unverified":"Tumblr側のブログ識別情報が一致しません。巡回位置は変更していません。",
+            "discovery_blog_post_mismatch":"対象ブログと取得した投稿が一致しません。巡回位置は変更していません。",
+            "discovery_page_post_unverified":"投稿の識別情報を確認できません。巡回位置は変更していません。",
+            "discovery_page_blog_unverified":"取得したブログ情報を確認できません。",
+            "discovery_response_unverified":"Tumblrからの巡回答を確認できません。",
+            "discovery_page_incomplete":"巡回ページが不完全です。巡回位置は変更していません。",
+            "discovery_page_timestamp_invalid":"巡回ページの日時を確認できません。",
+            "discovery_pagination_boundary_ambiguous":"同じ日時の投稿がページ境界にあります。未取得投稿を飛ばさないため停止しました。",
+            "discovery_pagination_not_advancing":"巡回ページが進んでいません。",
+            "tumblr_post_unavailable":"Tumblrの対象が見つかりません。",
+            "tumblr_response_too_large":"Tumblrの応答が取得上限を超えました。",
+            "tumblr_response_invalid":"Tumblrの応答形式を確認できません。",
+            "tumblr_http_status":"Tumblrの応答ステータスを確認できません。",
             "tumblr_publish_draft_changed":"確認後に下書き本文が変わりました。公開せず、再確認を要求します。",
             "tumblr_publish_reconcile_required":"前回の投稿結果が不確定です。二重投稿防止のため再送せず、投稿状況の照合が必要です。",
             "tumblr_publish_uncertain":"投稿結果を確認できません。二重投稿防止のため自動再送しません。",
@@ -1372,7 +1398,10 @@ class Assistant:
         }
         code=result.detail.get("error_code") if isinstance(result.detail,dict) else None
         message=notices.get(code,"操作は完了していません。実行していません。")
-        return self._pack(result.state,message,False,action=result.action,provider=provider,recovery=True)
+        response=self._pack(result.state,message,False,action=result.action,provider=provider,recovery=True)
+        if code in notices:
+            response["error_code"]=code
+        return response
 
     @staticmethod
     def _result_view(action, detail):
