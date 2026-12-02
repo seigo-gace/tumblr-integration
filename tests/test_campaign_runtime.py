@@ -57,6 +57,28 @@ class CampaignRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"campaign_closed"):
             second.draw("launch")
 
+    def test_calendar_deadlines_persist_in_existing_campaign_ledger(self):
+        from tumblrkit.conversation import operation_timestamp
+        from tumblrkit.conversation_ops import perform
+        services = {"campaign_db": self.db}
+        result = perform("campaign.01", {"campaign_id": "calendar", "prize": "テスト賞品",
+            "deadline": "2030年12月10日 21時00分 JST", "winners": 1,
+            "claim_seconds": 300, "gate_topic_id": "123"}, services)
+        self.assertTrue(result["verified"])
+        expected = operation_timestamp("2030-12-10T12:00Z")
+        self.assertEqual(result["deadline"], expected)
+        self.assertTrue(perform("campaign.03", {"campaign_id": "calendar",
+            "deadline": "2030-12-11T21:00+09:00", "winners": 1,
+            "claim_seconds": 300, "gate_topic_id": "123"}, services)["verified"])
+        self.assertEqual(self.db.execute("SELECT deadline FROM campaign_contests WHERE campaign_id='calendar'").fetchone()[0],
+                         operation_timestamp("2030-12-11T12:00Z"))
+        self.assertTrue(perform("campaign.06", {"campaign_id": "calendar",
+            "deadline": "2030-12-12T12:00Z"}, services)["verified"])
+        self.assertEqual(self.db.execute("SELECT deadline FROM campaign_contests WHERE campaign_id='calendar'").fetchone()[0],
+                         operation_timestamp("2030-12-12T12:00Z"))
+        self.assertEqual(self.owner.entries("calendar"), [])
+        self.assertEqual(self.calls, [])
+
     def test_entry_terms_can_change_before_entry_but_never_after_entry(self):
         initial=self.result["seed_commitment"]
         changed=self.owner.configure_entry_terms(

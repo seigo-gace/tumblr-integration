@@ -203,7 +203,7 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(operation_timestamp("2030年12月10日 21時00分 日本時間"), expected)
         self.assertEqual(operation_timestamp("2030-12-10T21:00+09:00"), expected)
         self.assertEqual(operation_timestamp(str(expected)), expected)
-        for value in ("明日", "2030-12-10 21:00", "2030年2月30日 21時00分 JST", "2030-12-10T25:00Z", True, "999999999999"):
+        for value in ("明日", "2030-12-10 21:00", "2030年2月30日 21時00分 JST", "2030-12-10T25:00Z", "2030-12-10T21:00+09:99", True, "999999999999"):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "operation_time_invalid"):
                 operation_timestamp(value)
 

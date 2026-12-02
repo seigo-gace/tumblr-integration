@@ -237,7 +237,7 @@ def operation_timestamp(value):
                 raw)
             if japanese:
                 stamp = int(datetime(*(int(part) for part in japanese.groups()), tzinfo=_JST).timestamp())
-            elif re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-][0-9]{2}:[0-9]{2})", raw):
+            elif re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", raw):
                 stamp = int(datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp())
             else:
                 raise ValueError
