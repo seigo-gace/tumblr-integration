@@ -201,6 +201,31 @@ class MediaSaveTests(unittest.TestCase):
         self.assertEqual(len(self.downloader.calls),2)
         self.assertEqual(self.transcoder.calls,1)
 
+    def test_cached_save_rejects_same_size_changed_file_without_fetch(self):
+        first=self.worker.save("source:123",0,True)
+        path=self.worker.file(first["job_id"])
+        data=path.read_bytes()
+        path.write_bytes(data[:-1]+bytes([data[-1]^1]))
+        with self.assertRaisesRegex(MediaError,"MEDIA_FILE_INTEGRITY_MISMATCH"):
+            self.worker.save("source:123",0,True)
+        self.assertEqual(len(self.downloader.calls),2)
+        self.assertEqual(self.transcoder.calls,1)
+
+    def test_cached_save_rejects_symlink_and_insecure_file_without_fetch(self):
+        first=self.worker.save("source:123",0,True)
+        path=self.worker.file(first["job_id"])
+        os.chmod(path,0o644)
+        with self.assertRaisesRegex(MediaError,"MEDIA_FILE_UNSAFE"):
+            self.worker.save("source:123",0,True)
+        os.chmod(path,0o600)
+        target=self.media/"other.mp4"
+        path.rename(target)
+        path.symlink_to(target)
+        with self.assertRaisesRegex(MediaError,"MEDIA_FILE_UNSAFE"):
+            self.worker.save("source:123",0,True)
+        self.assertEqual(len(self.downloader.calls),2)
+        self.assertEqual(self.transcoder.calls,1)
+
     def test_failed_conversion_cleans_partial_and_allows_explicit_retry(self):
         self.transcoder.mode="failed"
         with self.assertRaisesRegex(MediaError,"MEDIA_CONVERSION_FAILED"):

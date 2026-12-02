@@ -404,10 +404,15 @@ class MediaSave:
         if not row or row[0]!="completed" or row[1] not in {
                 job_id+extension for extension in (".mp4",".jpg",".png",".gif",".webp")}:
             raise MediaError("MEDIA_JOB_NOT_READY")
-        root=self._directory()
-        path=root/row[1]
+        return self._completed_file(job_id,row[1],row[2])
+
+    def _completed_file(self,job_id,name,size):
+        # Share the same file admission between serving and cached-save results.
+        if name not in {job_id+ext for ext in (".mp4",".jpg",".png",".gif",".webp")}:
+            raise MediaError("MEDIA_JOB_NOT_READY")
+        path=self._directory()/name
         if (path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077
-                or path.stat().st_uid!=os.getuid() or path.stat().st_size!=row[2]):
+                or path.stat().st_uid!=os.getuid() or path.stat().st_size!=size):
             raise MediaError("MEDIA_FILE_UNSAFE")
         return path
 
@@ -443,7 +448,21 @@ class MediaSave:
                     fields=("id","candidate_id","source_post_id","media_index","state","error_code",
                             "source_bytes","output_bytes","output_name","source_method","created_at","updated_at")
                     job=dict(zip(fields,match))
-                    if job["output_name"] and (self.root / job["output_name"]).is_file():
+                    name=job["output_name"]
+                    if name not in {previous[0]+ext for ext in (".mp4",".jpg",".png",".gif",".webp")}:
+                        raise MediaError("MEDIA_JOB_NOT_READY")
+                    cached_path=self.root/name
+                    if cached_path.exists() or cached_path.is_symlink():
+                        cached_path=self._completed_file(previous[0],name,job["output_bytes"])
+                        expected_hash=db.execute("SELECT sha256 FROM media_save_jobs WHERE id=?",
+                                                 (previous[0],)).fetchone()[0]
+                        try:
+                            with open(cached_path,"rb") as cached_stream:
+                                actual_hash=hashlib.file_digest(cached_stream,"sha256").hexdigest()
+                        except OSError:
+                            raise MediaError("MEDIA_FILE_UNSAFE") from None
+                        if actual_hash!=expected_hash:
+                            raise MediaError("MEDIA_FILE_INTEGRITY_MISMATCH")
                         if expected_kind is not None:
                             suffix=Path(job["output_name"]).suffix.lower()
                             allowed={".mp4"} if expected_kind=="video" else {".png",".jpg",".gif",".webp"}

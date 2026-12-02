@@ -212,6 +212,11 @@ class ScheduledPublisher:
                 "WHERE schedule_id=? AND state='sending'",
                 ("verified" if verified else "needs_reconcile",
                  post_id,int(self.clock()),schedule_id))
+            # A concurrent readback may already have finalized the row.
+            # Return the durable outcome rather than the stale send result.
+            stored=db.execute(
+                "SELECT state,post_id FROM scheduled_publications WHERE schedule_id=?",
+                (schedule_id,)).fetchone()
             db.commit()
-        return {"state":"verified" if verified else "needs_reconcile",
-                "schedule_id":schedule_id, "provider_post_id":post_id}
+        return {"state":stored[0] if stored else "not_reconciled",
+                "schedule_id":schedule_id, "provider_post_id":stored[1] if stored else None}

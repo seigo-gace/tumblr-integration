@@ -130,6 +130,28 @@ class ScheduledPublisherTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"schedule_not_reconcilable"):
             reopened.reconcile(item["schedule_id"])
 
+    def test_dispatch_returns_already_reconciled_durable_result(self):
+        owner=self.owner
+        item=owner.queue(self.draft["id"],1200,self.digest)
+        class ConcurrentReadback(FakePublisher):
+            def reconcile_published_draft(self,draft_id):
+                return {"verified":True,"provider_post_id":"987"}
+            def perform(self,action,target,payload):
+                self.calls.append((action,target,payload))
+                recovered=owner.reconcile(item["schedule_id"])
+                if recovered["state"]!="verified":
+                    raise AssertionError("readback did not finalize")
+                raise OSError("late send response lost")
+        remote=ConcurrentReadback()
+        owner.publisher=remote
+        self.now=1201
+        result=owner.dispatch_due()
+        self.assertEqual(result["state"],"verified")
+        self.assertEqual(result["provider_post_id"],"987")
+        self.assertEqual(owner.list()[0]["state"],"verified")
+        self.assertEqual(owner.dispatch_due()["state"],"idle")
+        self.assertEqual(len(remote.calls),1)
+
     def test_unknown_schedule_cannot_claim_success_from_unverified_readback(self):
         class Unverified(FakePublisher):
             def reconcile_published_draft(self,draft_id):
