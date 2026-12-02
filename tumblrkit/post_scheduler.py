@@ -66,6 +66,13 @@ class ScheduledPublisher:
                         db.commit()
                         return {"schedule_id":existing[0],"state":"already_scheduled"}
                     raise ValueError("schedule_existing_operation")
+                # A previously sent or otherwise reserved draft cannot be
+                # presented as a new scheduled publication. Reuse creates
+                # a new draft identity for a genuinely new publication.
+                if (DraftStore._has_publish_receipt(db,draft_id) or db.execute(
+                        "SELECT 1 FROM scheduled_publications WHERE draft_id=? AND state='verified'",
+                        (draft_id,)).fetchone() is not None):
+                    raise ValueError("schedule_draft_locked")
                 db.execute(
                     "INSERT INTO scheduled_publications "
                     "(schedule_id,draft_id,expected_digest,publish_at,state,updated_at) "
@@ -191,8 +198,11 @@ class ScheduledPublisher:
         try:
             result=publisher.perform(
                 "tumblr.publish_draft",draft_id,{"expected_digest":digest})
-            verified=isinstance(result,dict) and result.get("verified") is True
-            post_id=result.get("provider_post_id") if verified else None
+            post_id=result.get("provider_post_id") if isinstance(result,dict) else None
+            verified=(isinstance(result,dict) and result.get("verified") is True
+                      and isinstance(post_id,str) and bool(post_id))
+            if not verified:
+                post_id=None
         except Exception:
             verified=False
             post_id=None

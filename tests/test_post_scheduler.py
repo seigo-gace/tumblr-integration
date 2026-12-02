@@ -142,6 +142,23 @@ class ScheduledPublisherTests(unittest.TestCase):
         self.assertEqual(reopened.reconcile(item["schedule_id"])["state"],"needs_reconcile")
         self.assertEqual(reopened.list()[0]["state"],"needs_reconcile")
 
+    def test_verified_schedule_cannot_be_queued_again_with_same_draft(self):
+        self.owner.queue(self.draft["id"],1200,self.digest)
+        self.now=1201
+        self.assertEqual(self.owner.dispatch_due()["state"],"verified")
+        with self.assertRaisesRegex(ValueError,"schedule_draft_locked"):
+            self.owner.queue(self.draft["id"],1300,self.digest)
+        self.assertEqual(len(self.owner.list()),1)
+        reused=self.drafts.reuse(self.draft["id"])
+        self.assertEqual(self.owner.queue(reused["id"],1300,self.drafts.preview(reused["id"])["publish_digest"])["state"],"pending")
+
+    def test_verified_without_provider_identity_is_not_a_completed_schedule(self):
+        self.owner.publisher.perform=lambda *args: {"verified":True}
+        self.owner.queue(self.draft["id"],1200,self.digest)
+        self.now=1201
+        self.assertEqual(self.owner.dispatch_due()["state"],"needs_reconcile")
+        self.assertEqual(self.owner.list()[0]["state"],"needs_reconcile")
+
     def test_scheduling_needs_exact_draft_digest(self):
         with self.assertRaisesRegex(ValueError,"schedule_draft_changed"):
             self.owner.queue(self.draft["id"],1200,"a"*64)
