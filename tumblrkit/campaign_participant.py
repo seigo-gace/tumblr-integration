@@ -223,7 +223,7 @@ def handle_post(handler,parts,same_origin):
                     raise ValueError("campaign_request_invalid")
                 raw=handler._read_body(4096).decode("utf-8")
                 reverse_key=None
-                if raw.startswith("reverse="):
+                if "reverse" in parse_qs(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=2):
                     data=_query(raw,{"reverse","consent"})
                     reverse_key=c.digest(data["reverse"])
                     campaign,_user=c.reverse_target(db,reverse_key,now)

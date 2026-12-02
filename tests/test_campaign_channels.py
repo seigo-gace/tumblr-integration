@@ -286,3 +286,33 @@ class ParticipantHttpTests(unittest.TestCase):
                 self.assertEqual(req("GET","/campaigns/shipping?campaign=multi",cookie=cookie)[0],401)
                 self.assertIn("Test Recipient",req("GET","/campaigns/shipping?campaign=multi",bearer=token)[1])
                 self.assertEqual(req("GET","/",cookie=cookie)[0],401)
+                # A second campaign exercises the actual Telegram-first browser
+                # route, OAuth state/cookie, consent and one-time merge.
+                import secrets
+                reverse=secrets.token_urlsafe(32)
+                key=c.digest(reverse)
+                with closing(connect(dbpath)) as db:
+                    contest=CampaignContest(db,clock=lambda:now-10)
+                    contest.create("reverse","別の賞品",deadline=now+120,winners=1,claim_seconds=60,
+                                   gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                                   channel_counts={"tumblr":0,"telegram":0,"both":1},
+                                   channel_quantities={"tumblr":1,"telegram":1,"both":4})
+                    public_url(db,"reverse")
+                    with db:
+                        db.execute("INSERT INTO campaign_entries(campaign_id,applicant_id,entered_at,status) VALUES(?,?,?,'entered')",("reverse","45",now))
+                        db.execute("INSERT INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at) VALUES(?,'telegram',?,?,?,?)",("reverse","45","45",now,now))
+                        db.execute("INSERT INTO campaign_reverse_links VALUES(?,?,?,?,NULL,'sent')",(key,"reverse","45",now+120))
+                self.assertIn("Tumblr認証・応募",req("GET","/participate?reverse="+reverse)[1])
+                self.assertEqual(req("POST","/participate/start",{"consent":"no","reverse":reverse})[0],400)
+                status,_,headers=req("POST","/participate/start",{"consent":"yes","reverse":reverse})
+                self.assertEqual(status,303)
+                cookie=headers["Set-Cookie"].split(";",1)[0]
+                status,_,headers=req("GET",query,cookie=cookie)
+                self.assertEqual(status,303)
+                self.assertIn("応募条件：両方",req("GET",headers["Location"],cookie=cookie)[1])
+                self.assertEqual(req("GET","/participate?reverse="+reverse)[0],400)
+                self.assertEqual(req("GET",query,cookie=cookie)[0],400)
+                with closing(connect(dbpath)) as db:
+                    rows=CampaignContest(db).entries("reverse")
+                    self.assertEqual([(e["applicant_id"],e["cohort"],e["quantity"]) for e in rows],[("45","both",4)])
+
