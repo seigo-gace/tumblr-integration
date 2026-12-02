@@ -290,6 +290,26 @@ class AppServeTests(unittest.TestCase):
             self.assertEqual(status,409,raw)
             self.assertIn(b"analytics_oauth_not_connected",raw)
 
+    def test_follower_snapshot_preserves_fixed_error_codes_without_leaking_details(self):
+        from unittest.mock import patch
+        release=build_release(APP,self.tmp,SHA_A)
+        with AppServer(release,TOKEN) as server:
+            base=f"http://127.0.0.1:{server.port}"
+            data=json.dumps({"action":"snapshot"}).encode("utf-8")
+            for error,expected in (
+                ("tumblr_auth_expired","tumblr_auth_expired"),
+                ("oauth_credential_file_unavailable","oauth_credential_file_unavailable"),
+                ("tumblr_budget_exhausted","tumblr_budget_exhausted"),
+                ("analytics_private_detail","analytics_snapshot_unavailable"),
+                ("arbitrary provider response","analytics_snapshot_unavailable"),
+            ):
+                with patch("tumblrkit.follower_analytics.FollowerAnalytics.snapshot",
+                           side_effect=ValueError(error)):
+                    status,raw,_=fetch(base+"/analytics/followers",TOKEN,method="POST",
+                                       data=data,headers={"Content-Type":"application/json"})
+                    self.assertEqual(status,409)
+                    self.assertEqual(json.loads(raw),{"error":expected})
+
     def test_claim_ticket_is_owner_only_one_time_and_never_in_listing(self):
         release=build_release(APP,self.tmp,SHA_A)
         with AppServer(release,TOKEN) as server:

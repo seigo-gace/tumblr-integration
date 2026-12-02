@@ -43,6 +43,27 @@ CONTENT_TYPES = {
 COOKIE = "tg_tumblr_session"
 SESSION_TTL = 12 * 60 * 60
 LOGIN_CSRF_TTL = 10 * 60
+# Only existing fixed failure codes may leave the authenticated snapshot handler.
+# Provider responses and exception details must never be returned verbatim.
+FOLLOWER_SNAPSHOT_ERRORS = frozenset({
+    "analytics_request_invalid", "analytics_oauth_not_connected",
+    "analytics_owner_readback_invalid", "analytics_owner_not_verified",
+    "analytics_followers_not_reported",
+    "oauth_not_connected", "oauth_refresh_unavailable", "oauth_refresh_invalid",
+    "oauth_refresh_scopes_invalid", "oauth_http_status", "oauth_network_unavailable",
+    "oauth_response_too_large", "oauth_response_invalid",
+    "oauth_credentials_directory_unavailable", "oauth_credentials_directory_unsafe",
+    "oauth_credential_file_unavailable", "oauth_credential_file_unsafe",
+    "oauth_credential_invalid", "oauth_directory_unavailable", "oauth_directory_unsafe",
+    "oauth_file_symlink", "oauth_file_unsafe", "oauth_file_too_large",
+    "oauth_stored_token_invalid", "oauth_stored_scopes_invalid",
+    "oauth_token_file_unavailable", "oauth_token_permissions", "oauth_token_invalid",
+    "tumblr_auth_expired", "tumblr_permission_denied", "tumblr_rate_limited",
+    "tumblr_unavailable", "tumblr_http_status", "tumblr_response_too_large",
+    "tumblr_response_invalid", "tumblr_budget_directory_unsafe", "tumblr_budget_symlink",
+    "tumblr_budget_file_unsafe", "tumblr_budget_cooldown", "tumblr_budget_exhausted",
+    "tumblr_budget_unavailable",
+})
 LOGIN_PAGE = """<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Tumblr操作｜ログイン</title><style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#10121a;color:#f5f6fa;padding:20px}main{width:min(100%,420px);border:1px solid #3a4052;border-radius:18px;background:#1b1e29;padding:28px}h1{font-size:1.45rem}p{color:#b3bbcf;line-height:1.6}label{display:block;margin:20px 0 8px}input{width:100%;box-sizing:border-box;padding:13px;background:#10121a;color:white;border:1px solid #576eac;border-radius:10px;font:inherit}button{width:100%;margin-top:18px;padding:13px;background:#8caaff;color:#10121a;border:0;border-radius:10px;font:inherit;font-weight:700}small{display:block;margin-top:16px;color:#b3bbcf}</style></head><body><main><h1>Tumblr 操作センター</h1><p>Master専用の操作画面です。アクセス用の秘密キーを入力してください。</p><form method="post" action="/session"><label for="token">アクセスキー</label><input id="token" name="token" type="password" autocomplete="off" required minlength="8" maxlength="256"><button type="submit">ログイン</button></form><small>ログイン情報をブラウザの保存領域には記録しません。12時間でセッションが失効します。</small></main></body></html>"""
 
 
@@ -822,7 +843,8 @@ class _Handler(BaseHTTPRequestHandler):
                 reader=self.server.assistant.bridge.adapters.get("tumblr")
                 result=FollowerAnalytics(reader,self.server.discovery_store).snapshot()
             except ValueError as exc:
-                self._json(409,{"error":str(exc) if str(exc).startswith("analytics_") else "analytics_snapshot_unavailable"})
+                code = str(exc)
+                self._json(409,{"error":code if code in FOLLOWER_SNAPSHOT_ERRORS else "analytics_snapshot_unavailable"})
                 return
             except (OSError,sqlite3.Error):
                 self._json(503,{"error":"analytics_store_unavailable"})

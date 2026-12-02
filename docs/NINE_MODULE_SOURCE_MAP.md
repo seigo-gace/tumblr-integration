@@ -53,7 +53,8 @@ Optional read-only helper: `python3 -B scripts/tumblr_development_resume.py --mo
 
 - `campaign.03`: `CampaignContest.configure_entry_terms` edits only existing deadline/winner count/claim seconds/GATE topic in the existing owner DB, only while contest is open and before the first applicant; preserves committed random seed. Owner API `POST /campaigns configure`; current campaign action screen; separate tests for immutable terms after first entry.
 - `referral.06`: `ReferralManager.set_tier` uses existing `tiers` table, validates member threshold and reward, locks the terms after the first referral code, verified member, or grant; owner API `POST /referrals set_tier` and existing Referral panel. No new GATE or reward dispatcher.
-- `account.05`: existing private `/oauth/status` displays sanitized saved settings only. No actual provider refresh or OAuth claims.
+- `account.01/.04/.05`: existing private `/oauth/status` distinguishes local client configuration, saved grant and unverified current provider access. No status-triggered provider refresh. The existing follower snapshot operation retains safe fixed provider/credential/quota error codes rather than generic 409; no arbitrary exception content.
+- `campaign.04/.07/.10/.12`: existing conversation entry/draw/promotion/result views show ledger cohort, quantity and rank without shipment information. Source/CI evidence is not live campaign acceptance.
 - `discovery.06`: existing `DiscoveryStore.exclude_blog` now preserves state `unavailable`. New `include_blog` reverses blog block but does not set old excluded posts to visible; a fresh official scan must do so. Existing authorized API + chat catalog provide blocked-list and explicit re-inclusion; no unsolicited Tumblr call.
 - All listed changes require CI confirmation and separate Host and user acceptance. UI routing is not proof of outside-provider completion.
 
