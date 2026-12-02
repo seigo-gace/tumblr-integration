@@ -162,6 +162,7 @@ class CampaignContest:
         from tumblrkit.core import ensure_optional_column
         ensure_optional_column(self.db, "campaign_channel_evidence", "blog_name")
         channels.migrate_award_quantities(self.db)
+        channels.migrate_reverse_readback(self.db)
 
     @staticmethod
     def _ident(value):

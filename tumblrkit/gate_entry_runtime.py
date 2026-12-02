@@ -80,7 +80,45 @@ class GateEntry:
                 except (OSError,ValueError,TypeError):pass
         pending=self.db.execute("SELECT i.link_id,i.event_seq,i.user_id,g.posting_topic_id,g.referral_code,c.campaign_id FROM gate_entry_inbox i JOIN gate_entry_links g ON g.link_id=i.link_id JOIN campaign_links c ON c.link_id=g.link_id WHERE i.state='pending' AND i.checked_at<=? ORDER BY i.checked_at,i.event_seq LIMIT 1",(now-30,)).fetchone()
         if pending:self._admit(pending,now)
+        self._reconcile_reverse_link(now)
         self._offer_reverse_link(now)
+
+    def _reconcile_reverse_link(self,now):
+        """Recover one existing GATE delivery receipt, never send again."""
+        from tumblrkit import campaign_channels as c
+        lookup=getattr(self.telegram,"winner_readback",None)
+        if not callable(lookup):
+            return
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_reverse_links'").fetchone():
+            return
+        c.migrate_reverse_readback(self.db)
+        with self.db:
+            if not self.db.in_transaction:
+                self.db.execute("BEGIN IMMEDIATE")
+            row=self.db.execute(
+                "SELECT r.token_digest,r.campaign_id,r.telegram_user,g.posting_topic_id "
+                "FROM campaign_reverse_links r JOIN campaign_gate_topics g ON g.campaign_id=r.campaign_id "
+                "JOIN campaign_contests c ON c.campaign_id=r.campaign_id "
+                "JOIN campaigns a ON a.id=r.campaign_id "
+                "WHERE r.delivery_state IN ('sending','needs_reconcile') "
+                "AND r.used_subject IS NULL AND r.expires_at>? AND c.state='open' "
+                "AND c.deadline>? AND a.active=1 AND r.checked_at<=? "
+                "ORDER BY r.checked_at,r.token_digest LIMIT 1",(now,now,now-60)).fetchone()
+            if not row:
+                return
+            key,campaign,user,topic=row
+            self.db.execute("UPDATE campaign_reverse_links SET checked_at=? WHERE token_digest=?",(now,key))
+        event=hashlib.sha256(("campaign-account-link:"+campaign+":"+user).encode()).hexdigest()
+        try:
+            receipt=lookup(topic,user,event)
+        except (OSError,ValueError,TypeError):
+            return
+        message=receipt.get("message_id") if isinstance(receipt,dict) and receipt.get("verified") is True else None
+        if not isinstance(message,str) or not re.fullmatch(r"[1-9][0-9]{0,15}",message):
+            return
+        with self.db:
+            self.db.execute("UPDATE campaign_reverse_links SET delivery_state='sent' "
+                            "WHERE token_digest=? AND delivery_state IN ('sending','needs_reconcile')",(key,))
 
     def _offer_reverse_link(self,now):
         """One private link offer for a qualified Telegram-only applicant; never blind resend."""
@@ -93,6 +131,7 @@ class GateEntry:
             return
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_reverse_links'").fetchone():
             return
+        c.migrate_reverse_readback(self.db)
         row=self.db.execute("SELECT e.campaign_id,e.applicant_id,c.deadline,g.posting_topic_id "
             "FROM campaign_entries e JOIN campaign_contests c ON c.campaign_id=e.campaign_id "
             "JOIN campaign_channel_terms t ON t.campaign_id=e.campaign_id "
@@ -112,8 +151,8 @@ class GateEntry:
         public_url(self.db,campaign)
         token=secrets.token_urlsafe(32);key=c.digest(token)
         with self.db:
-            inserted=self.db.execute("INSERT OR IGNORE INTO campaign_reverse_links VALUES(?,?,?,?,NULL,'sending')",
-                                     (key,campaign,user,deadline)).rowcount
+            inserted=self.db.execute("INSERT OR IGNORE INTO campaign_reverse_links(token_digest,campaign_id,telegram_user,expires_at,used_subject,delivery_state,checked_at) VALUES(?,?,?,?,NULL,'sending',?)",
+                                     (key,campaign,user,deadline,now)).rowcount
         if inserted!=1:return
         event=hashlib.sha256(("campaign-account-link:"+campaign+":"+user).encode()).hexdigest()
         url=ORIGIN+"/participate?"+urlencode({"reverse":token})

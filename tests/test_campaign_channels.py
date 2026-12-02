@@ -169,6 +169,29 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(self.owner.entries("generic")[0]["quantity"],4)
         self.assertEqual(c.terms(self.db,"aroma-test")["quantities"],{"tumblr":1,"telegram":1,"both":2})
 
+    def test_reverse_link_uncertain_delivery_recovers_receipt_without_resend(self):
+        general=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(general,"45",1)
+        sent=[]
+        self.tg.supports_account_link=lambda topic:True
+        def uncertain(topic,user,event,url):
+            sent.append((topic,user,event))
+            raise OSError("response lost")
+        self.tg.offer_account_link=uncertain
+        reads=[]
+        self.tg.winner_readback=lambda topic,user,event: reads.append((topic,user,event)) or {"verified":True,"message_id":"17"}
+        self.sync._offer_reverse_link(self.now)
+        self.assertEqual(self.db.execute("SELECT delivery_state FROM campaign_reverse_links").fetchone()[0],"needs_reconcile")
+        self.sync._reconcile_reverse_link(self.now)
+        self.assertEqual(reads,[])
+        self.sync._reconcile_reverse_link(self.now+61)
+        self.assertEqual(reads,sent)
+        self.assertEqual(self.db.execute("SELECT delivery_state FROM campaign_reverse_links").fetchone()[0],"sent")
+        self.sync._offer_reverse_link(self.now+61)
+        self.sync._reconcile_reverse_link(self.now+62)
+        self.assertEqual(len(sent),1)
+        self.assertEqual(len(reads),1)
+
     def test_reverse_account_link_merges_existing_entry_and_rejects_replay(self):
         from urllib.parse import parse_qs,urlsplit
         general=self.sync.prepare("multi","campaign-entry")["link_id"]
