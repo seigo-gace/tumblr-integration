@@ -319,13 +319,14 @@ class CampaignContest:
         self._ident(campaign_id)
         if type(limit) is not int or not 1<=limit<=20:
             raise ValueError("campaign_audit_limit_invalid")
-        if self.eligibility is None:
-            raise PermissionError("campaign_eligibility_not_connected")
         exists=self.db.execute(
             "SELECT 1 FROM campaign_contests WHERE campaign_id=?",
             (campaign_id,)).fetchone()
         if not exists:
             raise ValueError("campaign_missing")
+        allocation=channels.terms(self.db,campaign_id)
+        if self.eligibility is None and allocation is None:
+            raise PermissionError("campaign_eligibility_not_connected")
         total=self.db.execute(
             "SELECT COUNT(*) FROM campaign_entries WHERE campaign_id=?",
             (campaign_id,)).fetchone()[0]
@@ -336,8 +337,10 @@ class CampaignContest:
         results=[]
         for (applicant,) in rows:
             try:
-                if channels.terms(self.db,campaign_id) and channels.cohort(self.db,campaign_id,applicant)=="tumblr":
+                if allocation and channels.cohort(self.db,campaign_id,applicant)=="tumblr":
                     state="tumblr_entry_receipt"
+                elif self.eligibility is None:
+                    state="check_unavailable"
                 else:
                     verified=self.eligibility(campaign_id,applicant) is True
                     state="verified" if verified else "not_verified"

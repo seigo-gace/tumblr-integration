@@ -128,6 +128,22 @@ class IntegratedChannelTests(unittest.TestCase):
         promoted=self.owner.promote_expired("multi")
         self.assertEqual({c.award(self.db,"multi",u)["cohort"] for u in promoted},{"tumblr","telegram"})
         self.assertEqual(self.owner.draw("multi"),draw)
+    def test_channel_audit_preserves_tumblr_receipts_when_gate_unavailable(self):
+        self.tumblr(UUIDS[0])
+        general=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(general,"45",1)
+        before=self.owner.entries("multi")
+        disconnected=CampaignContest(self.db,clock=lambda:self.now)
+        audit=disconnected.audit_entries("multi")
+        self.assertEqual(audit["total_entries"],2)
+        states={x["applicant_id"]:x["gate_state"] for x in audit["entries"]}
+        self.assertEqual(states,{"tumblr:"+UUIDS[0]:"tumblr_entry_receipt","45":"check_unavailable"})
+        self.assertFalse(audit["mutated"])
+        self.assertEqual(self.owner.entries("multi"),before)
+        from tumblrkit.conversation_ops import perform
+        view=perform("campaign.05",{"campaign_id":"multi"},{"campaign_db":self.db})["view"]
+        self.assertEqual({r["status"] for r in view["rows"]},{"tumblr_entry_receipt","check_unavailable"})
+
     def test_link_only_admits_first_user_and_cannot_reassign_subject(self):
         self.tumblr(UUIDS[0])
         link=self.sync.prepare("multi","consent:once")["link_id"]
