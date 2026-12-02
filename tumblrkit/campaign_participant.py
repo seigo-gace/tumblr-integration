@@ -24,7 +24,7 @@ def _page(handler,body,status=200,extra=None):
     handler._send(status,'<!doctype html><html lang="ja"><meta charset="utf-8">'
                   '<meta name="viewport" content="width=device-width, initial-scale=1">'
                   '<title>キャンペーン応募・結果</title><main>'+body+'</main></html>',
-                  "text/html; charset=utf-8",extra)
+                  "text/html; charset=utf-8",extra,participant_form=("<form " in body))
 def _error(handler,status=400):
     _page(handler,"<h1>手続きを確認できません</h1><p>元の応募・受取案内からやり直してください。</p>",status)
 def _session_cookie(handler):

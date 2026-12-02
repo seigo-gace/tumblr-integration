@@ -262,7 +262,11 @@ class ParticipantHttpTests(unittest.TestCase):
                     resp=conn.getresponse();result=(resp.status,resp.read().decode(),dict(resp.getheaders()));conn.close()
                     return result
                 self.assertEqual(req("GET","/")[0],401)
-                self.assertEqual(req("GET","/participate?link="+link)[0],200)
+                status,_,page_headers=req("GET","/participate?link="+link)
+                self.assertEqual(status,200)
+                self.assertEqual(page_headers["Referrer-Policy"],"same-origin")
+                self.assertIn("form-action 'self' https://www.tumblr.com/oauth2/authorize;",page_headers["Content-Security-Policy"])
+                self.assertEqual(req("GET","/")[2]["Referrer-Policy"],"no-referrer")
                 self.assertEqual(req("POST","/participate/start",{"link":link,"consent":"yes"},origin=False)[0],403)
                 # Expired OAuth state must not accumulate or displace active sessions.
                 with closing(connect(dbpath)) as db:

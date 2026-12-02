@@ -94,6 +94,9 @@ def main():
             reader=SimpleNamespace(blog="owner",transport=provider,publisher=None)
             assistant=Assistant(bridge=Bridge({"tumblr":reader,"telegram":gate}),providers=[])
             with AppServer(release,"isolated-browser-test-only",assistant=assistant) as server:
+                # Manual fixture event advancement below, no scheduler races.
+                server.scheduler_stop.set()
+                server.scheduler_thread.join(timeout=3)
                 base="http://127.0.0.1:"+str(server.port)
                 server.httpd.owner_oauth=SimpleNamespace(_client=lambda:OAuthFixture(base),callback=lambda query:None)
                 dbpath=str(server.httpd.draft_store.path)
@@ -132,14 +135,18 @@ def main():
                     page=ctx.new_page()
                     page.goto(forward)
                     page.get_by_role("checkbox").check()
-                    page.get_by_role("button",name="Tumblr認証・結果確認").click()
+                    with page.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
+                        page.get_by_role("button",name="Tumblr認証・結果確認").click()
+                    assert submitted.value.status==303, ("participant start",submitted.value.status,submitted.value.request.headers.get("origin"))
                     expect(page.get_by_text("あなたの結果：応募済み")).to_be_visible()
                     expect(page.get_by_text("応募条件：Tumblr")).to_be_visible()
                     cookies=ctx.cookies()
                     cookie=next(x for x in cookies if x["name"]==COOKIE)
                     assert cookie["secure"] and cookie["httpOnly"] and cookie["sameSite"]=="Lax"
                     page.get_by_role("checkbox").first.check()
-                    page.get_by_role("button",name="Telegram新規参加へ").click()
+                    with page.expect_response(lambda response: response.url==base+"/participate/link" and response.request.method=="POST") as linked:
+                        page.get_by_role("button",name="Telegram新規参加へ").click()
+                    assert linked.value.status==200, ("participant link",linked.value.status)
                     href=page.get_by_role("link",name="Telegramへ").get_attribute("href")
                     link=parse_qs(urlsplit(href).query)["start"][0][3:]
                     entry("forward",link,"41")
@@ -158,7 +165,9 @@ def main():
                     provider.subject="t:BrowserFixture002"
                     p2.goto(reverse)
                     p2.get_by_role("checkbox").check()
-                    p2.get_by_role("button",name="Tumblr認証・応募").click()
+                    with p2.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
+                        p2.get_by_role("button",name="Tumblr認証・応募").click()
+                    assert submitted.value.status==303, ("reverse start",submitted.value.status)
                     expect(p2.get_by_text("応募条件：両方")).to_be_visible()
                     with closing(connect(dbpath)) as db:
                         assert [(x["applicant_id"],x["cohort"]) for x in CampaignContest(db).entries("reverse")]==[("42","both")]
@@ -180,7 +189,9 @@ def main():
                     p3.get_by_label("郵便番号").fill("000-0000")
                     p3.get_by_label("住所").fill("Fixture address")
                     p3.get_by_role("checkbox").check()
-                    p3.get_by_role("button",name="受取手続きを確定").click()
+                    with p3.expect_response(lambda response: response.url==base+"/participate/claim" and response.request.method=="POST") as claimed:
+                        p3.get_by_role("button",name="受取手続きを確定").click()
+                    assert claimed.value.status==200, ("claim",claimed.value.status)
                     expect(p3.get_by_text("受取手続きが完了しました")).to_be_visible()
                     assert p3.request.get(claim).status==400
                     assert p3.request.get(base+"/campaigns/shipping?campaign=forward").status==401

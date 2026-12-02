@@ -285,15 +285,19 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
-    def _send(self, status, body, content_type, extra=None):
+    def _send(self, status, body, content_type, extra=None, *, participant_form=False):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://media.tumblr.com https://*.media.tumblr.com; media-src 'self' https://media.tumblr.com https://*.media.tumblr.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        # Native HTML POSTs with no-referrer may send Origin: null.
+        # Participant forms need the exact origin check, not a bypass.
+        # same-origin suppresses referrers to every external destination.
+        self.send_header("Referrer-Policy", "same-origin" if participant_form else "no-referrer")
+        form_action = "'self' https://www.tumblr.com/oauth2/authorize" if participant_form else "'self'"
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://media.tumblr.com https://*.media.tumblr.com; media-src 'self' https://media.tumblr.com https://*.media.tumblr.com; form-action "+form_action+"; base-uri 'none'; frame-ancestors 'none'")
         if extra:
             for key, value in extra:
                 self.send_header(key, value)
