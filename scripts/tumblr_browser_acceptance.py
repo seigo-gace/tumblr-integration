@@ -29,6 +29,11 @@ def main():
                 [{"name": "candidate-"+str(i).zfill(3),
                   "url": "https://candidate-"+str(i).zfill(3)+".tumblr.com"} for i in range(1,103)],
                 [], 102, True)
+            store.save_page("tag:browser-fixture", [{"name":"fixture","url":"https://fixture.tumblr.com"}],
+                [{"candidate_id":"fixture:1","blog":"fixture","post_id":"1",
+                  "url":"https://fixture.tumblr.com/post/1","title":"Isolated library test",
+                  "type":"image","date":"","thumbnail_url":"","text_excerpt":"",
+                  "tags":[],"note_count":0,"media_refs":[]}],1,True)
             adapter=EngagementAdapter("owner",store,no_provider,None,None)
             adapter.history()
             with sqlite3.connect(store.path) as db:
@@ -95,6 +100,19 @@ def main():
                     expect(candidates).to_contain_text("candidate-102")
                     expect(candidates.get_by_role("button",name="フォロー前確認")).to_have_count(2)
                     expect(candidates.get_by_role("button",name="次へ")).to_be_disabled()
+                    for command, field in (("既読にする","seen"),("お気に入りに登録","favorite"),
+                                           ("あとで見るに登録","watch_later")):
+                        page.locator("#instruction").fill(command+"\n候補ID: fixture:1")
+                        with page.expect_response(lambda res: res.url==base+"/assistant") as reply:
+                            page.locator("#send").click()
+                        assert reply.value.json()["state"]=="completed"
+                        assert server.httpd.library.selected(["fixture:1"])["items"][0][field] is True
+                    page.locator("#instruction").fill("登録を解除\n候補ID: fixture:1")
+                    with page.expect_response(lambda res: res.url==base+"/assistant") as reply:
+                        page.locator("#send").click()
+                    assert reply.value.json()["state"]=="completed"
+                    item=server.httpd.library.selected(["fixture:1"])["items"][0]
+                    assert item["seen"] and not item["favorite"] and not item["watch_later"]
                     page.locator("#instruction").fill("レポートを出す\n期間: week")
                     page.locator("#send").click()
                     report=page.get_by_role("link",name="CSVレポートを取得")
@@ -103,10 +121,10 @@ def main():
                         report.click()
                     with downloaded.value.path().open(encoding="utf-8-sig",newline="") as stream:
                         actual=list(csv.reader(stream))
-                    expected=list(csv.reader(analytics.report_csv("week").splitlines()))
+                    expected=list(csv.reader(analytics.report_csv("week").lstrip("\ufeff").splitlines()))
                     assert actual==expected and actual[0]==["metric","value","period","basis"], actual
                     assert not errors, errors
                     browser.close()
-    print("CHROMIUM_LOGIN_DRAFT_PREVIEW_LIBRARY_GOALS=PASS\nCHROMIUM_ENGAGEMENT_HISTORY_PAGINATION=PASS\nCHROMIUM_FOLLOW_CANDIDATES_PAGINATION=PASS\nCHROMIUM_ANALYTICS_CSV_DOWNLOAD=PASS")
+    print("CHROMIUM_LOGIN_DRAFT_PREVIEW_LIBRARY_GOALS=PASS\nCHROMIUM_ENGAGEMENT_HISTORY_PAGINATION=PASS\nCHROMIUM_FOLLOW_CANDIDATES_PAGINATION=PASS\nCHROMIUM_ANALYTICS_CSV_DOWNLOAD=PASS\nCHROMIUM_LIBRARY_REGISTRATION=PASS")
 if __name__=="__main__":
     main()

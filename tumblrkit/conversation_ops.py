@@ -5,6 +5,7 @@ the local operations and the discovery scan that has no separate Bridge id.
 """
 import hashlib
 import re
+import sqlite3
 
 from tumblrkit.conversation import FIELDS
 
@@ -283,7 +284,10 @@ def _library_flag(services, payload, field):
 
 def _library_clear(services, payload):
     library = _need(services, "library")
-    result = library.clear_registrations([payload["candidate_id"]])
+    try:
+        result = library.clear_registrations([payload["candidate_id"]])
+    except (OSError, sqlite3.Error):
+        raise ValueError("library_store_unavailable") from None
     if result.get("verified") is not True or result.get("updated") != 1:
         raise ValueError("library_unverified")
     return _done("お気に入りとあとで見るを解除しました。Tumblrへは送信していません。")

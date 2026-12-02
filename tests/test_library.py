@@ -89,7 +89,7 @@ class LibraryTests(unittest.TestCase):
             db.execute("CREATE TRIGGER reject_clear BEFORE UPDATE OF watch_later "
                        "ON library_state WHEN NEW.watch_later=0 "
                        "BEGIN SELECT RAISE(ABORT,'test failure'); END")
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaisesRegex(ValueError,"library_store_unavailable"):
             perform("library.08",{"candidate_id":ident},{"library":self.library})
         item=self.library.selected([ident])["items"][0]
         self.assertTrue(item["favorite"])
