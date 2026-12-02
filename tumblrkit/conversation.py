@@ -199,9 +199,13 @@ def ingest(dialog, text):
         if useful:
             dialog["fields"].update(useful)
             return "active"
+        # A labelled answer for another operation must not become the
+        # current operation's free-form value (e.g. body as a candidate ID).
+        if extracted:
+            return "active"
         missing = [field for field in _required(current,dialog["fields"]) if field not in dialog["fields"]]
         if missing and text.strip():
-            value = extracted.get(missing[0], text.strip())
+            value = text.strip()
             if value:
                 dialog["fields"][missing[0]] = value[:2000]
         return "active"

@@ -182,6 +182,18 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(done["state"], "completed", done)
         self.assertEqual(seen, [("publisher.02", {"draft_id": "ab" * 16, "text": "新しい文", "expected_text": "元の文"})])
 
+    def test_unrelated_label_is_not_used_as_current_required_field(self):
+        seen = []
+        assistant = Assistant(providers=[], catalog_perform=lambda action,payload:
+                              seen.append((action,payload)) or {"verified":True,"summary":"done"})
+        self.assertEqual(assistant.turn(BY_ID["publisher.01"].name)["state"],"guidance")
+        answer=assistant.turn("企画ID: another-campaign")
+        self.assertEqual(answer["state"],"guidance")
+        self.assertEqual(seen,[])
+        done=assistant.turn("本文: 本来の投稿文")
+        self.assertEqual(done["state"],"completed")
+        self.assertEqual(seen,[("publisher.01",{"text":"本来の投稿文"})])
+
     def test_invalid_time_asks_again_without_losing_other_fields(self):
         from tumblrkit.conversation import ingest, step, operation_timestamp
         dialog = blank_dialog()

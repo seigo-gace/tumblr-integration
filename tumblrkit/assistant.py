@@ -542,14 +542,8 @@ class Assistant:
             if omitted:
                 response["text"] += omitted
             return response
-        named = find_actions(reply)
-        if not action and len(named) == 1:
-            self.dialog = blank_dialog()
-            self.dialog["current"] = named[0]
-            response = self._drain(goals)
-            if omitted:
-                response["text"] += omitted
-            return response
+        # An empty action is consultation, even if reply mentions a tool.
+        # Only the explicit structured action may enter the execution gate.
         if action and action not in ALLOWED:
             return self._pack("invalid_tool", "AIの応答に未登録の操作があったため捨てました。実行していません。" + omitted, False, recovery=True)
         if not action:

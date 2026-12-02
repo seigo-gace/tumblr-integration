@@ -457,6 +457,21 @@ class AssistantTests(unittest.TestCase):
         self.assertFalse(result["executed"])
         self.assertEqual(0, adapter.calls)
 
+    def test_consultation_reply_cannot_initiate_catalog_operation(self):
+        seen = []
+        provider = ScriptedProvider("gemini", {
+            "action": "", "reply": "例えば、応募状況を見るという方法があります。",
+            "question": "どの方法がよいですか？",
+        })
+        assistant = Assistant(providers=[provider], catalog_perform=lambda action,payload:
+                              seen.append(action) or {"verified":True,"summary":"done"})
+        result = assistant.turn("運用方法を相談したい",session_id="owner")
+        self.assertEqual(result["state"],"guidance")
+        self.assertFalse(result["executed"])
+        self.assertIsNone(result.get("request_id"))
+        self.assertIn("どの方法がよいですか",result["text"])
+        self.assertEqual(seen,[])
+
     def test_ai_empty_reply_asks_for_details_instead_of_guessing(self):
         result = Assistant(providers=[ScriptedProvider("gemini", {})]).turn("よろしく")
         self.assertEqual("unclear", result["state"])
