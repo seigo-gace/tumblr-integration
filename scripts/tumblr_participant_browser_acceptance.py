@@ -2,6 +2,11 @@
 No actual OAuth, Telegram, prize, public campaign, or external service call.
 """
 import os
+import ssl
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.client import HTTPConnection
 import tempfile
 import time
 import secrets
@@ -81,6 +86,55 @@ def local_url(base,url):
     parts=urlsplit(url)
     return base+parts.path+("?"+parts.query if parts.query else "")
 
+class LoopbackTLS:
+    """Fixture-only HTTPS reverse proxy; real browser Secure cookies and Origin."""
+    def __init__(self, root, port):
+        cert=root/"fixture-cert.pem"
+        key=root/"fixture-key.pem"
+        subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes",
+                        "-keyout",str(key),"-out",str(cert),"-days","1",
+                        "-subj","/CN=127.0.0.1","-addext","subjectAltName=IP:127.0.0.1"],
+                       check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        class Proxy(BaseHTTPRequestHandler):
+            def log_message(self,*args):pass
+            def forward(self):
+                length=int(self.headers.get("Content-Length","0"))
+                body=self.rfile.read(length) if length else None
+                headers={k:v for k,v in self.headers.items() if k.lower() not in ("connection","host","origin")}
+                headers["Host"]="127.0.0.1:"+str(port)
+                # Translate only the fixture's exact TLS origin into the existing
+                # loopback app origin. Unknown origins stay unchanged/rejected.
+                origin=self.headers.get("Origin")
+                if origin:
+                    headers["Origin"]="http://127.0.0.1:"+str(port) if origin==self.server.fixture_origin else origin
+                conn=HTTPConnection("127.0.0.1",port,timeout=10)
+                try:
+                    conn.request(self.command,self.path,body,headers)
+                    resp=conn.getresponse()
+                    data=resp.read()
+                    self.send_response(resp.status)
+                    for k,v in resp.getheaders():
+                        if k.lower() not in ("server","date","connection","transfer-encoding","content-length"):
+                            self.send_header(k,v)
+                    self.send_header("Content-Length",str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                finally:
+                    conn.close()
+            do_GET=do_POST=forward
+        self.server=ThreadingHTTPServer(("127.0.0.1",0),Proxy)
+        self.base="https://127.0.0.1:"+str(self.server.server_address[1])
+        self.server.fixture_origin=self.base
+        context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert,key)
+        self.server.socket=context.wrap_socket(self.server.socket,server_side=True)
+        self.thread=threading.Thread(target=self.server.serve_forever,daemon=True)
+        self.thread.start()
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
+
 def main():
     with tempfile.TemporaryDirectory() as work:
         root=Path(work)
@@ -97,7 +151,8 @@ def main():
                 # Manual fixture event advancement below, no scheduler races.
                 server.scheduler_stop.set()
                 server.scheduler_thread.join(timeout=3)
-                base="http://127.0.0.1:"+str(server.port)
+                tls=LoopbackTLS(root,server.port)
+                base=tls.base
                 server.httpd.owner_oauth=SimpleNamespace(_client=lambda:OAuthFixture(base),callback=lambda query:None)
                 dbpath=str(server.httpd.draft_store.path)
                 now=int(time.time())
@@ -122,7 +177,8 @@ def main():
                 with sync_playwright() as pw:
                     browser=pw.chromium.launch(args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
                     def context():
-                        ctx=browser.new_context()
+                        # Only this ephemeral loopback fixture uses a self-signed cert.
+                        ctx=browser.new_context(ignore_https_errors=True)
                         def route(req):
                             url=req.request.url
                             if url.startswith(base+"/"):
@@ -138,6 +194,7 @@ def main():
                     with page.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
                         page.get_by_role("button",name="Tumblr認証・結果確認").click()
                     assert submitted.value.status==303, ("participant start",submitted.value.status,submitted.value.request.headers.get("origin"))
+                    assert provider.calls==2, ("callback not exchanged",provider.calls,urlsplit(page.url).path,page.locator("main").inner_text()[:160])
                     expect(page.get_by_text("あなたの結果：応募済み")).to_be_visible()
                     expect(page.get_by_text("応募条件：Tumblr")).to_be_visible()
                     cookies=ctx.cookies()
@@ -201,5 +258,6 @@ def main():
                     print("CHROMIUM_PARTICIPANT_CLAIM=PASS",flush=True)
                     assert provider.calls==4
                     browser.close()
+                tls.close()
 if __name__=="__main__":
     main()
