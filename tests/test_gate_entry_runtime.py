@@ -47,6 +47,33 @@ class GateEntryTests(unittest.TestCase):
         sync.sync_once();sync.sync_once()
         self.assertEqual(self.db.execute("SELECT member_id,referrer_id FROM memberships").fetchall(),[("43","42")])
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM grants").fetchone()[0],1)
+    def test_referral_assistant_requires_a_real_public_link(self):
+        from tumblrkit.conversation_ops import perform
+        from tumblrkit.assistant import Assistant
+        create_campaign(self.db, "ref", "紹介", {1: "特典"})
+        payload = {"campaign_id": "ref", "referrer_id": "42"}
+        services = {"campaign_db": self.db}
+        with self.assertRaisesRegex(ValueError, "referral_gate_not_connected"):
+            perform("referral.01", payload, services)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM referrals").fetchone()[0], 0)
+        # A failed public-link attempt must not appear as completed in chat.
+        from tumblrkit.action_catalog import BY_ID
+        from unittest.mock import patch
+        bind_referral_topic(self.db, self.owner, "ref", "100")
+        services["telegram"] = self.owner
+        assistant = Assistant(providers=[], catalog_perform=lambda action, data: perform(action, data, services))
+        with patch.object(GateEntry, "prepare", return_value={"link_id": None, "public_url": None}):
+            result = assistant.turn(BY_ID["referral.01"].name + "\n企画ID: ref\n紹介者ID: 42")
+            if result["state"] == "confirmation_required":
+                result = assistant.turn(confirm=True, request_id=result["request_id"])
+            self.assertEqual(result["state"], "failed", result)
+        code = self.db.execute("SELECT code FROM referrals").fetchone()[0]
+        result = perform("referral.01", payload, services)
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["public_url"].startswith("https://t.me/"))
+        self.assertIn(code, result["summary"])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM referrals").fetchone()[0], 1)
+
     def test_contest_accepts_gate_entry_and_private_notice_only(self):
         import time
         now=int(time.time())

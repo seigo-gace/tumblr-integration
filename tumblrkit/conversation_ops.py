@@ -533,13 +533,24 @@ def _referrals(services):
 
 
 def _referral_issue(services, payload):
-    result = _referrals(services).issue(payload["campaign_id"], payload["referrer_id"])
-    from tumblrkit.gate_entry_runtime import GateEntry
-    code=result["referral_code"]
-    public=GateEntry(_need(services,"campaign_db"),services.get("telegram")).prepare(
-        payload["campaign_id"],"referral:"+code,referral_code=code,local_only=False)
-    return _done("紹介コード: "+code+"。"+("\n紹介リンク: "+public["public_url"] if public["public_url"]
-        else " 公開URLは未発行です。"),public_url=public["public_url"])
+    from tumblrkit.gate_entry_runtime import GateEntry, campaign_topic, capable
+    db = _need(services, "campaign_db")
+    telegram = services.get("telegram")
+    campaign = payload["campaign_id"]
+    # Do not create an internal referral (and freeze reward terms) when
+    # the owner cannot issue the actual requested public link.
+    if not capable(telegram, campaign_topic(db, campaign)):
+        raise ValueError("referral_gate_not_connected")
+    result = _referrals(services).issue(campaign, payload["referrer_id"])
+    code = result["referral_code"]
+    public = GateEntry(db, telegram).prepare(
+        campaign, "referral:" + code, referral_code=code, local_only=False)
+    if not public["public_url"]:
+        # A later attempt reuses the existing opaque code; never claim
+        # that a public link was issued merely because a code exists.
+        raise ValueError("referral_public_link_unverified")
+    return _done("紹介コード: " + code + "。\n紹介リンク: " + public["public_url"],
+                 public_url=public["public_url"])
 
 
 def _referral_member(services, payload):
