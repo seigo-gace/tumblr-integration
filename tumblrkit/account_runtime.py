@@ -194,24 +194,29 @@ class OwnerOAuth:
         blogs = user.get("blogs") if isinstance(user, dict) else None
         if not isinstance(blogs, list):
             raise ValueError("oauth_blogs_missing")
-        if self.blog:
-            matches = [entry for entry in blogs
-                       if isinstance(entry, dict) and isinstance(entry.get("name"), str)
-                       and normalize_blog(entry["name"]) == self.blog]
-            if len(matches) != 1:
-                raise ValueError("oauth_expected_blog_not_owned")
-            selected = self.blog
-        else:
-            primary = [entry for entry in blogs if isinstance(entry, dict)
-                       and entry.get("primary") is True and isinstance(entry.get("name"), str)]
-            if len(primary) != 1:
-                raise ValueError("oauth_primary_blog_not_unique")
-            selected = normalize_blog(primary[0]["name"])
         with self._lock:
             if self._generation != generation:
                 raise ValueError("oauth_authorization_invalidated")
+            if self.blog:
+                matches = [entry for entry in blogs
+                           if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                           and normalize_blog(entry["name"]) == self.blog]
+                if len(matches) != 1:
+                    raise ValueError("oauth_expected_blog_not_owned")
+                selected = self.blog
+            else:
+                primary = [entry for entry in blogs if isinstance(entry, dict)
+                           and entry.get("primary") is True and isinstance(entry.get("name"), str)]
+                if len(primary) != 1:
+                    raise ValueError("oauth_primary_blog_not_unique")
+                selected = normalize_blog(primary[0]["name"])
             self.store.write(tokens, selected)
             self.blog = selected
+            # A completed consent supersedes other pending or in-flight grants.
+            # In particular, two first connections must never replace each
+            # other's selected owner blog or previously accepted scope.
+            self._generation += 1
+            self._pending.clear()
         return {"connected": True, "blog": selected}
 
     def disconnect(self,confirmation):

@@ -74,6 +74,39 @@ class AnalyticsRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"analytics_comparison_period_invalid"):
                 self.adapter.compare(invalid)
 
+    def test_summary_and_comparison_use_identical_finite_windows(self):
+        from tumblrkit.engagement_runtime import RECEIPTS
+        from datetime import datetime, timezone
+        import sqlite3
+        cutoff = self.now + 1 - 7 * 86400
+        for number, timestamp in ((4, cutoff-1), (5, cutoff), (6, self.now+1)):
+            self.store.clock = lambda timestamp=timestamp: timestamp
+            self.add("boundary", number, "image")
+        with sqlite3.connect(self.store.path) as db:
+            db.executescript(RECEIPTS)
+            db.executemany(
+                "INSERT INTO engagement_receipts(action,target,state,updated_at) VALUES(?,?,?,?)",
+                [("engagement.like", f"boundary:{i}", "verified", t)
+                 for i,t in ((4, cutoff-1), (5, cutoff), (6, self.now+1))])
+        db = connect(str(self.folder/"finite-window.sqlite3"))
+        self.addCleanup(db.close)
+        create_campaign(db, "finite", "Finite test", {})
+        link = CoreLinkStore(db).create("finite", "test")
+        for i, timestamp in ((4, cutoff-1), (5, cutoff), (6, self.now+1)):
+            event = f"finite-{i}"
+            CoreLinkStore(db).mark(event, "entry", link)
+            with db:
+                db.execute("UPDATE events SET at=? WHERE id=?",
+                           (datetime.fromtimestamp(timestamp, timezone.utc).isoformat(), event))
+        adapter = AnalyticsAdapter(self.store, clock=lambda:self.now, campaign_db=db)
+        report = adapter.perform("analytics.get_summary", "week", {})
+        comparison = adapter.compare("week")
+        self.assertEqual(report["rows"][0]["value"], 3)
+        self.assertEqual(report["rows"][5]["value"], 1)
+        self.assertEqual(report["rows"][0]["value"], comparison["current"]["new_candidates"])
+        self.assertEqual(report["rows"][5]["value"], comparison["current"]["verified_engagements"])
+        self.assertEqual(report["rows"][8]["value"], 1)
+
     def test_csv_report_contains_only_verified_local_summary_and_unmeasured_note(self):
         import csv
         import io

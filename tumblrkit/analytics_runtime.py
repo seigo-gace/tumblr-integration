@@ -151,15 +151,18 @@ class AnalyticsAdapter:
         if not isinstance(target, str) or target not in self.PERIODS:
             raise ValueError("analytics_period_invalid")
         seconds, period = self.PERIODS[target]
-        cutoff = None if seconds is None else int(self.clock()) - seconds
+        # Same half-open finite window as compare(): include the current
+        # observed second, exclude future timestamps and the prior window.
+        end = int(self.clock()) + 1
+        cutoff = None if seconds is None else end - seconds
         # Library._open initializes its own existing table in the same private
         # Discovery DB; no separate database, provider or fake metrics.
         with closing(Library(self.store)._open()) as db:
             where = "p.state='visible' AND COALESCE(b.blocked,0)=0"
             params = ()
             if cutoff is not None:
-                where += " AND p.first_seen>=?"
-                params = (cutoff,)
+                where += " AND p.first_seen>=? AND p.first_seen<?"
+                params = (cutoff,end)
             row = db.execute(
                 "SELECT COUNT(*), "
                 "COALESCE(SUM(CASE WHEN s.seen=1 THEN 1 ELSE 0 END),0), "
@@ -188,7 +191,7 @@ class AnalyticsAdapter:
                     observed=db.execute(statement,(kind,)).fetchone()[0]
                 else:
                     observed=db.execute(
-                        statement+" AND updated_at>=?",(kind,cutoff)).fetchone()[0]
+                        statement+" AND updated_at>=? AND updated_at<?",(kind,cutoff,end)).fetchone()[0]
                 engagement.append(observed)
         follower_rows=[]
         if self.owner_blog:
@@ -201,8 +204,8 @@ class AnalyticsAdapter:
                            "WHERE blog=?")
                     params=(self.owner_blog,)
                     if cutoff is not None:
-                        query+=" AND observed_at>=?"
-                        params+=(cutoff,)
+                        query+=" AND observed_at>=? AND observed_at<?"
+                        params+=(cutoff,end)
                     query+=" ORDER BY observed_at DESC LIMIT 1"
                     latest=db.execute(query,params).fetchone()
                     if latest:
@@ -231,8 +234,9 @@ class AnalyticsAdapter:
                     raise ValueError("analytics_campaign_source_unavailable")
                 since=None if cutoff is None else datetime.fromtimestamp(
                     cutoff, timezone.utc).isoformat()
-                window="" if since is None else " AND {column}>=?"
-                args=() if since is None else (since,)
+                until=datetime.fromtimestamp(end, timezone.utc).isoformat()
+                window="" if since is None else " AND {column}>=? AND {column}<?"
+                args=() if since is None else (since,until)
                 clicks=db.execute(
                     "SELECT COUNT(*) FROM events e JOIN campaign_links l "
                     "ON l.link_id=e.source WHERE e.kind='entry'"+
@@ -257,8 +261,8 @@ class AnalyticsAdapter:
                 # Campaign application/draw/claim events are local outcomes;
                 # a recorded lottery result is not a delivered notification.
                 if {"campaign_entries","campaign_outcomes"}.issubset(present):
-                    period_clause="" if cutoff is None else " AND {column}>=?"
-                    period_args=() if cutoff is None else (cutoff,)
+                    period_clause="" if cutoff is None else " AND {column}>=? AND {column}<?"
+                    period_args=() if cutoff is None else (cutoff,end)
                     entered=db.execute(
                         "SELECT COUNT(*) FROM campaign_entries WHERE 1=1"+
                         period_clause.format(column="entered_at"),period_args).fetchone()[0]

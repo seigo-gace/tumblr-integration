@@ -76,6 +76,30 @@ class OwnerAccountTests(unittest.TestCase):
         self.assertEqual(oauth.status()["connected"], True)
         self.assertEqual(oauth.store.read()["blog"], "recruitment")
 
+    def test_concurrent_first_consent_cannot_replace_completed_owner(self):
+        holder = {}
+        class InterleavedTransport(FakeTransport):
+            def get_json(self, url, token):
+                if not self.reads:
+                    self.reads.append((url, token))
+                    holder["owner"].callback("state="+holder["second"]+"&code=second")
+                    return {"response": {"user": {"blogs": [
+                        {"name": "other-blog", "primary": True}]}}}
+                return super().get_json(url, token)
+        owner = OwnerOAuth(self.root, None, InterleavedTransport())
+        holder["owner"] = owner
+        first = parse_qs(urlsplit(owner.start()).query)["state"][0]
+        holder["second"] = parse_qs(urlsplit(owner.start()).query)["state"][0]
+        stale = parse_qs(urlsplit(owner.start()).query)["state"][0]
+        with self.assertRaisesRegex(ValueError, "oauth_authorization_invalidated"):
+            owner.callback("state="+first+"&code=first")
+        self.assertEqual(owner.store.read()["blog"], "recruitment")
+        self.assertEqual(owner.blog, "recruitment")
+        calls = len(owner.transport.posts)
+        with self.assertRaisesRegex(ValueError, "oauth_state_expired_or_reused"):
+            owner.callback("state="+stale+"&code=stale")
+        self.assertEqual(len(owner.transport.posts), calls)
+
     def test_no_primary_blog_fails_closed(self):
         class NoPrimary(FakeTransport):
             def get_json(self, url, token):
