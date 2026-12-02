@@ -63,7 +63,7 @@ class GateEntryTests(unittest.TestCase):
         services["telegram"] = self.owner
         assistant = Assistant(providers=[], catalog_perform=lambda action, data: perform(action, data, services))
         with patch.object(GateEntry, "prepare", return_value={"link_id": None, "public_url": None}):
-            result = assistant.turn(BY_ID["referral.01"].name + "\n企画ID: ref\n紹介者ID: 42")
+            result = assistant.turn(BY_ID["referral.01"].name + "\n企画ID: ref\n紹介者: 42")
             if result["state"] == "confirmation_required":
                 result = assistant.turn(confirm=True, request_id=result["request_id"])
             self.assertEqual(result["state"], "failed", result)
