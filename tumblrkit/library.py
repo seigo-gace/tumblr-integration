@@ -187,6 +187,15 @@ class Library:
     def update(self,candidate_ids,field,value):
         if field not in ("seen","favorite","watch_later"):
             raise ValueError("library_field_invalid")
+        updated=self._update_fields(candidate_ids,(field,),value)
+        return {"verified":True,"updated":updated,"field":field,"value":value}
+
+    def clear_registrations(self,candidate_ids):
+        """Clear both saved registrations in the existing atomic writer."""
+        updated=self._update_fields(candidate_ids,("favorite","watch_later"),False)
+        return {"verified":True,"updated":updated}
+
+    def _update_fields(self,candidate_ids,fields,value):
         if type(value) is not bool or not isinstance(candidate_ids,list) or not candidate_ids:
             raise ValueError("library_update_invalid")
         ids=[self._id(x) for x in candidate_ids]
@@ -212,13 +221,14 @@ class Library:
                 for ident in ids:
                     db.execute("INSERT INTO library_state(candidate_id,updated_at) VALUES(?,?) "
                                "ON CONFLICT(candidate_id) DO NOTHING",(ident,now))
-                    db.execute("UPDATE library_state SET "+field+"=?,updated_at=? WHERE candidate_id=?",
-                               (int(value),now,ident))
+                    db.execute("UPDATE library_state SET "+
+                               ",".join(field+"=?" for field in fields)+",updated_at=? WHERE candidate_id=?",
+                               (*(int(value) for field in fields),now,ident))
                 db.execute("COMMIT")
             except Exception:
                 db.execute("ROLLBACK")
                 raise
-        return {"verified":True,"updated":len(ids),"field":field,"value":value}
+        return len(ids)
 
     def progress(self,candidate_id,media_index):
         self._id(candidate_id)

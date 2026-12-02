@@ -283,8 +283,9 @@ def _library_flag(services, payload, field):
 
 def _library_clear(services, payload):
     library = _need(services, "library")
-    library.update([payload["candidate_id"]], "favorite", False)
-    library.update([payload["candidate_id"]], "watch_later", False)
+    result = library.clear_registrations([payload["candidate_id"]])
+    if result.get("verified") is not True or result.get("updated") != 1:
+        raise ValueError("library_unverified")
     return _done("お気に入りとあとで見るを解除しました。Tumblrへは送信していません。")
 
 

@@ -10,6 +10,8 @@ from tumblrkit.assistant import Assistant
 from tumblrkit.bridge import Bridge
 from tumblrkit.discovery_store import DiscoveryStore
 from tumblrkit.engagement_runtime import EngagementAdapter, RECEIPTS, UNDOS
+from tumblrkit.analytics_runtime import AnalyticsAdapter
+import csv
 
 def main():
     with tempfile.TemporaryDirectory() as work:
@@ -36,7 +38,8 @@ def main():
                            ("engagement.like","source:102","sent",103))
                 db.execute("INSERT INTO engagement_undos(action,target,state,updated_at) VALUES(?,?,?,?)",
                            ("engagement.like","source:101","reserved",103))
-            with AppServer(release,token,assistant=Assistant(bridge=Bridge({"engagement":adapter}),providers=[])) as server:
+            analytics=AnalyticsAdapter(store)
+            with AppServer(release,token,assistant=Assistant(bridge=Bridge({"engagement":adapter,"analytics":analytics}),providers=[])) as server:
                 base=f"http://127.0.0.1:{server.port}"
                 with sync_playwright() as pw:
                     browser=pw.chromium.launch()
@@ -92,8 +95,18 @@ def main():
                     expect(candidates).to_contain_text("candidate-102")
                     expect(candidates.get_by_role("button",name="フォロー前確認")).to_have_count(2)
                     expect(candidates.get_by_role("button",name="次へ")).to_be_disabled()
+                    page.locator("#instruction").fill("レポートを出す\n期間: week")
+                    page.locator("#send").click()
+                    report=page.get_by_role("link",name="CSVレポートを取得")
+                    expect(report).to_be_visible()
+                    with page.expect_download() as downloaded:
+                        report.click()
+                    with downloaded.value.path().open(encoding="utf-8-sig",newline="") as stream:
+                        actual=list(csv.reader(stream))
+                    expected=list(csv.reader(analytics.report_csv("week").splitlines()))
+                    assert actual==expected and actual[0]==["metric","value","period","basis"], actual
                     assert not errors, errors
                     browser.close()
-    print("CHROMIUM_LOGIN_DRAFT_PREVIEW_LIBRARY_GOALS=PASS\nCHROMIUM_ENGAGEMENT_HISTORY_PAGINATION=PASS\nCHROMIUM_FOLLOW_CANDIDATES_PAGINATION=PASS")
+    print("CHROMIUM_LOGIN_DRAFT_PREVIEW_LIBRARY_GOALS=PASS\nCHROMIUM_ENGAGEMENT_HISTORY_PAGINATION=PASS\nCHROMIUM_FOLLOW_CANDIDATES_PAGINATION=PASS\nCHROMIUM_ANALYTICS_CSV_DOWNLOAD=PASS")
 if __name__=="__main__":
     main()

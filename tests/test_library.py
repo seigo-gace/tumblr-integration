@@ -80,6 +80,29 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(favorites["items"][0]["title"],"updated")
         self.assertEqual(self.library.list("watch_later")["total"],1)
 
+    def test_conversation_clear_registrations_is_atomic_and_preserves_seen(self):
+        from tumblrkit.conversation_ops import perform
+        ident="alpha:100"
+        for field in ("seen","favorite","watch_later"):
+            self.library.update([ident],field,True)
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("CREATE TRIGGER reject_clear BEFORE UPDATE OF watch_later "
+                       "ON library_state WHEN NEW.watch_later=0 "
+                       "BEGIN SELECT RAISE(ABORT,'test failure'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            perform("library.08",{"candidate_id":ident},{"library":self.library})
+        item=self.library.selected([ident])["items"][0]
+        self.assertTrue(item["favorite"])
+        self.assertTrue(item["watch_later"])
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("DROP TRIGGER reject_clear")
+        result=perform("library.08",{"candidate_id":ident},{"library":self.library})
+        self.assertTrue(result["verified"])
+        item=Library(DiscoveryStore(self.store.path)).selected([ident])["items"][0]
+        self.assertFalse(item["favorite"])
+        self.assertFalse(item["watch_later"])
+        self.assertTrue(item["seen"])
+
     def test_gallery_progress_survives_restart_and_marks_seen(self):
         saved=self.library.progress("alpha:100",1)
         self.assertTrue(saved["verified"])
