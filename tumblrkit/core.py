@@ -104,7 +104,23 @@ def connect(path: str = ":memory:") -> sqlite3.Connection:
     db = sqlite3.connect(path)
     db.execute("PRAGMA foreign_keys=ON")
     db.executescript(SCHEMA + REFERRAL_REVOCATIONS_SCHEMA)
+    ensure_optional_column(db, "gate_entry_inbox", "username")
     return db
+
+
+def ensure_optional_column(db, table, column):
+    """Add nullable display metadata; retain existing rows and identity keys."""
+    if (table, column) not in {("gate_entry_inbox", "username"),
+                               ("campaign_channel_evidence", "blog_name")}:
+        raise ValueError("unknown metadata migration")
+    def exists():
+        return any(row[1] == column for row in db.execute("PRAGMA table_info(" + table + ")"))
+    if not exists():
+        with db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            if not exists():
+                db.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " TEXT")
 
 def create_campaign(db, campaign_id: str, name: str, tiers: dict[int, str]) -> None:
     if not campaign_id or not name:

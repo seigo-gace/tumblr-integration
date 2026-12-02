@@ -159,6 +159,8 @@ class CampaignContest:
         self.db.execute("PRAGMA foreign_keys=ON")
         with self.db:
             self.db.executescript(SCHEMA + channels.SCHEMA)
+        from tumblrkit.core import ensure_optional_column
+        ensure_optional_column(self.db, "campaign_channel_evidence", "blog_name")
 
     @staticmethod
     def _ident(value):
@@ -302,6 +304,19 @@ class CampaignContest:
                     "SELECT applicant_id,status,entered_at,rank,claim_deadline "
                     "FROM campaign_entries WHERE campaign_id=? "
                     "ORDER BY entered_at,applicant_id",(campaign_id,))]
+        for item in result:
+            name = self.db.execute(
+                "SELECT i.username FROM gate_entry_inbox i JOIN campaign_links l ON l.link_id=i.link_id "
+                "WHERE l.campaign_id=? AND i.user_id=? AND i.state='verified' AND i.username IS NOT NULL "
+                "ORDER BY i.opened_at DESC,i.event_seq DESC LIMIT 1",
+                (campaign_id,item["applicant_id"])).fetchone()
+            blog = self.db.execute(
+                "SELECT blog_name FROM campaign_channel_evidence WHERE campaign_id=? AND applicant_id=? AND channel='tumblr'",
+                (campaign_id,item["applicant_id"])).fetchone()
+            if name:
+                item["telegram_username"]=name[0]
+            if blog and blog[0]:
+                item["tumblr_blog"]=blog[0]
         if channels.terms(self.db,campaign_id):
             for item in result:
                 item["cohort"]=channels.cohort(self.db,campaign_id,item["applicant_id"])

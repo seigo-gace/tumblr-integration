@@ -423,17 +423,25 @@ def _campaign_entry_view(title, entries, *, selected=None):
     """Return owner-only ledger details, never claimant shipping information."""
     rows = []
     grouped = any("cohort" in entry for entry in entries)
+    named = any(entry.get("telegram_username") or entry.get("tumblr_blog") for entry in entries)
     for entry in entries:
         if selected is not None and entry["applicant_id"] not in selected:
             continue
         row = {"name": entry["applicant_id"], "status": entry["status"],
                "rank": entry.get("rank")}
+        if named:
+            row["account_names"]=" / ".join(
+                value for value in (
+                    "TG @"+entry["telegram_username"] if entry.get("telegram_username") else "",
+                    "Tumblr "+entry["tumblr_blog"] if entry.get("tumblr_blog") else "") if value)
         if grouped:
             row.update(cohort={"tumblr": "Tumblrのみ", "telegram": "Telegramのみ",
                                "both": "両方"}[entry["cohort"]],
                        quantity=entry["quantity"])
         rows.append(row)
     columns = ["name", "status", "rank"]
+    if named:
+        columns.insert(1,"account_names")
     if grouped:
         columns += ["cohort", "quantity"]
     return _records_view(title, columns, rows)

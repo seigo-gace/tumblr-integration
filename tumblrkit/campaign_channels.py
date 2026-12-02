@@ -127,7 +127,11 @@ def read_tumblr_identity(transport,token,owner_blog,clock=time.time):
         raise ValueError("campaign_tumblr_blog_unverified")
     duration=result.get("duration_following_blog")
     earliest=began-duration if result.get("followed") is True and type(duration) is int and duration>=0 else None
-    return {"subject":primary[0]["uuid"],"followed":result.get("followed") is True,
+    try:
+        blog_name=normalize_blog(primary[0].get("name"))
+    except (TypeError,ValueError):
+        blog_name=None
+    return {"subject":primary[0]["uuid"],"blog_name":blog_name,"followed":result.get("followed") is True,
             "earliest_follow_at":earliest,"observed_at":ended}
 
 def _entry(db,campaign,applicant,now):
@@ -148,9 +152,12 @@ def record_tumblr(db,campaign,evidence,now):
         row=db.execute("SELECT applicant_id FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND subject=?",
                        (campaign,subject)).fetchone()
         applicant=row[0] if row else "tumblr:"+subject
-        db.execute("INSERT INTO campaign_channel_evidence VALUES(?,'tumblr',?,?,?,?) "
-                   "ON CONFLICT(campaign_id,channel,subject) DO UPDATE SET observed_at=excluded.observed_at,evidence_at=excluded.evidence_at",
-                   (campaign,subject,applicant,observed,earliest))
+        blog=evidence.get("blog_name")
+        if blog is not None:
+            blog=normalize_blog(blog)
+        db.execute("INSERT INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at,blog_name) VALUES(?,'tumblr',?,?,?,?,?) "
+                   "ON CONFLICT(campaign_id,channel,subject) DO UPDATE SET observed_at=excluded.observed_at,evidence_at=excluded.evidence_at,blog_name=COALESCE(excluded.blog_name,blog_name)",
+                   (campaign,subject,applicant,observed,earliest,blog))
         _entry(db,campaign,applicant,now)
         return {"qualified":True,"reason":"new_follow_verified"}
 
@@ -205,7 +212,7 @@ def record_telegram(db,campaign,link,seq,user,evidence,now):
             if existing[0]!=user:
                 db.execute("DELETE FROM campaign_entries WHERE campaign_id=? AND applicant_id=? AND status='entered'",(campaign,existing[0]))
             db.execute("UPDATE campaign_channel_links SET used_by=? WHERE link_id=?",(user,link))
-        db.execute("INSERT OR IGNORE INTO campaign_channel_evidence VALUES(?,'telegram',?,?,?,?)",
+        db.execute("INSERT OR IGNORE INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at) VALUES(?,'telegram',?,?,?,?)",
                    (campaign,user,user,now,evidence["joined_at"]))
         _entry(db,campaign,user,now)
 

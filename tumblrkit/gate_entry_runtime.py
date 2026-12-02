@@ -92,15 +92,18 @@ class GateEntry:
                     or int(seq)<=cursor or (batch and int(seq)<=batch[-1][0])
                     or not isinstance(user,str) or not re.fullmatch(r"[1-9][0-9]{0,12}",user)
                     or type(opened) is not int or opened<=0):raise ValueError("campaign_event_unverified")
-            batch.append((int(seq),user,opened))
-        for seq,user,opened in batch:
+            username=event.get("username")
+            if username is not None and (not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9_]{1,32}",username)):
+                raise ValueError("campaign_event_unverified")
+            batch.append((int(seq),user,opened,username))
+        for seq,user,opened,username in batch:
             event_id=hashlib.sha256(f"gate-entry:{link}:{seq}".encode()).hexdigest()
             # A source visit, inbox identity and cursor are one durable fact.
             # Do not count a click when its identity conflicts with the inbox.
             with self.db:
                 if not self.db.in_transaction:
                     self.db.execute("BEGIN IMMEDIATE")
-                self.db.execute("INSERT OR IGNORE INTO gate_entry_inbox(link_id,event_seq,user_id,opened_at) VALUES(?,?,?,?)",(link,seq,user,opened))
+                self.db.execute("INSERT OR IGNORE INTO gate_entry_inbox(link_id,event_seq,user_id,opened_at,username) VALUES(?,?,?,?,?)",(link,seq,user,opened,username))
                 row=self.db.execute("SELECT user_id,opened_at FROM gate_entry_inbox WHERE link_id=? AND event_seq=?",(link,seq)).fetchone()
                 if row!=(user,opened):raise ValueError("campaign_event_conflict")
                 self.db.execute("INSERT OR IGNORE INTO events(id,kind,source,at) VALUES(?,?,?,?)",(event_id,"entry",link,utc_now()))

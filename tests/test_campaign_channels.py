@@ -71,7 +71,7 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(len(provider.calls),2)
         return c.record_tumblr(self.db,"multi",evidence,self.now)
     def telegram(self,link,user,seq):
-        self.events.setdefault(link,[]).append({"seq":str(seq),"user_id":user,"opened_at":self.now-2})
+        self.events.setdefault(link,[]).append({"seq":str(seq),"user_id":user,"opened_at":self.now-2,"username":"TestMember"+user})
         self.join[user]=(link,self.now-1)
         cursor=self.db.execute("SELECT cursor FROM gate_entry_links WHERE link_id=?",(link,)).fetchone()[0]
         self.sync._receive(link,"100",cursor)
@@ -97,6 +97,11 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(sorted(r["quantity"] for r in view["rows"]), [1, 1, 1, 1, 2, 2])
         self.assertEqual(c.applicant_for_tumblr(self.db,"multi",UUIDS[0]),"43")
         self.assertEqual(c.cohort(self.db,"multi","43"),"both")
+        linked=next(e for e in self.owner.entries("multi") if e["applicant_id"]=="43")
+        self.assertEqual(linked["telegram_username"],"TestMember43")
+        self.assertEqual(linked["tumblr_blog"],"example")
+        linked_view=next(r for r in view["rows"] if r["name"]=="43")
+        self.assertEqual(linked_view["account_names"],"TG @TestMember43 / Tumblr example")
         with self.assertRaises(PermissionError):self.owner.enter("multi","999")
         self.now=self.deadline+1
         draw=self.owner.draw("multi")
