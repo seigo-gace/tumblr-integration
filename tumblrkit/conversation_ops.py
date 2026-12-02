@@ -345,11 +345,12 @@ def _media_capacity(services, payload):
 
 
 def _follow_candidates(services, payload):
-    rows = _need(services, "discovery").read_blogs(limit=20)
-    names = [row["name"] for row in rows if isinstance(row, dict) and isinstance(row.get("name"), str)]
-    shown = "、".join(names[:10])
-    return _done("保存済みのブログです。件数: " + str(len(rows)) +
-                 ("。表示: " + shown if shown else "") + "。フォローはしていません。")
+    store = _need(services, "discovery")
+    rows = store.read_blogs(limit=50)
+    total = store.count_blogs()
+    return _done("保存済みのブログ候補は全 " + str(total) + "件です。フォローはしていません。",
+                 view={"kind": "follow_candidates", "status": "connected",
+                       "blogs": rows, "total": total, "offset": 0, "limit": 50})
 
 
 def _engagement_history(services, payload):

@@ -901,7 +901,7 @@ class Assistant:
             response["view"] = self._result_view("tumblr.discover", result)
         if isinstance(result.get("view"), dict) and result["view"].get("kind") in (
                 "draft_preview", "library_page", "library_viewer", "library_source",
-                "media_history", "media_download", "analytics_download", "records"): 
+                "media_history", "media_download", "analytics_download", "follow_candidates", "records"): 
             response["view"] = result["view"]
         return response
 

@@ -716,13 +716,27 @@ class _Handler(BaseHTTPRequestHandler):
             if not _authorized(self):
                 self._unauthorized()
                 return
+            params = parse_qs(parts.query, keep_blank_values=True)
+            if set(params)-{"blog_offset", "blog_limit"} or any(len(v)!=1 for v in params.values()):
+                self._json(400, {"error": "discovery_query_invalid"})
+                return
             try:
-                rows = self.server.discovery_store.read_candidates(limit=100)
-                blogs = self.server.discovery_store.read_blogs(limit=100)
-            except (ValueError, OSError, sqlite3.Error):
+                offset = int(params.get("blog_offset", ["0"])[0])
+                limit = int(params.get("blog_limit", ["100"])[0])
+                if not 0 <= offset <= 9223372036854775807 or not 1 <= limit <= 100:
+                    raise ValueError("discovery_query_invalid")
+                store = self.server.discovery_store
+                rows = store.read_candidates(limit=100) if not params else []
+                blogs = store.read_blogs(limit=limit, offset=offset)
+                total = store.count_blogs()
+            except (ValueError, TypeError, OverflowError):
+                self._json(400, {"error": "discovery_query_invalid"})
+                return
+            except (OSError, sqlite3.Error):
                 self._json(503, {"error": "discovery_store_unavailable"})
                 return
-            self._json(200, {"posts": rows, "blogs": blogs})
+            self._json(200, {"posts": rows, "blogs": blogs, "verified": True,
+                             "total": total, "offset": offset, "limit": limit})
             return
         if parts.path == "/ai/status":
             if not _authorized(self):

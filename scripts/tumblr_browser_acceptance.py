@@ -23,6 +23,10 @@ def main():
             store=DiscoveryStore(home/".config"/"tgtumbler"/"tumblr-oauth"/"discovery.sqlite3")
             def no_provider():
                 raise AssertionError("browser history must not call provider")
+            store.save_page("followers:followers",
+                [{"name": "candidate-"+str(i).zfill(3),
+                  "url": "https://candidate-"+str(i).zfill(3)+".tumblr.com"} for i in range(1,103)],
+                [], 102, True)
             adapter=EngagementAdapter("owner",store,no_provider,None,None)
             adapter.history()
             with sqlite3.connect(store.path) as db:
@@ -76,8 +80,20 @@ def main():
                     history.get_by_role("button",name="次へ").click()
                     expect(history).to_contain_text("source:1")
                     expect(history.get_by_role("button",name="次へ")).to_be_disabled()
+                    page.locator("#instruction").fill("フォロー候補を見る")
+                    page.locator("#send").click()
+                    candidates=page.locator(".result-view").filter(has=page.get_by_role("heading",name="保存済みのブログ候補（フォロー未実施）"))
+                    expect(candidates).to_contain_text("全102件")
+                    expect(candidates).to_contain_text("candidate-001")
+                    expect(candidates.get_by_role("button",name="フォロー前確認")).to_have_count(50)
+                    candidates.get_by_role("button",name="次へ").click()
+                    expect(candidates).to_contain_text("candidate-051")
+                    candidates.get_by_role("button",name="次へ").click()
+                    expect(candidates).to_contain_text("candidate-102")
+                    expect(candidates.get_by_role("button",name="フォロー前確認")).to_have_count(2)
+                    expect(candidates.get_by_role("button",name="次へ")).to_be_disabled()
                     assert not errors, errors
                     browser.close()
-    print("CHROMIUM_LOGIN_DRAFT_PREVIEW_LIBRARY_GOALS=PASS\nCHROMIUM_ENGAGEMENT_HISTORY_PAGINATION=PASS")
+    print("CHROMIUM_LOGIN_DRAFT_PREVIEW_LIBRARY_GOALS=PASS\nCHROMIUM_ENGAGEMENT_HISTORY_PAGINATION=PASS\nCHROMIUM_FOLLOW_CANDIDATES_PAGINATION=PASS")
 if __name__=="__main__":
     main()

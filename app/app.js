@@ -328,17 +328,24 @@
     messages.appendChild(section);messages.scrollTop=messages.scrollHeight;
     await render();
   }
-  async function showFollowCandidates(){
+  async function showFollowCandidates(offset=0,oldPanel=null,saved=null){
     try{
-      const response=await fetch("/discovery/candidates",{credentials:"same-origin"});
-      if(!response.ok)throw new Error("discovery_unavailable");
-      const saved=await response.json();
-      if(!Array.isArray(saved.blogs))throw new Error("discovery_unverified");
+      if(!saved){
+        const response=await fetch("/discovery/candidates?blog_offset="+offset+"&blog_limit=50",{credentials:"same-origin"});
+        if(!response.ok)throw new Error("discovery_unavailable");
+        saved=await response.json();
+        if(saved.verified!==true)throw new Error("discovery_unverified");
+      }
+      if(!Array.isArray(saved.blogs)||!Number.isSafeInteger(saved.total)||saved.total<0||
+         saved.offset!==offset||saved.limit!==50)throw new Error("discovery_unverified");
       const panel=document.createElement("section");
       panel.className="library-panel result-view";
       const title=document.createElement("h3");
       title.textContent="保存済みのブログ候補（フォロー未実施）";
       panel.appendChild(title);
+      const progress=document.createElement("p");
+      progress.textContent="全"+saved.total+"件 / "+(saved.blogs.length?offset+1:0)+"～"+Math.min(offset+saved.blogs.length,saved.total)+"件";
+      panel.appendChild(progress);
       if(!saved.blogs.length){
         const line=document.createElement("p");
         line.textContent="保存済みのブログ候補がありません。まず巡回で探してください。";
@@ -357,7 +364,17 @@
         });
         row.append(label,propose);panel.appendChild(row);
       });
-      messages.appendChild(panel);
+      const pager=document.createElement("div");pager.className="library-controls";
+      const previous=document.createElement("button");previous.type="button";previous.textContent="前へ";
+      previous.disabled=offset===0;
+      previous.addEventListener("click",function(){showFollowCandidates(Math.max(0,offset-50),panel);});
+      const next=document.createElement("button");next.type="button";next.textContent="次へ";
+      next.disabled=offset+saved.blogs.length>=saved.total||!saved.blogs.length;
+      next.addEventListener("click",function(){showFollowCandidates(offset+50,panel);});
+      const close=document.createElement("button");close.type="button";close.textContent="閉じる";
+      close.addEventListener("click",function(){panel.remove();});
+      pager.append(previous,next,close);panel.appendChild(pager);
+      if(oldPanel)oldPanel.replaceWith(panel);else messages.appendChild(panel);
       messages.scrollTop=messages.scrollHeight;
     }catch(error){
       display("フォロー候補を読み込めませんでした。フォロー操作は実行していません。","system");
@@ -809,6 +826,9 @@
         const source=libraryLink(view.item.url);
         if(source){const a=document.createElement("a");a.href=source;a.target="_blank";a.rel="noopener noreferrer";a.textContent="元の投稿を開く";messages.appendChild(a);}
         return;
+      }
+      if(view.kind==="follow_candidates"){
+        showFollowCandidates(0,null,view);return;
       }
       if(view.kind==="media_history"){
         mediaHistoryQuery=view.candidate_id||"";mediaHistory(view.data.offset,null,view.data);return;
