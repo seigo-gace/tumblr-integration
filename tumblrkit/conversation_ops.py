@@ -303,8 +303,11 @@ def _media_candidates(services, payload):
     return result
 
 
-def _media_save(services, payload):
-    result = _need(services, "media").save(payload["candidate_id"], payload["media_index"], rights_confirmed=True)
+def _media_save(services, payload, expected_kind=None):
+    options = {"rights_confirmed": True}
+    if expected_kind is not None:
+        options["expected_kind"] = expected_kind
+    result = _need(services, "media").save(payload["candidate_id"], payload["media_index"], **options)
     if not isinstance(result, dict) or result.get("verified") is not True:
         raise ValueError("media_save_unverified")
     job = result.get("job", result)
@@ -667,8 +670,8 @@ HANDLERS = {
     "library.07": _library_list,
     "library.08": _library_clear,
     "media.01": _media_candidates,
-    "media.02": _media_save,
-    "media.03": _media_save,
+    "media.02": lambda services, payload: _media_save(services, payload, "video"),
+    "media.03": lambda services, payload: _media_save(services, payload, "image"),
     "media.04": _media_list,
     "media.05": _media_save,
     "media.06": _media_list,

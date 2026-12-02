@@ -411,17 +411,19 @@ class MediaSave:
             raise MediaError("MEDIA_FILE_UNSAFE")
         return path
 
-    def save(self,candidate_id,media_index,rights_confirmed=False):
+    def save(self,candidate_id,media_index,rights_confirmed=False,*,expected_kind=None):
         if rights_confirmed is not True:
             raise MediaError("MEDIA_RIGHTS_CONFIRMATION_REQUIRED")
+        if expected_kind not in (None,"image","video"):
+            raise MediaError("MEDIA_KIND_INVALID")
         if not self.lock.acquire(blocking=False):
             raise MediaError("MEDIA_BUSY")
         try:
-            return self._save(candidate_id,media_index)
+            return self._save(candidate_id,media_index,expected_kind=expected_kind)
         finally:
             self.lock.release()
 
-    def _save(self,candidate_id,media_index):
+    def _save(self,candidate_id,media_index,*,expected_kind=None):
         self._directory()
         self._space()
         now=int(time.time())
@@ -429,6 +431,9 @@ class MediaSave:
             try:
                 db.execute("BEGIN IMMEDIATE")
                 post_id,url,post_url,blog,has_direct=self._candidate(db,candidate_id,media_index)
+                selected_kind="image" if has_direct=="image" else "video"
+                if expected_kind is not None and selected_kind!=expected_kind:
+                    raise MediaError("MEDIA_KIND_MISMATCH")
                 previous=db.execute("SELECT id,state,updated_at FROM media_save_jobs WHERE candidate_id=?"
                     " AND media_index=? AND source_url=?",(candidate_id,media_index,url)).fetchone()
                 if previous and previous[1]=="completed":
@@ -439,6 +444,11 @@ class MediaSave:
                             "source_bytes","output_bytes","output_name","source_method","created_at","updated_at")
                     job=dict(zip(fields,match))
                     if job["output_name"] and (self.root / job["output_name"]).is_file():
+                        if expected_kind is not None:
+                            suffix=Path(job["output_name"]).suffix.lower()
+                            allowed={".mp4"} if expected_kind=="video" else {".png",".jpg",".gif",".webp"}
+                            if suffix not in allowed:
+                                raise MediaError("MEDIA_KIND_MISMATCH")
                         db.execute("COMMIT")
                         return {"verified":True,"job":job,"from_cache":True}
                 if previous and previous[1]=="running":

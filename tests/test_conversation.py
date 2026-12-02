@@ -380,17 +380,27 @@ class ConversationTests(unittest.TestCase):
     def test_media_save_requires_confirmed_completed_file_and_handles_cache(self):
         ident = "a" * 32
         checked = []
-        media = SimpleNamespace(save=lambda *args, **kwargs: {
-            "verified": True, "job": {"id": ident, "state": "completed", "output_name": ident + ".mp4"}},
-            file=lambda value: checked.append(value))
+        options = []
+        def save(*args, **kwargs):
+            options.append(kwargs)
+            suffix = ".png" if kwargs.get("expected_kind") == "image" else ".mp4"
+            return {"verified": True, "job": {"id": ident, "state": "completed", "output_name": ident + suffix}}
+        media = SimpleNamespace(save=save, file=lambda value: checked.append(value))
         payload = {"candidate_id": "alpha:100", "media_index": 0, "rights": "承諾"}
         result = perform("media.02", payload, {"media": media})
         self.assertEqual(result["view"]["id"], ident)
         self.assertEqual(checked, [ident])
+        self.assertEqual(options[-1], {"rights_confirmed": True, "expected_kind": "video"})
+        result = perform("media.03", payload, {"media": media})
+        self.assertEqual(options[-1], {"rights_confirmed": True, "expected_kind": "image"})
+        self.assertTrue(result["view"]["output_name"].endswith(".png"))
+        result = perform("media.05", payload, {"media": media})
+        self.assertEqual(options[-1], {"rights_confirmed": True})
+        self.assertEqual(checked, [ident, ident, ident])
         media.save = lambda *args, **kwargs: {"verified": False, "state": "completed", "job_id": ident}
         with self.assertRaises(ValueError):
             perform("media.02", payload, {"media": media})
-        self.assertEqual(checked, [ident])
+        self.assertEqual(checked, [ident, ident, ident])
 
     def test_conversation_compare_preserves_values_and_multiple_views(self):
         metrics = {"verified": True, "current": {"new_candidates": 7, "verified_engagements": 2},

@@ -130,6 +130,23 @@ class MediaSaveTests(unittest.TestCase):
                 with self.assertRaises(MediaError):
                     self.worker.list(offset=offset,limit=limit)
 
+    def test_typed_save_rejects_mixed_candidate_before_any_download_or_job(self):
+        from tumblrkit.conversation_ops import perform
+        base={"candidate_id":"source:123","rights":"承諾"}
+        for action,index in (("media.02",1),("media.03",0)):
+            with self.subTest(action=action):
+                with self.assertRaisesRegex(MediaError,"MEDIA_KIND_MISMATCH"):
+                    perform(action,dict(base,media_index=index),{"media":self.worker})
+        self.assertEqual(self.downloader.calls,[])
+        self.assertEqual(self.transcoder.calls,0)
+        self.assertEqual(self.worker.list()["total"],0)
+        result=perform("media.02",dict(base,media_index=0),{"media":self.worker})
+        self.assertTrue(result["view"]["output_name"].endswith(".mp4"))
+        with self.assertRaisesRegex(MediaError,"MEDIA_KIND_MISMATCH"):
+            perform("media.03",dict(base,media_index=0),{"media":self.worker})
+        self.assertEqual(len(self.downloader.calls),2)
+        self.assertEqual(self.worker.list()["total"],1)
+
     def test_saved_mp4_and_source_attribution_private(self):
         with self.assertRaisesRegex(MediaError,"MEDIA_RIGHTS_CONFIRMATION_REQUIRED"):
             self.worker.save("source:123",0)
