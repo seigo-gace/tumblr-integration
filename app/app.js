@@ -1099,6 +1099,12 @@
         });
       if(pager.children.length)section.appendChild(pager);
     }
+    if(view.action==="engagement.06"){
+      const history=document.createElement("button");
+      history.type="button";history.textContent="交流履歴の全件・操作詳細";
+      history.addEventListener("click",function(){showEngagementHistory(0,section);});
+      section.appendChild(history);
+    }
     if(view.action==="tumblr.discover"&&
        Number.isInteger(view.stored_total)&&Number.isInteger(view.stored_offset)){
       const progress=document.createElement("p");
@@ -1189,13 +1195,16 @@
         const row=document.createElement("div");row.className="library-controls";
         const label=document.createElement("span");
         label.textContent=entry.action+" / "+entry.target+" / "+entry.state+
-          (entry.undone===true?" / 取り消し済み":"");
+          (entry.undone===true?" / 取り消し済み":
+           entry.undo_state==="sent"?" / 取消送信済み・未確認":
+           entry.undo_state==="reserved"?" / 取消結果不明・再送不可":"");
         row.appendChild(label);
-        if(entry.state==="verified"&&entry.undone!==true){
+        if(entry.state==="verified"&&entry.undone!==true&&entry.undo_state!=="reserved"){
           const undo=document.createElement("button");
-          undo.type="button";undo.textContent="操作を取り消す";
+          const reconcile=entry.undo_state==="sent";
+          undo.type="button";undo.textContent=reconcile?"取り消し結果を確認":"操作を取り消す";
           undo.addEventListener("click",async function(){
-            if(!window.confirm("確認済みのこの操作を公式APIで1件取り消しますか？"))return;
+            if(!window.confirm(reconcile?"取消結果を公式APIで読み取りますか？ 再送しません。":"確認済みのこの操作を公式APIで1件取り消しますか？"))return;
             undo.disabled=true;
             try{
               const response=await fetch("/catalog-operations",{

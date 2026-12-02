@@ -370,6 +370,7 @@ def _engagement_history(services, payload):
         rows.append({"name": item["target"], "type": actions.get(item["action"], item["action"]),
                      "status": status, "date": _observed_date(item["updated_at"])})
     view = _records_view("交流履歴", ["name", "type", "status", "date"], rows)
+    view["action"] = "engagement.06"
     view["total"] = history["total"]
     view["truncated"] = len(rows) < history["total"]
     text = "保存済みの交流履歴です。全 " + str(history["total"]) + "件（表示 " + str(len(rows)) + "件）。新しい外部操作はしていません。"

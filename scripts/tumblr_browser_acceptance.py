@@ -1,11 +1,15 @@
 """Actual Chromium against an isolated built release and real local HTTP/SQLite."""
 import os
 import tempfile
+import sqlite3
 from pathlib import Path
 from unittest.mock import patch
 from playwright.sync_api import sync_playwright, expect
 from tumblrkit.appserve import AppServer, build_release
 from tumblrkit.assistant import Assistant
+from tumblrkit.bridge import Bridge
+from tumblrkit.discovery_store import DiscoveryStore
+from tumblrkit.engagement_runtime import EngagementAdapter, RECEIPTS, UNDOS
 
 def main():
     with tempfile.TemporaryDirectory() as work:
@@ -16,7 +20,19 @@ def main():
         with patch.dict(os.environ, {"HOME":str(home), "PLAYWRIGHT_BROWSERS_PATH":os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(Path.home()/".cache/ms-playwright")}):
             release=build_release(Path("app"),root/"dist",os.environ.get("GITHUB_SHA","a"*40))
             token="isolated-browser-test-only"
-            with AppServer(release,token,assistant=Assistant(providers=[])) as server:
+            store=DiscoveryStore(home/".config"/"tgtumbler"/"tumblr-oauth"/"discovery.sqlite3")
+            def no_provider():
+                raise AssertionError("browser history must not call provider")
+            adapter=EngagementAdapter("owner",store,no_provider,None,None)
+            adapter.history()
+            with sqlite3.connect(store.path) as db:
+                db.executemany("INSERT INTO engagement_receipts(action,target,state,provider_post_id,updated_at) VALUES(?,?,?,?,?)",
+                    [("engagement.like","source:"+str(i),"verified",str(i),i) for i in range(1,103)])
+                db.execute("INSERT INTO engagement_undos(action,target,state,updated_at) VALUES(?,?,?,?)",
+                           ("engagement.like","source:102","sent",103))
+                db.execute("INSERT INTO engagement_undos(action,target,state,updated_at) VALUES(?,?,?,?)",
+                           ("engagement.like","source:101","reserved",103))
+            with AppServer(release,token,assistant=Assistant(bridge=Bridge({"engagement":adapter}),providers=[])) as server:
                 base=f"http://127.0.0.1:{server.port}"
                 with sync_playwright() as pw:
                     browser=pw.chromium.launch()
@@ -45,8 +61,23 @@ def main():
                     expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","true")
                     page.locator("#clear-goals").click()
                     expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","false")
+                    page.locator("#instruction").fill("交流履歴を見る")
+                    page.locator("#send").click()
+                    expect(page.get_by_role("heading",name="交流履歴",exact=True)).to_be_visible()
+                    expect(page.get_by_role("button",name="交流履歴の全件・操作詳細")).to_be_visible()
+                    page.get_by_role("button",name="交流履歴の全件・操作詳細").click()
+                    history=page.locator(".result-view").filter(has=page.get_by_role("heading",name="交流履歴（保存済みの操作記録）"))
+                    expect(history).to_contain_text("取消送信済み・未確認")
+                    expect(history).to_contain_text("取消結果不明・再送不可")
+                    expect(history.get_by_role("button",name="取り消し結果を確認")).to_have_count(1)
+                    expect(history.get_by_role("button",name="次へ")).to_be_enabled()
+                    history.get_by_role("button",name="次へ").click()
+                    expect(history).to_contain_text("source:52")
+                    history.get_by_role("button",name="次へ").click()
+                    expect(history).to_contain_text("source:1")
+                    expect(history.get_by_role("button",name="次へ")).to_be_disabled()
                     assert not errors, errors
                     browser.close()
-    print("CHROMIUM_LOGIN_DRAFT_PREVIEW_LIBRARY_GOALS=PASS")
+    print("CHROMIUM_LOGIN_DRAFT_PREVIEW_LIBRARY_GOALS=PASS\nCHROMIUM_ENGAGEMENT_HISTORY_PAGINATION=PASS")
 if __name__=="__main__":
     main()

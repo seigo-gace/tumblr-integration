@@ -37,7 +37,7 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 | `engagement.03` | リブログする | Bridge `engagement.reblog` | Bridge adapter contract only |
 | `engagement.04` | フォロー候補を見る | UI `follow_candidates`, existing saved `/discovery/candidates`; follow requires separate existing Bridge confirmation | Source only; provider result unverified |
 | `engagement.05` | フォローする | Bridge `engagement.follow` | Bridge adapter contract only |
-| `engagement.06` | 交流履歴を見る | UI `engagement_history` | Conversation displays owner-private receipt rows, confirmed/unconfirmed undo state, and exact total versus bounded page; Source, runtime unverified |
+| `engagement.06` | 交流履歴を見る | UI `engagement_history` | Conversation displays owner-private receipt rows and exact total; existing paginated history reachable from result, distinguishes confirmed/sent/reserved undo and readback-only reconciliation; Source, runtime unverified |
 | `engagement.07` | 操作を取り消す | UI `engagement_history`, owner `POST /catalog-operations` | Source only; verified like/reblog/follow undo; runtime verification pending |
 | `publisher.01` | 投稿文をゼロから作る | UI `drafts`, existing `POST /drafts` and owner compose | Existing store + explicit AI composition route; live provider acceptance pending |
 | `publisher.02` | 元文を手直しする | UI `drafts`, existing `PUT /drafts` | Source only; runtime verification pending |
