@@ -6,7 +6,7 @@ on:
     paths: ['.github/workflows/ai-provider-probe.yml']
 jobs:
   openrouter-free:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-free-authoring-once]')
+    if: github.event_name == 'workflow_dispatch' || (contains(github.event.head_commit.message, '[verify-free-authoring-once]') || contains(github.event.head_commit.message, '[verify-free-routing-once]'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -14,14 +14,19 @@ jobs:
       TUMBLR_AI_ROUTING_MODE: free_router
       TUMBLR_OPENROUTER_MODEL: openrouter/free
       TUMBLR_OPENROUTER_API_KEY: ${{ secrets.TUMBLR_OPENROUTER_API_KEY }}
-      TUMBLR_AI_QUOTA_DB: /tmp/ai-quota.sqlite3
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: |
+          install -d -m 700 "$RUNNER_TEMP/tumblr-ai-probe"
+          printf 'TUMBLR_AI_QUOTA_DB=%s\n' "$RUNNER_TEMP/tumblr-ai-probe/quota.sqlite3" >> "$GITHUB_ENV"
       - run: PYTHONPATH=. python -m unittest tests.test_ai_probe -v
-      - run: PYTHONPATH=. python scripts/tumblr_ai_authoring_probe.py
+      - if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-free-authoring-once]')
+        run: PYTHONPATH=. python scripts/tumblr_ai_authoring_probe.py
+      - if: contains(github.event.head_commit.message, '[verify-free-routing-once]')
+        run: PYTHONPATH=. python scripts/tumblr_ai_authoring_probe.py --routing
   groq-gemini:
     if: github.event_name == 'workflow_dispatch'
     needs: openrouter-free
@@ -32,10 +37,12 @@ jobs:
       TUMBLR_AI_ROUTING_MODE: legacy_split
       TUMBLR_GEMINI_API_KEY: ${{ secrets.TUMBLR_GEMINI_API_KEY }}
       TUMBLR_GROQ_API_KEY: ${{ secrets.TUMBLR_GROQ_API_KEY }}
-      TUMBLR_AI_QUOTA_DB: /tmp/ai-quota.sqlite3
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: |
+          install -d -m 700 "$RUNNER_TEMP/tumblr-ai-probe"
+          printf 'TUMBLR_AI_QUOTA_DB=%s\n' "$RUNNER_TEMP/tumblr-ai-probe/quota.sqlite3" >> "$GITHUB_ENV"
       - run: PYTHONPATH=. python scripts/tumblr_ai_probe.py

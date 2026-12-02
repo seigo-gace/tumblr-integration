@@ -94,20 +94,26 @@ def run(env, transport=None, sleep=time.sleep):
 
 
 def _private_quota(path):
-    parent = os.path.dirname(path)
-    if parent and not os.path.isdir(parent):
-        return False
-    flags = os.O_CREAT | os.O_RDWR
-    if not os.path.exists(path):
-        flags |= os.O_EXCL
+    # Explicit probe setup only. Match the production quota file boundary:
+    # no symlink, no permission repair of existing files, no shared directory.
+    from pathlib import Path
+    candidate = Path(path)
     try:
-        fd = os.open(path, flags, 0o600)
-    except OSError:
-        return False
-    os.close(fd)
-    try:
-        os.chmod(path, 0o600)
-        return stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        if not candidate.is_absolute() or candidate.parent.is_symlink():
+            return False
+        directory = candidate.parent.stat()
+        if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid()
+                or directory.st_mode & 0o077):
+            return False
+        try:
+            fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(fd)
+        info = candidate.lstat()
+        return (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) == 0o600)
     except OSError:
         return False
 

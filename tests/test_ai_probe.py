@@ -85,6 +85,29 @@ class ProbeTests(unittest.TestCase):
         self.assertNotIn("provider=groq", output)
         self.assertEqual(transport.urls, ["https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"])
 
+    def test_private_probe_quota_never_follows_links_or_fixes_unsafe_existing_files(self):
+        from scripts.tumblr_ai_probe import _private_quota
+        path=Path(self.db)
+        path.touch(mode=0o600)
+        self.assertTrue(_private_quota(self.db))
+        path.chmod(0o644)
+        self.assertFalse(_private_quota(self.db))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o644)
+        target=path.with_name("another.sqlite3")
+        path.rename(target)
+        path.symlink_to(target)
+        self.assertFalse(_private_quota(self.db))
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode),0o644)
+
+    def test_natural_language_routing_probe_exercises_actual_local_adapter(self):
+        from scripts.tumblr_ai_authoring_probe import verify_operation_selection
+        from tumblrkit.assistant import ScriptedProvider
+        provider=ScriptedProvider("openrouter",{"action":"analytics.01","target":"","fields":{}},paid=False)
+        self.assertTrue(verify_operation_selection(provider))
+        self.assertEqual(len(provider.prompts),1)
+        wrong=ScriptedProvider("openrouter",{"action":"analytics.02","target":"","fields":{}},paid=False)
+        self.assertFalse(verify_operation_selection(wrong))
+
     def test_gemini_answer_skips_a_leading_thought(self):
         from tumblrkit.assistant import _provider_text
         text = _provider_text("gemini", {"candidates": [{"content": {"parts": [
