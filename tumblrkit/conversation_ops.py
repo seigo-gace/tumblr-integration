@@ -161,12 +161,16 @@ def _catalog_summary(action, result):
 def _account_view(services, payload, kind):
     status = _need(services, "account").status()
     connected = status.get("connected") is True
+    configured = status.get("configured")
     if kind == "permission":
-        text = "投稿権限: " + ("あります。" if status.get("can_publish") is True else "ありません。")
+        text = "保存済み投稿権限: " + ("承諾あり。" if status.get("can_publish") is True else "未確認／未承諾。")
     else:
-        text = "Tumblr接続: " + ("接続済みです。" if connected else "未接続です。")
-    text += "リモートの解除はしていません。"
-    return _done(text, connected=connected)
+        text = "Tumblr認可情報: " + ("保存済み。" if connected else "未連携。")
+    if kind == "settings":
+        text += " OAuthクライアント設定: " + ("確認済み。" if configured is True else
+            "不足または無効。" if configured is False else "未確認。")
+    text += " 公式APIの現在の接続・権限は未検証です。"
+    return _done(text, connected=connected, configured=configured, provider_verified=False)
 
 
 def _account_start(services, payload):

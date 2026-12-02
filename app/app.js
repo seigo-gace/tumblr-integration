@@ -47,13 +47,14 @@
       if(!response.ok)throw new Error("status_unavailable");
       const result=await response.json();
       if(result.connected!==true){
-        display("Tumblrの設定：アカウントは未連携です。保存済み認可は利用できません。","system");
+        display("Tumblrの設定：アカウントは未連携です。OAuthクライアント設定："+(result.configured===true?"確認済み":result.configured===false?"不足または無効":"未確認"),"system");
         return;
       }
       const expiry=Number(result.expires_at);
       const expiryText=Number.isFinite(expiry)&&expiry>0
         ?new Date(expiry*1000).toLocaleString("ja-JP"):"期限情報なし";
       display("Tumblr設定（保存済み認可情報のみ）\n"+
+        "OAuthクライアント設定："+(result.configured===true?"確認済み":result.configured===false?"不足または無効":"未確認")+"\n"+
         "対象ブログ："+String(result.blog||"未確認")+"\n"+
         "投稿権限："+(result.can_publish===true?"保存済み":"未確認／未承諾")+"\n"+
         "保存済み期限："+expiryText+"\n"+

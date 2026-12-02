@@ -226,14 +226,24 @@ class OwnerOAuth:
                 "tumblr_remote_revocation":"not_performed"}
 
     def status(self):
+        # Local configuration and stored authorization are independent evidence.
+        # Do not call or refresh the provider from a status request.
+        try:
+            read_owner_client_credentials(self.store.folder)
+            configured = True
+        except (ValueError, OSError, UnicodeError):
+            configured = False
         record = self.store.read()
+        result = {"configured": configured, "connected": False,
+                  "provider_verified": False, "can_publish": False}
         if record is None:
-            return {"connected": False}
+            return result
         selected = record.get("blog")
         owned = bool(selected and (self.blog is None or selected == self.blog))
-        return {"connected": owned, "blog": selected if owned else None,
-                "expires_at": record.get("expires_at", 0),
-                "can_publish": owned and "write" in record.get("scopes", [])}
+        result.update(connected=owned, blog=selected if owned else None,
+                      expires_at=record.get("expires_at", 0),
+                      can_publish=owned and "write" in record.get("scopes", []))
+        return result
 
     def publish_access_token(self):
         # Tokens saved before owner reauthorization never receive write access.

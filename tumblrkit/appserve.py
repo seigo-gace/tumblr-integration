@@ -710,7 +710,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 result = self.server.owner_oauth.status() if self.server.owner_oauth else {"connected": False, "configured": False}
             except (ValueError, OSError, TypeError):
-                result = {"connected": False}
+                result = {"connected": False, "configured": None, "provider_verified": False}
             self._json(200, result)
             return
         if parts.path.startswith("/attachments/"):

@@ -51,6 +51,23 @@ class OwnerAccountTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             register_owner_blog(self.root, "private-personal")
 
+    def test_status_distinguishes_local_configuration_and_saved_grant(self):
+        before = self.oauth.status()
+        self.assertTrue(before["configured"])
+        self.assertFalse(before["connected"])
+        self.assertFalse(before["provider_verified"])
+        state = parse_qs(urlsplit(self.oauth.start()).query)["state"][0]
+        self.oauth.callback("state=" + state + "&code=valid-code")
+        calls = (len(self.transport.posts), len(self.transport.reads))
+        self.assertTrue(self.oauth.status()["can_publish"])
+        (self.root / "client-secret").unlink()
+        after = self.oauth.status()
+        self.assertTrue(after["connected"])
+        self.assertFalse(after["configured"])
+        self.assertFalse(after["provider_verified"])
+        self.assertEqual(calls, (len(self.transport.posts), len(self.transport.reads)))
+        self.assertNotIn("token", json.dumps(after))
+
     def test_first_authorization_discovers_primary_blog(self):
         oauth = OwnerOAuth(self.root, None, self.transport)
         state = parse_qs(urlsplit(oauth.start()).query)["state"][0]
