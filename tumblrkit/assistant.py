@@ -134,12 +134,27 @@ class DurableFreeQuota:
         if not self.enabled or not self.path:
             raise ProviderError("ai_disabled")
         import sqlite3
+        import stat
         import time
+        from pathlib import Path
+        from contextlib import closing
 
         now = int(time.time())
         day = now // 86400
         try:
-            with sqlite3.connect(self.path, timeout=3, isolation_level=None) as db:
+            path = Path(self.path)
+            # Release preflight is not a lifetime guarantee. Never recreate a
+            # deleted quota ledger or follow a substituted file at runtime.
+            if not path.is_absolute() or path.is_symlink() or path.parent.is_symlink():
+                raise OSError("quota_path_invalid")
+            info = path.stat()
+            folder = path.parent.stat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or not stat.S_ISDIR(folder.st_mode)
+                    or folder.st_uid != os.getuid() or folder.st_mode & 0o077):
+                raise OSError("quota_path_invalid")
+            with closing(sqlite3.connect(path.as_uri()+"?mode=rw", uri=True,
+                                         timeout=3, isolation_level=None)) as db:
                 db.execute("PRAGMA busy_timeout=3000")
                 db.execute("BEGIN IMMEDIATE")
                 db.execute(

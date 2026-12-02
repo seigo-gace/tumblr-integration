@@ -170,6 +170,20 @@ def _response(value):
         raise ValueError("campaign_tumblr_response_unverified")
     return value["response"]
 
+def _read_primary(transport,token):
+    identity=_response(transport.get("/v2/user/info",token)).get("user")
+    blogs=identity.get("blogs") if isinstance(identity,dict) else None
+    primary=[x for x in blogs if isinstance(x,dict) and x.get("primary") is True] if isinstance(blogs,list) else []
+    if len(primary)!=1 or not isinstance(primary[0].get("uuid"),str) or not UUID.fullmatch(primary[0]["uuid"]):
+        raise ValueError("campaign_tumblr_identity_unverified")
+    return primary[0]
+
+def read_tumblr_subject(transport,token):
+    """Result/claim authentication after admission needs identity, not a new follow."""
+    if isinstance(transport,OfficialTransport):
+        transport.budget.reserve(1)
+    return _read_primary(transport,token)["uuid"]
+
 def read_tumblr_identity(transport,token,owner_blog,clock=time.time):
     """Official authenticated primary blog UUID and documented follow duration.
     The username/UUID are never accepted from a form. An absent optional duration
@@ -178,11 +192,7 @@ def read_tumblr_identity(transport,token,owner_blog,clock=time.time):
     owner=normalize_blog(owner_blog)
     if isinstance(transport,OfficialTransport):
         transport.budget.reserve(2)
-    identity=_response(transport.get("/v2/user/info",token)).get("user")
-    blogs=identity.get("blogs") if isinstance(identity,dict) else None
-    primary=[x for x in blogs if isinstance(x,dict) and x.get("primary") is True] if isinstance(blogs,list) else []
-    if len(primary)!=1 or not isinstance(primary[0].get("uuid"),str) or not UUID.fullmatch(primary[0]["uuid"]):
-        raise ValueError("campaign_tumblr_identity_unverified")
+    primary=[_read_primary(transport,token)]
     # Request start time gives a conservative lower bound on follow time.
     began=int(clock())
     result=_response(transport.get("/v2/blog/"+owner+".tumblr.com/info?"+

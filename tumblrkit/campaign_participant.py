@@ -174,11 +174,20 @@ def callback_if_participant(handler,query):
             campaign=session[1];allocation=c.terms(db,campaign)
             if not allocation or reader.blog!=allocation["owner_blog"]:raise ValueError("campaign_tumblr_owner_changed")
             tokens=owner._client().exchange(query,states[0])
-            evidence=c.read_tumblr_identity(reader.transport,tokens.access_token,allocation["owner_blog"])
-            # Tokens are never persisted or copied to owner state.
-            subject=evidence["subject"];now=int(time.time())
+            # Once admission ends, existing participants only prove identity.
+            # No requalification, follow-duration dependency or extra API call
+            # for viewing a previously recorded result / claiming a prize.
             current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
-            if current and current[0]=="open" and now<current[1]:
+            evidence=None
+            if current and current[0]=="open" and int(time.time())<current[1]:
+                evidence=c.read_tumblr_identity(reader.transport,tokens.access_token,allocation["owner_blog"])
+                subject=evidence["subject"]
+            else:
+                subject=c.read_tumblr_subject(reader.transport,tokens.access_token)
+            # Tokens are never persisted or copied to owner state.
+            now=int(time.time())
+            current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+            if evidence is not None and current and current[0]=="open" and now<current[1]:
                 reverse=db.execute("SELECT token_digest FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
                 result=c.record_tumblr(db,campaign,evidence,now,reverse_key=reverse[0] if reverse else None)
                 if reverse and not result["qualified"]:

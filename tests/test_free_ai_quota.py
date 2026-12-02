@@ -12,6 +12,7 @@ class DurableFreeQuotaTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.db = str(Path(temp.name) / "quota.sqlite3")
+        Path(self.db).touch(mode=0o600)
 
     def quota(self, enabled=True, path=True):
         return DurableFreeQuota({
@@ -70,6 +71,24 @@ class DurableFreeQuotaTests(unittest.TestCase):
             "TUMBLR_AI_QUOTA_DB": self.db + "/missing.sqlite3",
         })
         self.assert_code(lambda: gate.reserve("groq"), "quota_unavailable")
+
+    def test_removed_quota_never_silently_resets_usage(self):
+        with patch("time.time", return_value=86400 * 100 + 10):
+            self.quota().reserve("openrouter")
+        Path(self.db).unlink()
+        self.assert_code(lambda: self.quota().reserve("openrouter"), "quota_unavailable")
+        self.assertFalse(Path(self.db).exists())
+
+    def test_symlink_and_nonprivate_quota_are_rejected(self):
+        path = Path(self.db)
+        path.chmod(0o644)
+        self.assert_code(lambda: self.quota().reserve("openrouter"), "quota_unavailable")
+        path.chmod(0o600)
+        target = path.with_name("other.sqlite3")
+        path.rename(target)
+        path.symlink_to(target)
+        self.assert_code(lambda: self.quota().reserve("openrouter"), "quota_unavailable")
+        self.assertEqual(target.stat().st_size, 0)
 
     def test_all_three_live_providers_share_the_same_durable_quota(self):
         from tumblrkit.assistant import providers_from_env

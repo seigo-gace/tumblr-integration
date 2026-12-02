@@ -291,6 +291,20 @@ class ParticipantHttpTests(unittest.TestCase):
                     contest=CampaignContest(db,clock=lambda:now+61)
                     self.assertEqual(len(contest.draw("multi").winners),1)
                 self.assertIn("当選",req("GET","/participate?link="+link,cookie=cookie)[1])
+                # The returning winner may no longer follow the blog. After
+                # the draw, authenticate the same saved identity without
+                # querying the follow-duration endpoint or granting a new entry.
+                provider.followed=False
+                provider.duration=None
+                provider.calls.clear()
+                status,_,headers=req("POST","/participate/start",{"link":link,"consent":"yes"})
+                self.assertEqual(status,303)
+                cookie=headers["Set-Cookie"].split(";",1)[0]
+                self.assertEqual(req("GET",query,cookie=cookie)[0],303)
+                self.assertEqual(provider.calls,[("/v2/user/info","participant-test-token")])
+                self.assertIn("当選",req("GET","/participate?link="+link,cookie=cookie)[1])
+                provider.followed=True
+                provider.duration=2
                 fields={"link":link,"recipient":"Test Recipient","postal_code":"000-0000","address":"Example","consent":"yes"}
                 self.assertEqual(req("POST","/participate/claim",fields)[0],400)
                 self.assertEqual(req("POST","/participate/claim",fields,cookie=cookie)[0],200)
