@@ -36,10 +36,15 @@ class ProviderFixture:
             "name":"owner","followed":True,"duration_following_blog":1}}}
 
 class OAuthFixture:
+    def __init__(self,base):
+        self.base=base
     def begin(self, scopes):
         assert scopes == ("basic",)
         state=secrets.token_urlsafe(32)
-        return AuthorizationStart("https://www.tumblr.com/oauth2/authorize?state="+state,state)
+        # Simulate the provider's final redirect on loopback. The real OAuth
+        # authorization URL is covered by the existing HTTP contract test.
+        # The browser never navigates to an external host in this fixture.
+        return AuthorizationStart(self.base+"/oauth/callback?state="+state+"&code=isolated",state)
     def exchange(self, query, state):
         assert parse_qs(query)=={"state":[state],"code":["isolated"]}
         return SimpleNamespace(access_token="isolated-participant-token")
@@ -89,8 +94,8 @@ def main():
             reader=SimpleNamespace(blog="owner",transport=provider,publisher=None)
             assistant=Assistant(bridge=Bridge({"tumblr":reader,"telegram":gate}),providers=[])
             with AppServer(release,"isolated-browser-test-only",assistant=assistant) as server:
-                server.httpd.owner_oauth=SimpleNamespace(_client=lambda:OAuthFixture(),callback=lambda query:None)
                 base="http://127.0.0.1:"+str(server.port)
+                server.httpd.owner_oauth=SimpleNamespace(_client=lambda:OAuthFixture(base),callback=lambda query:None)
                 dbpath=str(server.httpd.draft_store.path)
                 now=int(time.time())
                 with closing(connect(dbpath)) as db:
@@ -112,17 +117,13 @@ def main():
                         sync._admit((link,1,user,"100",None,name),moment)
                         assert db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone()==("verified",)
                 with sync_playwright() as pw:
-                    browser=pw.chromium.launch()
+                    browser=pw.chromium.launch(args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
                     def context():
                         ctx=browser.new_context()
                         def route(req):
                             url=req.request.url
                             if url.startswith(base+"/"):
                                 req.continue_()
-                            elif url.startswith("https://www.tumblr.com/oauth2/authorize?"):
-                                state=parse_qs(urlsplit(url).query)["state"][0]
-                                # Isolated provider navigation, not a live authorization.
-                                req.fulfill(status=303,headers={"Location":base+"/oauth/callback?state="+state+"&code=isolated"})
                             else:
                                 req.abort()
                         ctx.route("**/*",route)
