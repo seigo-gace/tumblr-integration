@@ -45,6 +45,8 @@ class PublisherMediaAcceptance(unittest.TestCase):
             self.assertEqual(remote.calls,[])
             execute(self,server,"publisher.07",draft_id=ident)
             self.assertEqual(remote.text,"art revised")
+            initial=execute(self,server,"publisher.12",target=ident)
+            self.assertEqual(initial["view"]["rows"][0]["status"],"published")
             execute(self,server,"publisher.01",text="edited fixture")
             revision=next(x["id"] for x in drafts.list() if x["text"]=="edited fixture")
             # Invalid natural-language edit must return a structured error,
@@ -54,9 +56,18 @@ class PublisherMediaAcceptance(unittest.TestCase):
             self.assertEqual(remote.text,"art revised")
             execute(self,server,"publisher.10",target=ident+":"+revision)
             self.assertEqual(remote.text,"edited fixture")
-            execute(self,server,"publisher.12",target=ident)
+            edited=execute(self,server,"publisher.12",target=ident)
+            self.assertEqual(edited["view"]["rows"][0]["status"],"edited")
+            self.assertEqual(edited["view"]["rows"][0]["title"],"edited fixture")
+            remote.remote_change=True
+            mismatch=operation(server,"publisher.12",target=ident)
+            self.assertEqual(mismatch["state"],"failed")
+            remote.remote_change=False
             execute(self,server,"publisher.11",target=ident)
             self.assertTrue(remote.deleted)
+            deleted=execute(self,server,"publisher.12",target=ident)
+            self.assertEqual(deleted["view"]["rows"][0]["status"],"deleted")
+            self.assertEqual(deleted["view"]["rows"][0]["url"],"")
             self.assertEqual([x[0] for x in remote.calls].count("create"),1)
             self.assertEqual([x[0] for x in remote.calls].count("edit"),1)
             self.assertEqual([x[0] for x in remote.calls].count("delete"),1)

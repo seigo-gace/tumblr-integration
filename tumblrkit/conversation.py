@@ -325,6 +325,13 @@ def operation_names():
     return ",".join(item.action_id + ":" + item.name for item in CATALOG)
 
 
+def operation_field_schema():
+    """Use the existing catalog inputs, not a separate AI-only registry."""
+    labels={key:label for label,key in LABELS}
+    return ";".join(action+"("+",".join(key+"="+labels.get(key,key) for key in fields)+")"
+                    for action,fields in FIELDS.items())
+
+
 _GOAL_ORDER = ("巡回", "投稿", "キャンペーン", "紹介", "集計", "メディア")
 _GOAL_START = {
     "投稿": "publisher.01",

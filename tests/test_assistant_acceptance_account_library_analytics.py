@@ -82,3 +82,38 @@ class AccountLibraryAnalyticsAcceptance(unittest.TestCase):
             status,raw,_=fetch("http://127.0.0.1:"+str(server.port)+"/analytics/report?period=week",TOKEN)
             self.assertEqual(status,200)
             self.assertGreater(len(raw),20)
+
+    def test_six_goal_shortcuts_reach_real_operations_and_clear(self):
+        from contextlib import closing
+        from tumblrkit.core import connect,create_campaign
+        from tumblrkit.campaign_runtime import CampaignContest
+        import time
+        class Read:
+            def get(self,path,bearer):
+                assert "/followers?" in path
+                return {"meta":{"status":200},"response":{"total_users":1,"users":[{"name":"source","url":"https://source.tumblr.com"}]}}
+        with app() as (server,root,oauth):
+            server.assistant.bridge.adapters["tumblr"]=TumblrReadAdapter("owner",oauth/"token",transport=Read(),token_provider=lambda:"fixture-token")
+            store=server.httpd.discovery_store
+            candidate(store,media=[{"type":"image","url":"https://64.media.tumblr.com/a.png"}])
+            with closing(connect(str(server.httpd.draft_store.path))) as db:
+                CampaignContest(db).create("shortcut-campaign","検証",deadline=int(time.time())+3600,winners=1)
+                create_campaign(db,"shortcut-referral","検証",{})
+            for goal,answer,action in (("巡回","フォロワー","tumblr.discover"),
+                ("投稿","ショートカット下書き","publisher.01"),
+                ("キャンペーン","shortcut-campaign","campaign.04"),
+                ("紹介","shortcut-referral","referral.08"),
+                ("集計",None,"analytics.get_summary"),("メディア",None,"media.01")):
+                first=request(server,goals=[goal])
+                if answer is not None:
+                    self.assertEqual(first["state"],"input_required",(goal,first))
+                    first=request(server,message=answer,request_id=first["request_id"])
+                self.assertEqual(first["state"],"completed",(goal,first))
+                self.assertEqual(first["action"],action)
+            self.assertEqual(server.httpd.draft_store.list()[0]["text"],"ショートカット下書き")
+            self.assertEqual(store.count_blogs("followers:followers"),1)
+            pending=request(server,goals=["投稿"])
+            self.assertEqual(pending["state"],"input_required")
+            aborted=request(server,abort=True,request_id=pending["request_id"])
+            self.assertEqual(aborted["state"],"aborted")
+            self.assertEqual(len(server.httpd.draft_store.list()),1)

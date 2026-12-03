@@ -275,6 +275,40 @@ class PublishedPostLifecycle:
                          "https://"+self.publisher.blog+".tumblr.com/post/"+post_id)}],
         }
 
+    def result(self,source):
+        """Read the current approved publication result, never send a write.
+
+        Pending mutations take priority; a known pending creation is reconciled
+        by its existing provider ID. Previously verified edits/deletes must
+        still match a fresh provider read before reporting current state.
+        """
+        if not isinstance(source,str) or not HEX32.fullmatch(source):
+            raise ValueError("tumblr_post_target_invalid")
+        with closing(self.drafts._connect()) as db:
+            self._schema(db)
+            original=db.execute("SELECT state,post_id FROM tumblr_publish_receipts WHERE draft_id=?",(source,)).fetchone()
+            pending=db.execute("SELECT 1 FROM tumblr_post_mutations WHERE source_draft_id=? AND state IN ('reserved','sent')",(source,)).fetchone()
+            last=db.execute("SELECT action,post_id FROM tumblr_post_mutations WHERE source_draft_id=? AND state='verified' ORDER BY rowid DESC LIMIT 1",(source,)).fetchone()
+            if not original:raise ValueError("tumblr_post_reconcile_missing")
+            state,post_id=original
+            if state=="verified" and not pending and (not last or last[0]!="delete"):
+                exact,current,_,_,_=self._db_snapshot(db,source)
+                if exact!=post_id:raise ValueError("tumblr_post_identity_conflict")
+        if pending:return self.reconcile(source)
+        if state!="verified":return self.publisher.reconcile_published_draft(source)
+        if not isinstance(post_id,str) or not POST_ID.fullmatch(post_id) or (last and last[1]!=post_id):
+            raise ValueError("tumblr_post_identity_conflict")
+        self.publisher.budget.reserve(1)
+        bearer=self.publisher.token_provider()
+        if last and last[0]=="delete":
+            self._verify_deleted(post_id,bearer)
+            return self._result("delete",post_id,None)
+        post=self._verify_text(post_id,current,bearer,source)
+        result=self._result("edit",post_id,current)
+        result["rows"][0]["status"]="edited" if last else "published"
+        result["rows"][0]["date"]=str(post.get("date") or "")[:50]
+        return result
+
     def reconcile(self,source):
         """Read-only reconciliation of a previously uncertain edit/delete.
 

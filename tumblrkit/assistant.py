@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 from tumblrkit.bridge import ALLOWED, CONFIRM, Bridge, ActionRequest
 from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
-    everyday, extract, find_actions, ingest, operation_names, pick_waiting,
+    everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting,
     registered_patrol, step,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
@@ -579,7 +579,21 @@ class Assistant:
                 if key in OPERATION_FIELDS[action] and isinstance(value, (str, int))
                 and not isinstance(value, bool)
             }
+            # Saving rights may only come from the owner, never an inferred
+            # value supplied by a language model.
+            if action in ("media.02","media.03","media.05"):
+                rights=extract(cleaned).get("rights")
+                self.dialog["fields"].pop("rights",None)
+                if rights=="承諾":self.dialog["fields"]["rights"]=rights
+            decision=step(self.dialog)
+            if question and decision["kind"]!="ask":
+                # A model asking a question cannot simultaneously authorize
+                # a complete action. Do not let its guessed fields execute.
+                self.dialog=blank_dialog()
+                return self._pack("guidance",redact(question)+"\n回答と操作対象を指定してください。実行していません。"+omitted,
+                                  False,recovery=True,provider=provider_name)
             response = self._drain(goals)
+            response["provider"]=provider_name
             if omitted:
                 response["text"] += omitted
             return response
@@ -615,6 +629,9 @@ class Assistant:
             + ",".join(sorted(ALLOWED))
             + "。運営操作は次のIDから一つ選び、actionにそのID、分かった入力はfieldsへ入れる: "
             + operation_names()
+            + "。fieldsの正確なキーと日本語入力名: " + operation_field_schema()
+            + "。入力値は利用者が明示したもののみ。未知のID・日時・権利承諾は作らず省略して質問。"
+            "questionが必要な場合は実行を指示しない。権利承諾は利用者本人だけが入力する。"
             + "。選択目的: " + "・".join(goals or [])
             + "。複数の目的は必ず考慮するが、未接続操作は実行済みと主張しない。"
             + ("。今回は投稿下書きの文章生成だけを行う。完成した本文をfields.textに入れ、"

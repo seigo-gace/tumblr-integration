@@ -172,7 +172,7 @@ class TumblrReadAdapter:
                 raise ValueError("tumblr_publish_unavailable")
             if payload not in ({},None):
                 raise ValueError("tumblr_post_payload_unsupported")
-            return self.publisher.lifecycle.reconcile(target)
+            return self.publisher.lifecycle.result(target)
         if action in ("tumblr.edit_post","tumblr.delete_post"):
             if self.publisher is None:
                 raise ValueError("tumblr_publish_unavailable")

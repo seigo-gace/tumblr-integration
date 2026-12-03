@@ -38,6 +38,29 @@ def post(url, token, payload):
 
 
 class AssistantTests(unittest.TestCase):
+    def test_ai_catalog_question_does_not_execute_and_media_rights_are_owner_input(self):
+        from tests.assistant_acceptance_support import app,candidate,request
+        provider=ScriptedProvider("openrouter",{"action":"library.04","fields":{"candidate_id":"source:123"},
+                    "question":"どの投稿にしますか？"},paid=False)
+        with app(providers=[provider]) as (server,root,oauth):
+            candidate(server.httpd.discovery_store,media=[{"type":"image","url":"https://64.media.tumblr.com/a.png"}])
+            out=request(server,message="あとで見つけられる印をつけたい")
+            self.assertEqual(out["state"],"guidance")
+            self.assertFalse(server.httpd.library.selected(["source:123"])["items"][0]["favorite"])
+            self.assertIn("library.04(candidate_id=候補ID)",provider.prompts[-1])
+            provider.payload={"action":"media.03","fields":{"candidate_id":"source:123","media_index":0,"rights":"承諾"}}
+            out=request(server,message="source:123 の静止画を保管したい")
+            self.assertEqual(out["state"],"input_required")
+            self.assertIn("承諾",out["text"])
+            self.assertEqual(server.httpd.media_save.list()["total"],0)
+            stopped=request(server,abort=True,request_id=out["request_id"])
+            self.assertEqual(stopped["state"],"aborted")
+            provider.payload={"action":"library.04","fields":{"candidate_id":"source:123"}}
+            out=request(server,message="source:123 に後で見つける目印を付けたい")
+            self.assertEqual(out["state"],"completed")
+            self.assertEqual(out["provider"],"openrouter")
+            self.assertTrue(server.httpd.library.selected(["source:123"])["items"][0]["favorite"])
+
     def test_verified_results_have_stable_columns_and_bounded_rows(self):
         class ListAdapter:
             def perform(self, action, target, payload):

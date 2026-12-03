@@ -16,7 +16,7 @@ Authority: TGtumbler current Notion decisions and original 79-action catalog, th
 
 ## Module resume records
 
-<!-- module-resume-catalog-sha256: f79e392c6e13b5b4a837be4196f73c28ebac1cd590d2ba2c7743ca7427cb0c19 -->
+<!-- module-resume-catalog-sha256: 0157aa222d829ecf05a7de074618d99af28629ff22fce3d4e45b2487982f1cc1 -->
 
 Current source-routing baseline: PR #1 branch `feat/initial-modular-core`, catalog reconciled from `0e1217a0` on 2026-11-27. This section is the existing module map's **resume entry**, not a second issue tracker or proof of live acceptance. Read the selected module row and its actual code/tests, use the original 79-operation scope, then implement/verify a demonstrated gap. Do not stop after repeating this table. History below records already-landed Source work and is not the next task.
 
