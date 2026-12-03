@@ -28,6 +28,7 @@ jobs:
       - if: contains(github.event.head_commit.message, '[verify-free-routing-once]')
         run: PYTHONPATH=. python scripts/tumblr_ai_authoring_probe.py --routing
       - if: contains(github.event.head_commit.message, '[verify-free-catalog-once]')
+        # Client timeout covers the existing provider's bounded network timeout.
         run: PYTHONPATH=. python scripts/tumblr_ai_authoring_probe.py --catalog
   groq-gemini:
     if: github.event_name == 'workflow_dispatch'

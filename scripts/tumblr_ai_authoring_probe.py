@@ -43,7 +43,7 @@ def verify_catalog_mutation(provider):
     counted=CountedProvider()
     with app(providers=[counted]) as (server,root,oauth):
         candidate(server.httpd.discovery_store)
-        result=request(server,message="このアプリ内の好みの投稿コレクションに追加してください。Tumblrには何も送らないでください。\n候補ID: source:123")
+        result=request(server,timeout=45,message="このアプリ内の好みの投稿コレクションに追加してください。Tumblrには何も送らないでください。\n候補ID: source:123")
         item=server.httpd.library.selected(["source:123"])["items"][0]
         return (counted.calls==1 and result.get("provider")=="openrouter"
                 and result.get("state")=="completed" and result.get("action")=="library.04"
@@ -85,8 +85,8 @@ def main(routing=False,catalog=False):
             print(label+"=FAIL reason=invalid_response")
             return 1
     except Exception as error:
-        code=getattr(error,"code",str(error))
-        if code not in {"rate_limited","free_tier_exhausted","model_forbidden","failed","invalid_response","network_unavailable","ai_disabled","quota_exhausted","quota_cooldown","quota_unavailable","ai_copy_unverified","ai_not_connected"}:
+        code="acceptance_timeout" if isinstance(error,TimeoutError) else getattr(error,"code",str(error))
+        if code not in {"rate_limited","free_tier_exhausted","model_forbidden","failed","invalid_response","network_unavailable","ai_disabled","quota_exhausted","quota_cooldown","quota_unavailable","ai_copy_unverified","ai_not_connected","acceptance_timeout"}:
             code="unverified"
         print(label+"=FAIL reason="+code)
         return 1

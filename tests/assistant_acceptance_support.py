@@ -37,10 +37,10 @@ def app(adapters=None,providers=(),setup=None):
                 if setup:setup(server,root,oauth)
                 yield server,root,oauth
 
-def request(server,**payload):
+def request(server,timeout=5,**payload):
     status,raw,_=fetch("http://127.0.0.1:"+str(server.port)+"/assistant",TOKEN,
         method="POST",data=json.dumps(payload,ensure_ascii=False).encode(),
-        headers={"Content-Type":"application/json"})
+        headers={"Content-Type":"application/json"},timeout=timeout)
     assert status==200,(status,raw[:300])
     return json.loads(raw)
 

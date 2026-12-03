@@ -15,13 +15,13 @@ SHA_B = "b" * 40
 TOKEN = "test-access-token-1"
 
 
-def fetch(url, token=None, method="GET", data=None, headers=None):
+def fetch(url, token=None, method="GET", data=None, headers=None, timeout=5):
     request_headers = dict(headers or {})
     if token:
         request_headers["Authorization"] = "Bearer " + token
     request = Request(url, data=data, headers=request_headers, method=method)
     try:
-        with urlopen(request, timeout=5) as response:
+        with urlopen(request, timeout=timeout) as response:
             return response.status, response.read(), dict(response.headers)
     except HTTPError as error:
         return error.code, error.read(), dict(error.headers)
