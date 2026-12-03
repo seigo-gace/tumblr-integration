@@ -91,7 +91,7 @@ class CompositeAI(unittest.TestCase):
             reader=Reader()
             writer=Writer(reader)
             server.assistant.bridge.adapters["engagement"]=EngagementAdapter(
-                "owner",server.httpd.discovery_store,lambda:"fixture-owner-token",reader,Budget(),writer)
+                "owner",server.httpd.discovery_store,lambda:"valid-owner-token",reader,Budget(),writer)
             result=request(server,message="外部に一つ反応して、内部にも印を付けたい")
             self.assertEqual(result["state"],"confirmation_required",result)
             self.assertEqual(writer.calls,[])

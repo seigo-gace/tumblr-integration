@@ -179,6 +179,14 @@ def extract(text):
     return _extract_fields(text)[0]
 
 
+def consultation_request(text):
+    """Explicit how-to questions must not dispatch a named operation.
+    Inspect only instructions, never labelled owner data.
+    """
+    _, instruction=_extract_fields(text)
+    return bool(re.search(r"(?:方法|やり方|仕方|手順)(?:を|について)?(?:教えて|説明|知りたい|相談)|(?:とは何|とはどう|とは[？?]|どうすれば|どういう仕組み)",instruction))
+
+
 def _wanted(action):
     return FIELDS[action]
 

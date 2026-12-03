@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 from tumblrkit.bridge import ALLOWED, CONFIRM, Bridge, ActionRequest
 from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
-    everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting,
+    everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting, consultation_request,
     registered_patrol, step,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
@@ -526,7 +526,10 @@ class Assistant:
             return self._turn(message="",goals=goals,
                              selected_action=action,selected_target=target)
         uttered = redact((message or "").strip())
-        if uttered or self.dialog.get("current") or self.dialog.get("queue") or self.dialog.get("paused") or self.dialog.get("registered_active"):
+        consultation=(selected_action is None and not self.dialog.get("current")
+                      and not self.dialog.get("queue") and not self.dialog.get("paused")
+                      and not self.dialog.get("registered_active") and consultation_request(uttered))
+        if not consultation and (uttered or self.dialog.get("current") or self.dialog.get("queue") or self.dialog.get("paused") or self.dialog.get("registered_active")):
             handled = self._conversation(uttered, goals)
             if handled is not None:
                 return handled
@@ -559,13 +562,15 @@ class Assistant:
         cleaned = redact(text)
         omitted = "秘密らしき文字列はAIへ送っていません。" if cleaned != text else ""
         local = match_index(cleaned)
-        if local == ["unlisted"]:
+        if local == ["unlisted"] and not consultation:
             return self._pack("refused_unlisted", "その操作は登録された道具に無いため実行していません。" + omitted, False, recovery=True)
         try:
-            plan, provider_name = self._ask(cleaned,goals)
+            plan, provider_name = self._ask(cleaned,goals,consultation=consultation)
         except ProviderError as exc:
             return self._pack(exc.code, self._failure_text(exc.code) + omitted, False, recovery=True)
         if plan is None:
+            if consultation:
+                return self._pack("not_connected","説明を生成するAIが未接続です。操作は実行していません。"+omitted,False,recovery=True)
             if goals:
                 return self._goal_guidance(goals)
             return self._local(local, cleaned, omitted)
@@ -576,6 +581,9 @@ class Assistant:
             return self._pack("invalid_response", "AI応答形式が不正なため実行していません。" + omitted, False, recovery=True)
         if len(action) > 128 or len(target) > 256 or len(question) > 2000 or len(reply) > 4000:
             return self._pack("invalid_response", "AI応答が長すぎるため実行していません。" + omitted, False, recovery=True)
+        if consultation:
+            return self._pack("guidance",redact(reply or question or "説明を生成できませんでした。")+"\n操作は実行していません。"+omitted,
+                              False,recovery=True,provider=provider_name)
         if "operations" in plan:
             # Multi-step plans reuse the existing ordered conversation queue.
             # Validate the complete plan before any operation can execute.
@@ -658,7 +666,7 @@ class Assistant:
             response["plan"]=self._goal_plan(goals)
         return response
 
-    def _ask(self, cleaned, goals=None, compose=False):
+    def _ask(self, cleaned, goals=None, compose=False, consultation=False):
         providers = _order(cleaned, self._available())
         if not providers:
             return None, "none"
@@ -684,6 +692,7 @@ class Assistant:
                "actionをpublisher.01にする。指示文をそのまま本文にせず、与えられた情報に基づき文章を作る。"
                "必要な事実が不足する場合はquestionを返し、本文を作らない。公開や他の操作を提案しない。"
                if compose else "")
+            + ("。今回は説明のみ。actionは空、operationsは省略し、実行指示を返さない。" if consultation else "")
             + "。利用者の文: " + cleaned
         )
         primary = providers[0]

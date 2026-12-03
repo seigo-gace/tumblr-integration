@@ -61,6 +61,21 @@ class AssistantTests(unittest.TestCase):
             self.assertEqual(out["provider"],"openrouter")
             self.assertTrue(server.httpd.library.selected(["source:123"])["items"][0]["favorite"])
 
+    def test_explicit_how_to_question_does_not_execute_named_operation(self):
+        from tests.assistant_acceptance_support import app,candidate,request
+        provider=ScriptedProvider("openrouter",{"action":"library.04","fields":{"candidate_id":"source:123"},"reply":"保存方法の説明です。"},paid=False)
+        with app(providers=[provider]) as (server,root,oauth):
+            candidate(server.httpd.discovery_store)
+            result=request(server,message="お気に入り登録の方法を教えてください。候補ID: source:123")
+            self.assertEqual(result["state"],"guidance")
+            self.assertFalse(result["executed"])
+            self.assertFalse(server.httpd.library.selected(["source:123"])["items"][0]["favorite"])
+            self.assertIn("今回は説明のみ",provider.prompts[-1])
+            server.assistant.providers=[]
+            result=request(server,message="投稿を削除する方法を教えて")
+            self.assertEqual(result["state"],"not_connected")
+            self.assertFalse(result["executed"])
+
     def test_verified_results_have_stable_columns_and_bounded_rows(self):
         class ListAdapter:
             def perform(self, action, target, payload):
