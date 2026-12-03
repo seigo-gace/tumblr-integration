@@ -1,5 +1,6 @@
 """Actual Chromium against an isolated built release and real local HTTP/SQLite."""
 import os
+import base64
 import tempfile
 import sqlite3
 from pathlib import Path
@@ -33,7 +34,7 @@ def main():
                 [{"candidate_id":"candidate-001:1","blog":"candidate-001","post_id":"1",
                   "url":"https://candidate-001.tumblr.com/post/1","title":"Isolated library test",
                   "type":"image","date":"","thumbnail_url":"","text_excerpt":"",
-                  "tags":[],"note_count":0,"media_refs":[]}],1,True)
+                  "tags":[],"note_count":0,"media_refs":[{"url":"https://64.media.tumblr.com/fixture-first.png","type":"image"},{"url":"https://64.media.tumblr.com/fixture-second.png","type":"image"}]}],1,True)
             adapter=EngagementAdapter("owner",store,no_provider,None,None)
             adapter.history()
             with sqlite3.connect(store.path) as db:
@@ -52,7 +53,14 @@ def main():
                     errors=[]
                     page.on("pageerror",lambda error:errors.append(str(error)))
                     # Do not contact external sites even if future UI adds links.
-                    page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(base+"/") else route.abort())
+                    pixel=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=")
+                    fixture_media={"https://64.media.tumblr.com/fixture-first.png","https://64.media.tumblr.com/fixture-second.png"}
+                    def route_request(route):
+                        url=route.request.url
+                        if url.startswith(base+"/"):route.continue_()
+                        elif url in fixture_media:route.fulfill(status=200,content_type="image/png",body=pixel)
+                        else:route.abort()
+                    page.route("**/*",route_request)
                     page.goto(base+"/login")
                     page.locator("#token").fill(token)
                     page.get_by_role("button",name="ログイン").click()
@@ -69,6 +77,30 @@ def main():
                     assert lib.value.status==200, f"library HTTP {lib.value.status}"
                     assert lib.value.json()["verified"] is True
                     expect(page.locator(".library-panel").first).to_be_visible()
+                    assert server.httpd.library.resume_item() is None
+                    page.locator("#instruction").fill("画像・動画を開く\n候補ID: candidate-001:1")
+                    with page.expect_response(lambda res:res.url==base+"/library/progress") as saved:
+                        page.locator("#send").click()
+                    assert saved.value.json()["verified"] is True
+                    viewer=page.locator(".library-viewer").last
+                    expect(viewer).to_contain_text("1 / 2")
+                    with page.expect_response(lambda res:res.url==base+"/library/progress") as saved:
+                        viewer.get_by_role("button",name="次へ",exact=True).click()
+                    assert saved.value.json()["verified"] is True
+                    expect(viewer).to_contain_text("2 / 2")
+                    assert server.httpd.library.resume_item()["last_media_index"]==1
+                    # A fresh page loses browser-side state; the DB remains authoritative.
+                    page.reload()
+                    expect(page.locator("#chat-form")).to_be_visible()
+                    page.locator("#instruction").fill("前回の続きから見る")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        page.locator("#send").click()
+                    result=reply.value.json()
+                    assert result["action"]=="library.06" and result["view"]["index"]==1
+                    viewer=page.locator(".library-viewer").last
+                    expect(viewer).to_contain_text("2 / 2")
+                    expect(viewer.locator("img")).to_have_attribute("src","https://64.media.tumblr.com/fixture-second.png")
+                    print("CHROMIUM_LIBRARY_RESUME=PASS",flush=True)
                     page.locator('[data-goal="投稿"]').click()
                     expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","true")
                     page.locator("#clear-goals").click()
