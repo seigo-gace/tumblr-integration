@@ -895,8 +895,12 @@ class _Handler(BaseHTTPRequestHandler):
                 scheduler=self.server.scheduler
                 if action=="queue" and set(data)=={"action","draft_id","publish_at","expected_digest"}:
                     result=scheduler.queue(data["draft_id"],data["publish_at"],data["expected_digest"])
-                elif action=="reschedule" and set(data)=={"action","schedule_id","publish_at","expected_digest"}:
-                    result=scheduler.reschedule(data["schedule_id"],data["publish_at"],data["expected_digest"])
+                elif action=="reschedule" and set(data) in ({"action","schedule_id","publish_at","expected_digest"},
+                        {"action","schedule_id","publish_at","expected_digest","expected_at"}):
+                    if "expected_at" in data and type(data["expected_at"]) is not int:
+                        raise ValueError("schedule_time_invalid")
+                    result=scheduler.reschedule(data["schedule_id"],data["publish_at"],data["expected_digest"],
+                                                expected_at=data.get("expected_at"))
                 elif action=="cancel" and set(data)=={"action","schedule_id"}:
                     result={"cancelled":scheduler.cancel(data["schedule_id"])}
                 elif action=="reconcile" and set(data)=={"action","schedule_id"}:

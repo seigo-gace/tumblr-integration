@@ -1460,7 +1460,7 @@
                 throw new Error("schedule_digest_missing");
               await draftRequest("/schedules","POST",{
                 action:"reschedule",schedule_id:entry.schedule_id,
-                publish_at:at,expected_digest:entry.expected_digest});
+                publish_at:at,expected_digest:entry.expected_digest,expected_at:entry.publish_at});
               refreshDrafts();
             }catch(error){
               display("予約日時を変更できませんでした。下書きと予約状態を確認してください。","system");

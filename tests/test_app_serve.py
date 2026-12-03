@@ -167,6 +167,19 @@ class AppServeTests(unittest.TestCase):
             self.assertEqual(json.loads(raw)["schedules"][0]["schedule_id"],scheduled)
             self.assertEqual(json.loads(raw)["schedules"][0]["state"],"pending")
             self.assertEqual(fetch(base+"/schedules")[0],401)
+            old=payload["publish_at"]
+            def change(at,expected):
+                return fetch(base+"/schedules",TOKEN,method="POST",
+                    data=json.dumps({"action":"reschedule","schedule_id":scheduled,"publish_at":at,
+                                     "expected_digest":digest,"expected_at":expected}).encode("utf-8"),
+                    headers={"Content-Type":"application/json"})
+            self.assertEqual(change(old+60,old)[0],200)
+            status,raw,_=change(old+120,old)
+            self.assertEqual(status,400)
+            self.assertEqual(json.loads(raw)["error"],"schedule_time_changed")
+            self.assertEqual(server.httpd.scheduler.list()[0]["publish_at"],old+60)
+            self.assertEqual(change(old+120,True)[0],400)
+            self.assertEqual(change(old+120,old+60)[0],200)
             payload={"action":"cancel","schedule_id":scheduled}
             status,raw,_=fetch(base+"/schedules",TOKEN,method="POST",
                                data=json.dumps(payload).encode("utf-8"),
