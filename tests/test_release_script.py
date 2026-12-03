@@ -39,7 +39,8 @@ class ReleaseScriptContract(unittest.TestCase):
         self.assertIn('env["TUMBLR_AI_LIVE_ENABLED"] = "1" if live_ai else "0"', text)
         self.assertIn('staged = start(STAGING_PORT, stage_release, stage_token, root, live_ai=False,', text)
         self.assertIn('isolated_home=isolated_home)', text)
-        self.assertIn('active = start(PRODUCTION_PORT, release, token, root, live_ai=ai_live)', text)
+        self.assertIn('active = start(PRODUCTION_PORT, release, token, root, live_ai=ai_live,', text)
+        self.assertIn('production_env=production_env)', text)
         self.assertIn('"127.0.0.1"', text)
         self.assertIn('TARGET_BRANCH = "feat/initial-modular-core"', text)
         self.assertIn('SOURCE_SHA_CHANGED', text)
@@ -92,6 +93,73 @@ class ReleaseScriptContract(unittest.TestCase):
             os.chmod(external,0o600)
             with self.assertRaisesRegex(release.ReleaseError,"AI_QUOTA_PRIVATE_FILE_REQUIRED"):
                 release.validated_live_ai(root,{**opt,"TUMBLR_AI_QUOTA_DB":str(external)})
+
+    def test_owner_ai_private_config_reuses_existing_quota_without_ambient_env(self):
+        import json
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from scripts import tumblr_release as release
+        from scripts import tumblr_owner_setup as owner
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            private = root / "owner"
+            private.mkdir(mode=0o700)
+            quota = root / "dist" / "data" / "ai-quota.sqlite3"
+            quota.parent.mkdir(parents=True, mode=0o700)
+            quota.touch(mode=0o600)
+            quota.write_bytes(b"existing-quota-marker")
+            config = private / release.AI_OWNER_FILENAME
+            self.assertEqual(release.owner_runtime_env(root, {}, config), {})
+            with patch.dict(os.environ, {"TUMBLR_OPENROUTER_API_KEY": "fixture-only-value"}, clear=True):
+                self.assertEqual(owner.setup_ai_config(config, root), "CREATED_BY_OWNER")
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(owner.setup_ai_config(config, root), "EXISTING")
+            result = release.owner_runtime_env(root, {}, config)
+            self.assertTrue(release.validated_live_ai(root, result))
+            self.assertEqual(result["TUMBLR_OPENROUTER_MODEL"], "openrouter/free")
+            self.assertEqual(result["TUMBLR_AI_QUOTA_DB"], str(quota))
+            self.assertEqual(result["TUMBLR_OPENROUTER_API_KEY"], "fixture-only-value")
+            self.assertEqual(quota.read_bytes(), b"existing-quota-marker")
+            with self.assertRaisesRegex(release.ReleaseError, "AI_OWNER_ENV_CONFLICT"):
+                release.owner_runtime_env(root, {"TUMBLR_OPENROUTER_API_KEY": "different-fixture"}, config)
+            config.chmod(0o644)
+            with self.assertRaisesRegex(release.ReleaseError, "AI_OWNER_CONFIG_UNSAFE"):
+                release.owner_runtime_env(root, {}, config)
+            config.chmod(0o600)
+            raw = config.read_bytes()
+            config.unlink()
+            target = private / "alternate"
+            target.write_bytes(raw)
+            target.chmod(0o600)
+            config.symlink_to(target)
+            with self.assertRaisesRegex(release.ReleaseError, "AI_OWNER_CONFIG_UNREADABLE"):
+                release.owner_runtime_env(root, {}, config)
+            config.unlink()
+            config.write_text('{"live_enabled":true,"live_enabled":false}', encoding="utf-8")
+            config.chmod(0o600)
+            with self.assertRaisesRegex(release.ReleaseError, "AI_OWNER_CONFIG_INVALID"):
+                release.owner_runtime_env(root, {}, config)
+            config.write_text(json.dumps({"live_enabled": True, "routing_mode": "free_router",
+                "openrouter_model": "paid/model",
+                "provider_keys": {"TUMBLR_OPENROUTER_API_KEY": "fixture-only-value"}}))
+            with self.assertRaisesRegex(release.ReleaseError, "AI_PROVIDER_ROUTING_INVALID"):
+                release.validated_live_ai(root, release.owner_runtime_env(root, {}, config))
+
+    def test_owner_ai_no_key_requires_local_input_and_no_partial_file(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from scripts import tumblr_owner_setup as owner
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "ai-runtime.json"
+            with patch.dict(os.environ, {}, clear=True), patch("sys.stdin.isatty", return_value=False):
+                with self.assertRaisesRegex(owner.SetupError, "OWNER_AI_LOCAL_INPUT_REQUIRED"):
+                    owner.setup_ai_config(path, root)
+            self.assertFalse(path.exists())
 
     def test_explicit_stopped_process_recovery_guard(self):
         import importlib.util
@@ -189,6 +257,9 @@ class ReleaseScriptContract(unittest.TestCase):
                 with self.assertRaisesRegex(release.ReleaseError, "STAGING_AI_FORBIDDEN"):
                     release.start(port, stage, "isolated-probe-token", repo, live_ai=True,
                                   isolated_home=isolated_home)
+                with self.assertRaisesRegex(release.ReleaseError, "STAGING_AI_FORBIDDEN"):
+                    release.start(port, stage, "isolated-probe-token", repo,
+                                  isolated_home=isolated_home, production_env=poisoned)
                 # The source checkout is used solely as the Python import root.
                 with patch.object(release.subprocess, "Popen", wraps=release.subprocess.Popen) as spawn:
                     child = release.start(port, stage, "isolated-probe-token", repo,

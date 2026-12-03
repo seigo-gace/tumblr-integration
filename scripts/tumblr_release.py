@@ -13,6 +13,7 @@ from pathlib import Path
 import signal
 import secrets
 import socket
+import stat
 import tempfile
 import subprocess
 import sys
@@ -25,6 +26,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 TARGET_BRANCH = "feat/initial-modular-core"
 PRODUCTION_PORT = 8081
 STAGING_PORT = 8082
+AI_PROVIDER_KEYS = ("TUMBLR_OPENROUTER_API_KEY", "TUMBLR_GROQ_API_KEY",
+                    "TUMBLR_GEMINI_API_KEY")
+AI_OWNER_FILENAME = "ai-runtime.json"
 
 
 class ReleaseError(Exception):
@@ -186,12 +190,91 @@ def wait_port(port, opened, seconds=12):
     return False
 
 
+def ai_owner_path():
+    return Path.home() / ".config" / "tgtumbler" / "tumblr-operation-app" / AI_OWNER_FILENAME
+
+
+def _unique_json(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ReleaseError("AI_OWNER_CONFIG_INVALID")
+        result[key] = value
+    return result
+
+
+def owner_ai_settings(root, config):
+    """Convert an explicitly supplied, project-private config into env settings.
+
+    No automatic provider discovery, credential retrieval, quota creation or
+    fallback to another project's credentials.
+    """
+    if (not isinstance(config, dict)
+            or set(config) != {"live_enabled", "routing_mode", "openrouter_model", "provider_keys"}
+            or type(config["live_enabled"]) is not bool
+            or config["routing_mode"] not in ("free_router", "legacy_split")
+            or not isinstance(config["openrouter_model"], str)
+            or not isinstance(config["provider_keys"], dict)
+            or not set(config["provider_keys"]) <= set(AI_PROVIDER_KEYS)):
+        raise ReleaseError("AI_OWNER_CONFIG_INVALID")
+    keys = config["provider_keys"]
+    if any(not isinstance(value, str) or not 1 <= len(value) <= 4096
+           or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
+           for value in keys.values()):
+        raise ReleaseError("AI_OWNER_CONFIG_INVALID")
+    return {
+        **keys,
+        "TUMBLR_AI_LIVE_ENABLED": "1" if config["live_enabled"] else "0",
+        "TUMBLR_AI_ROUTING_MODE": config["routing_mode"],
+        "TUMBLR_OPENROUTER_MODEL": config["openrouter_model"],
+        "TUMBLR_AI_QUOTA_DB": str(root.resolve() / "dist" / "data" / "ai-quota.sqlite3"),
+    }
+
+
+def owner_runtime_env(root, environ=None, path=None):
+    """Load only the existing app owner's private config, if provisioned.
+
+    Keep legacy environment injection compatible when no file exists.
+    Fail closed on conflicting settings rather than silently switching keys,
+    modes or quota ledgers. Values never enter commands, logs or staging.
+    """
+    env = dict(os.environ if environ is None else environ)
+    path = ai_owner_path() if path is None else Path(path)
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return env
+    folder = path.parent
+    try:
+        folder_info = folder.lstat()
+        if (not stat.S_ISDIR(folder_info.st_mode)
+                or folder_info.st_uid != os.getuid() or folder_info.st_mode & 0o077):
+            raise ReleaseError("AI_OWNER_FOLDER_UNSAFE")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or not 1 <= info.st_size <= 16384):
+                raise ReleaseError("AI_OWNER_CONFIG_UNSAFE")
+            raw = stream.read(16385)
+        if len(raw) > 16384:
+            raise ReleaseError("AI_OWNER_CONFIG_INVALID")
+        config = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_json)
+    except (OSError, UnicodeError, ValueError):
+        raise ReleaseError("AI_OWNER_CONFIG_UNREADABLE") from None
+    supplied = owner_ai_settings(root, config)
+    for key, value in supplied.items():
+        if key in env and env[key] != value:
+            raise ReleaseError("AI_OWNER_ENV_CONFLICT")
+    env.update(supplied)
+    return env
+
+
 def validated_live_ai(root, environ=None):
     """Opt-in only with existing owner-private keys and persistent quota DB.
 
     Never read or log provider values. An absent opt-in preserves old behavior.
     """
-    import stat
     env = os.environ if environ is None else environ
     if env.get("TUMBLR_AI_LIVE_ENABLED") != "1":
         return False
@@ -218,10 +301,10 @@ def validated_live_ai(root, environ=None):
     return True
 
 
-def start(port, release, token, root, live_ai=False, isolated_home=None):
+def start(port, release, token, root, live_ai=False, isolated_home=None, production_env=None):
     if port == STAGING_PORT and isolated_home is None:
         raise ReleaseError("STAGING_ISOLATION_REQUIRED")
-    if isolated_home is not None and live_ai:
+    if isolated_home is not None and (live_ai or production_env is not None):
         raise ReleaseError("STAGING_AI_FORBIDDEN")
     logdir = (root / "dist" / "private-logs" if isolated_home is None
               else Path(isolated_home) / "private-logs")
@@ -229,7 +312,7 @@ def start(port, release, token, root, live_ai=False, isolated_home=None):
     logfile = logdir / ("tumblr-" + str(port) + ".log")
     fd = os.open(logfile, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     if isolated_home is None:
-        env = dict(os.environ)
+        env = dict(os.environ if production_env is None else production_env)
     else:
         # Stage must not inherit production OAuth, Telegram, AI or other
         # application configuration; its HOME and private stores are disposable.
@@ -330,7 +413,14 @@ def main():
         raise ReleaseError("STAGING_PORT_IN_USE")
     # Fail before touching the old live process if the owner explicitly
     # requested live AI without approved private configuration.
-    ai_live = validated_live_ai(root)
+    production_env = owner_runtime_env(root)
+    ai_live = validated_live_ai(root, production_env)
+    # A routine release must not silently turn off a previously active AI.
+    # An explicit owner disable remains possible through the existing setting.
+    if old_pid is not None and not ai_live and production_env.get("TUMBLR_AI_LIVE_ENABLED") != "0":
+        status, data = request(PRODUCTION_PORT, "/ai/status", token)
+        if status == 200 and json.loads(data).get("live_enabled") is True:
+            raise ReleaseError("EXISTING_AI_CONFIGURATION_NOT_SUPPLIED")
     with tempfile.TemporaryDirectory(prefix="probe-home-", dir=stage_root) as isolated_home:
         stage_token = secrets.token_urlsafe(32)
         staged = start(STAGING_PORT, stage_release, stage_token, root, live_ai=False,
@@ -355,11 +445,21 @@ def main():
         os.kill(old_pid, signal.SIGTERM)
     if not wait_port(PRODUCTION_PORT, False):
         raise ReleaseError("PRODUCTION_PORT_NOT_RELEASED")
-    active = start(PRODUCTION_PORT, release, token, root, live_ai=ai_live)
+    active = start(PRODUCTION_PORT, release, token, root, live_ai=ai_live,
+                   production_env=production_env)
     try:
         if not wait_port(PRODUCTION_PORT, True):
             raise ReleaseError("PRODUCTION_NOT_RUNNING")
         verify(PRODUCTION_PORT, args.target_sha, token)
+        if ai_live:
+            from tumblrkit.assistant import ai_runtime_status
+            expected = ai_runtime_status(production_env)
+            status, raw = request(PRODUCTION_PORT, "/ai/status", token)
+            actual = json.loads(raw) if status == 200 else {}
+            if any(actual.get(key) != expected.get(key) for key in
+                   ("live_enabled", "configured", "quota_configured", "routing_mode",
+                    "providers", "configuration_error")):
+                raise ReleaseError("LIVE_AI_CONFIGURATION_READBACK_FAILED")
     except Exception:
         if active.poll() is None:
             active.terminate()
@@ -372,7 +472,8 @@ def main():
             previous_commit = rollback_release(root / "dist")
             if not wait_port(PRODUCTION_PORT, False, 5):
                 raise ReleaseError("ROLLBACK_PORT_BUSY")
-            restored = start(PRODUCTION_PORT, root / "dist" / "current", token, root, live_ai=ai_live)
+            restored = start(PRODUCTION_PORT, root / "dist" / "current", token, root,
+                             live_ai=ai_live, production_env=production_env)
             if not wait_port(PRODUCTION_PORT, True):
                 raise ReleaseError("ROLLBACK_NOT_RUNNING")
             status, data = request(PRODUCTION_PORT, "/healthz")
