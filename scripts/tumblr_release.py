@@ -11,7 +11,9 @@ import os
 import re
 from pathlib import Path
 import signal
+import secrets
 import socket
+import tempfile
 import subprocess
 import sys
 import time
@@ -74,6 +76,16 @@ def verify(port, sha, token):
         raise ReleaseError("DRAFT_STORE_UNAVAILABLE")
     verify_browser_session(port, token)
     verify_attachments(port, token)
+
+
+def verify_isolated_stage(port, token):
+    status, body = request(port, "/discovery/candidates", token)
+    data = json.loads(body) if status == 200 else {}
+    if status != 200 or data.get("posts") != [] or data.get("total") != 0:
+        raise ReleaseError("STAGING_DISCOVERY_NOT_ISOLATED")
+    status, body = request(port, "/oauth/status", token)
+    if status != 200 or json.loads(body).get("connected") is not False:
+        raise ReleaseError("STAGING_OAUTH_NOT_ISOLATED")
 
 
 def verify_browser_session(port, token):
@@ -206,12 +218,26 @@ def validated_live_ai(root, environ=None):
     return True
 
 
-def start(port, release, token, root, live_ai=False):
-    logdir = root / "dist" / "private-logs"
+def start(port, release, token, root, live_ai=False, isolated_home=None):
+    if port == STAGING_PORT and isolated_home is None:
+        raise ReleaseError("STAGING_ISOLATION_REQUIRED")
+    if isolated_home is not None and live_ai:
+        raise ReleaseError("STAGING_AI_FORBIDDEN")
+    logdir = (root / "dist" / "private-logs" if isolated_home is None
+              else Path(isolated_home) / "private-logs")
     logdir.mkdir(parents=True, exist_ok=True, mode=0o700)
     logfile = logdir / ("tumblr-" + str(port) + ".log")
     fd = os.open(logfile, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    env = dict(os.environ)
+    if isolated_home is None:
+        env = dict(os.environ)
+    else:
+        # Stage must not inherit production OAuth, Telegram, AI or other
+        # application configuration; its HOME and private stores are disposable.
+        env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
+               if key in os.environ}
+        home = Path(isolated_home).resolve(strict=True)
+        (home / ".config" / "tgtumbler" / "tumblr-oauth").mkdir(parents=True, mode=0o700)
+        env["HOME"] = str(home)
     env["TUMBLR_APP_ACCESS_TOKEN"] = token
     env["TUMBLR_AI_LIVE_ENABLED"] = "1" if live_ai else "0"
     with os.fdopen(fd, "ab") as log:
@@ -305,18 +331,22 @@ def main():
     # Fail before touching the old live process if the owner explicitly
     # requested live AI without approved private configuration.
     ai_live = validated_live_ai(root)
-    staged = start(STAGING_PORT, stage_release, token, root, live_ai=False)
-    try:
-        if not wait_port(STAGING_PORT, True):
-            raise ReleaseError("STAGING_NOT_RUNNING")
-        verify(STAGING_PORT, args.target_sha, token)
-    finally:
-        staged.terminate()
+    with tempfile.TemporaryDirectory(prefix="probe-home-", dir=stage_root) as isolated_home:
+        stage_token = secrets.token_urlsafe(32)
+        staged = start(STAGING_PORT, stage_release, stage_token, root, live_ai=False,
+                       isolated_home=isolated_home)
         try:
-            staged.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            staged.kill()
-            staged.wait(timeout=5)
+            if not wait_port(STAGING_PORT, True):
+                raise ReleaseError("STAGING_NOT_RUNNING")
+            verify(STAGING_PORT, args.target_sha, stage_token)
+            verify_isolated_stage(STAGING_PORT, stage_token)
+        finally:
+            staged.terminate()
+            try:
+                staged.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                staged.kill()
+                staged.wait(timeout=5)
     print("TUMBLR_STAGE=PASS", flush=True)
     # Only after the detached staging app passed all checks, touch the live
     # versioned release symlink. The prior release remains rollback-capable.
