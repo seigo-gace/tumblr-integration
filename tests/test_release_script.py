@@ -160,6 +160,16 @@ class ReleaseScriptContract(unittest.TestCase):
                 with self.assertRaisesRegex(owner.SetupError, "OWNER_AI_LOCAL_INPUT_REQUIRED"):
                     owner.setup_ai_config(path, root)
             self.assertFalse(path.exists())
+            # Refuse to persist settings incompatible with the already supplied
+            # owner environment. No partially configured credential file.
+            with patch.dict(os.environ, {"TUMBLR_OPENROUTER_API_KEY": "fixture-only-value",
+                                         "TUMBLR_AI_LIVE_ENABLED": "0"}, clear=True):
+                with self.assertRaisesRegex(owner.SetupError, "AI_OWNER_ENV_CONFLICT"):
+                    owner.setup_ai_config(path, root)
+            self.assertFalse(path.exists())
+            root.chmod(0o755)
+            with self.assertRaisesRegex(owner.SetupError, "PRIVATE_FOLDER_PERMISSIONS"):
+                owner.setup_ai_config(path, root)
 
     def test_explicit_stopped_process_recovery_guard(self):
         import importlib.util

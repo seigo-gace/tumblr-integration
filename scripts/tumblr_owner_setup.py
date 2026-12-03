@@ -8,6 +8,7 @@ import getpass
 import hmac
 import json
 import warnings
+import stat
 import os
 from pathlib import Path
 import subprocess
@@ -27,7 +28,9 @@ class SetupError(Exception):
 def private_password_file():
     folder = Path.home() / ".config" / "tgtumbler" / "tumblr-operation-app"
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if folder.stat().st_mode & 0o077:
+    info = folder.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & 0o077):
         raise SetupError("PRIVATE_FOLDER_PERMISSIONS")
     return folder / "tumblr-app-access-token"
 
@@ -96,6 +99,10 @@ def setup_ai_config(path, root):
     already supplied owner environment first; only the interactive owner may
     enter an existing key if the private runtime has not received it.
     """
+    info = path.parent.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & 0o077):
+        raise SetupError("PRIVATE_FOLDER_PERMISSIONS")
     try:
         path.lstat()
     except FileNotFoundError:
@@ -117,7 +124,11 @@ def setup_ai_config(path, root):
                 raise SetupError("OWNER_AI_LOCAL_INPUT_REQUIRED") from None
     config = {"live_enabled": True, "routing_mode": "free_router",
               "openrouter_model": "openrouter/free", "provider_keys": keys}
-    if not validated_live_ai(root, owner_ai_settings(root, config)):
+    supplied = owner_ai_settings(root, config)
+    if any(name in os.environ and os.environ[name] != value
+           for name, value in supplied.items()):
+        raise SetupError("AI_OWNER_ENV_CONFLICT")
+    if not validated_live_ai(root, supplied):
         raise SetupError("AI_CONFIG_INVALID")
     # Reuse the app's existing private owner directory. Create atomically;
     # never overwrite another credential or persist a partial configuration.
