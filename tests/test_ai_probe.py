@@ -220,6 +220,19 @@ class ProbeTests(unittest.TestCase):
         self.assertNotIn("arbitrary-secret-value", buffer.getvalue())
         self.assertFalse(Path(self.db).exists())
 
+    def test_groq_protocol_denial_classification_does_not_emit_raw_values(self):
+        from scripts.tumblr_ai_probe import groq_response_class
+        for raw, headers, expected in (
+            (b"<html>Cloudflare Error 1020 secret-fixture</html>", {"Server":"cloudflare"}, "EDGE_1020"),
+            (b"<html>secret-fixture</html>", {"Content-Type":"text/html"}, "HTML_DENIAL"),
+            (b"", {}, "EMPTY_BODY"),
+            (b"secret-fixture", {}, "NON_JSON_RESPONSE"),
+            (b'{"error":{"code":"model_permission_blocked_org","message":"secret-fixture"}}', {}, "model_permission_blocked_org"),
+            (b'{"secret":"fixture"}', {}, "JSON_WITHOUT_ERROR"),
+            (b"<html>Just a moment</html>", {"cf-mitigated":"challenge"}, "EDGE_CHALLENGE"),
+        ):
+            self.assertEqual(groq_response_class(raw, headers), expected)
+
     def test_provider_exception_text_is_not_printed(self):
         transport = RecordingTransport(error=RuntimeError("example-openrouter leaked"))
         code, output = self.capture(self.env(), transport)

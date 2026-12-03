@@ -86,4 +86,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: PYTHONPATH=. python -m unittest tests.test_ai_probe -v
+      # Report only fixed protocol/error classes, not raw denial bodies.
       - run: PYTHONPATH=. python scripts/tumblr_ai_probe.py --groq-diagnose

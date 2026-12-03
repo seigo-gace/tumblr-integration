@@ -186,6 +186,40 @@ def groq_error_class(payload):
     return "UNCLASSIFIED_STRUCTURED_ERROR"
 
 
+GROQ_RESPONSE_CLASSES = {
+    "NO_STRUCTURED_ERROR", "PERMISSIONS_ERROR", "UNCLASSIFIED_STRUCTURED_ERROR",
+    "EDGE_CHALLENGE", "EDGE_1020", "EDGE_1009", "EDGE_1010",
+    "EDGE_HTML_DENIAL", "HTML_DENIAL", "EMPTY_BODY", "NON_JSON_RESPONSE",
+    "JSON_WITHOUT_ERROR",
+}
+
+
+def groq_response_class(raw, headers):
+    # Detect only known protocol markers. Never return response text, headers,
+    # account identifiers, IP addresses or unrecognized provider values.
+    if headers.get("cf-mitigated", "").lower() == "challenge":
+        return "EDGE_CHALLENGE"
+    if not raw:
+        return "EMPTY_BODY"
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeError):
+        body = raw.lower()
+        html = ("text/html" in headers.get("Content-Type", "").lower()
+                or b"<html" in body or b"<!doctype html" in body)
+        edge = "cloudflare" in headers.get("Server", "").lower() or b"cloudflare" in body
+        if html and edge:
+            for number in ("1020", "1009", "1010"):
+                if re.search(rb"(?:error(?: code)?[: ]+|error-)" + number.encode() + rb"\b", body):
+                    return "EDGE_" + number
+            if b"just a moment" in body or b"challenge-platform" in body:
+                return "EDGE_CHALLENGE"
+            return "EDGE_HTML_DENIAL"
+        return "HTML_DENIAL" if html else "NON_JSON_RESPONSE"
+    result = groq_error_class(payload)
+    return "JSON_WITHOUT_ERROR" if result == "NO_STRUCTURED_ERROR" else result
+
+
 def metadata_get(url, headers):
     """Fixed-origin, read-only model information; no inference or quota reset."""
     from urllib.error import HTTPError, URLError
@@ -207,10 +241,10 @@ def metadata_get(url, headers):
         with exc:
             try:
                 raw = exc.read(1024 * 1024 + 1)
-                payload = json.loads(raw.decode("utf-8")) if len(raw) <= 1024 * 1024 else {}
+                detail = groq_response_class(raw, exc.headers) if len(raw) <= 1024 * 1024 else "NON_JSON_RESPONSE"
             except (ValueError, OSError):
-                payload = {}
-        return exc.code, {"diagnostic": groq_error_class(payload)}
+                detail = "NO_STRUCTURED_ERROR"
+        return exc.code, {"diagnostic": detail}
     except (URLError, OSError, ValueError):
         return 0, {}
 
@@ -270,8 +304,7 @@ def groq_diagnose(env, get=metadata_get):
             status = 0
         if status != 200:
             detail = data.get("diagnostic")
-            if not isinstance(detail, str) or detail not in GROQ_ERROR_CODES | {
-                    "NO_STRUCTURED_ERROR", "PERMISSIONS_ERROR", "UNCLASSIFIED_STRUCTURED_ERROR"}:
+            if not isinstance(detail, str) or detail not in GROQ_ERROR_CODES | GROQ_RESPONSE_CLASSES:
                 detail = groq_error_class(data)
             print(f"GROQ_{label} http={status} detail={detail}")
         return status, data
