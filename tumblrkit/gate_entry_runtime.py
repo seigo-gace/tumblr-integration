@@ -107,11 +107,11 @@ class GateEntry:
                 "JOIN campaign_links cl ON cl.link_id=l.link_id AND cl.campaign_id=r.campaign_id "
                 "JOIN gate_entry_inbox i ON i.link_id=l.link_id AND i.user_id=r.telegram_user "
                 "WHERE r.used_subject IS NOT NULL AND r.dual_status_sent=0 AND r.checked_at<=? "
-                "AND c.state='open' AND c.deadline>? AND a.active=1 "
+                "AND c.state='open' AND a.active=1 "
                 "AND i.state='verified' AND i.reason='gate_member_verified' "
                 "AND EXISTS(SELECT 1 FROM campaign_channel_evidence e WHERE e.campaign_id=r.campaign_id "
                 "AND e.applicant_id=r.telegram_user AND e.channel='tumblr' AND e.subject=r.used_subject) "
-                "ORDER BY r.checked_at,r.token_digest,i.event_seq,i.link_id LIMIT 1",(now-60,now)).fetchone()
+                "ORDER BY r.checked_at,r.token_digest,i.event_seq,i.link_id LIMIT 1",(now-60,)).fetchone()
             if not row:
                 return
             key,campaign,user,topic,link,seq=row
@@ -367,6 +367,13 @@ class GateEntry:
                             if not self._entry_status_dm(campaign,topic,link,seq,user,"both",now):return
                     else:
                         CampaignContest(self.db,eligibility=proof).enter(campaign,user)
+                elif (bonus and contest[0]=="open"
+                      and channels.cohort(self.db,campaign,user)=="both"
+                      and self.db.execute("SELECT 1 FROM campaign_channel_links WHERE campaign_id=? AND link_id=? AND used_by=?",(campaign,link,user)).fetchone()):
+                    # Admission already committed while the window was open.
+                    # Recover only its idempotent status DM before drawing,
+                    # never qualify a new entrant after the cutoff.
+                    if not self._entry_status_dm(campaign,topic,link,seq,user,"both",now):return
             event_id=hashlib.sha256(f"gate-verified:{link}:{seq}".encode()).hexdigest()
             record_event(self.db,event_id,"member_verified",link)
             finish("verified","gate_member_verified")

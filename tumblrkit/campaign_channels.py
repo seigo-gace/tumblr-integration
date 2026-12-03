@@ -430,7 +430,7 @@ def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
                 db.execute("UPDATE campaign_channel_evidence SET applicant_id=? WHERE campaign_id=? AND channel='tumblr' AND subject=?",(user,campaign,subject))
                 db.execute("DELETE FROM campaign_entries WHERE campaign_id=? AND applicant_id=? AND status='entered'",(campaign,applicant))
             applicant=user
-            if db.execute("UPDATE campaign_reverse_links SET used_subject=? WHERE COALESCE(active_digest,token_digest)=? AND used_subject IS NULL",(subject,reverse_key)).rowcount!=1:
+            if db.execute("UPDATE campaign_reverse_links SET used_subject=?,checked_at=0 WHERE COALESCE(active_digest,token_digest)=? AND used_subject IS NULL",(subject,reverse_key)).rowcount!=1:
                 raise ValueError("campaign_identity_link_invalid")
         blog=evidence.get("blog_name")
         if blog is not None:

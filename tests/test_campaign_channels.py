@@ -335,21 +335,59 @@ class IntegratedChannelTests(unittest.TestCase):
         self.tg.campaign_status_dm=send
         self.sync._notify_reverse_completion(self.now+61)
         self.assertEqual(status,[])
-        evidence={"subject":UUIDS[0],"followed":True,"earliest_follow_at":self.now,"observed_at":self.now}
-        self.assertTrue(c.record_tumblr(self.db,"dual-status",evidence,self.now,reverse_key=key)["qualified"])
-        self.sync._notify_reverse_completion(self.now+61)
+        cutoff=self.deadline+120
+        evidence={"subject":UUIDS[0],"followed":True,"earliest_follow_at":self.now,"observed_at":cutoff-1}
+        self.assertTrue(c.record_tumblr(self.db,"dual-status",evidence,cutoff-1,reverse_key=key)["qualified"])
+        self.sync._notify_reverse_completion(cutoff-1)
         self.assertEqual(len(status),1)
         self.assertEqual(status[0][:2],("100","45"))
         self.assertIn("合計2点",status[0][3])
-        self.sync._notify_reverse_completion(self.now+62)
+        self.sync._notify_reverse_completion(cutoff)
         self.assertEqual(len(status),1)
-        # Simulate a subsequent timer within the still-open campaign, with the
-        # same operation key (GATE returns its existing receipt).
-        self.sync._notify_reverse_completion(self.now+122)
+        # Existing qualification is frozen before the deadline; receipt recovery
+        # is still allowed after cutoff, until the draw changes the state.
+        self.sync._notify_reverse_completion(cutoff+60)
         self.assertEqual(status[0],status[1])
         self.assertEqual(self.db.execute("SELECT dual_status_sent FROM campaign_reverse_links WHERE token_digest=?",(key,)).fetchone(),(1,))
-        self.sync._notify_reverse_completion(self.now+123)
+        self.sync._notify_reverse_completion(cutoff+61)
         self.assertEqual(len(status),2)
+
+    def test_forward_dual_status_recovers_after_entry_cutoff_without_new_entry(self):
+        cutoff=self.deadline
+        self.owner.create("forward-cutoff","賞品",deadline=cutoff,winners=2,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":1,"telegram":1,"both":0},channel_draw_mode="channel_bonus")
+        self.now+=3
+        self.assertTrue(c.record_tumblr(self.db,"forward-cutoff",{"subject":UUIDS[0],"followed":True,
+            "earliest_follow_at":self.now,"observed_at":self.now},self.now)["qualified"])
+        public_url(self.db,"forward-cutoff")
+        link=self.sync.prepare("forward-cutoff","consent:cutoff")["link_id"]
+        c.bind_link(self.db,"forward-cutoff",link,UUIDS[0],cutoff,self.now)
+        self.events[link]=[{"seq":"1","user_id":"45","opened_at":cutoff-2}]
+        self.join["45"]=(link,cutoff-1)
+        self.sync._receive(link,"100",0)
+        sent=[]
+        self.tg.supports_campaign_status=lambda topic:True
+        def deliver(topic,user,event,text,url):
+            sent.append((topic,user,event,text,url))
+            return {"verified":len(sent)>1}
+        self.tg.campaign_status_dm=deliver
+        pending=(link,1,"45","100",None,"forward-cutoff")
+        self.sync._admit(pending,cutoff-1)
+        self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone(),("pending",))
+        self.assertEqual(c.cohort(self.db,"forward-cutoff","45"),"both")
+        self.sync._admit(pending,cutoff+31)
+        self.assertEqual(sent[0],sent[1])
+        self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone(),("verified",))
+        self.assertEqual(len(self.owner.entries("forward-cutoff")),1)
+        # A different person opening the same link after cutoff is never admitted.
+        self.events[link].append({"seq":"2","user_id":"46","opened_at":cutoff+32})
+        self.join["46"]=(link,cutoff+33)
+        self.sync._receive(link,"100",1)
+        self.sync._admit((link,2,"46","100",None,"forward-cutoff"),cutoff+34)
+        self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=? AND user_id='46'",(link,)).fetchone(),("rejected",))
+        self.assertEqual(len(self.owner.entries("forward-cutoff")),1)
+        self.assertEqual(len(sent),2)
 
     def test_authenticated_revisit_rotates_reverse_without_new_entry(self):
         from urllib.parse import parse_qs,urlsplit
