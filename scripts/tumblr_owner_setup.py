@@ -92,46 +92,49 @@ def reset_token(path, root, target_sha):
             pending.unlink()
 
 
-def setup_ai_config(path, root):
-    """Owner-local provisioning of existing project credentials, never rotation.
+def setup_ai_config(path, root, routing_mode="legacy_split"):
+    """Activate the existing project credentials, preserving every saved key.
 
-    The registered CI values are write-only outside their workflow. Consume an
-    already supplied owner environment first; only the interactive owner may
-    enter an existing key if the private runtime has not received it.
+    The normal production configuration is the established Gemini/Groq split.
+    Explicit free_router mode is available for owner-controlled emergency use.
+    No credential is overwritten, exported from CI, or printed.
     """
+    if routing_mode not in ("legacy_split", "free_router"):
+        raise SetupError("AI_ROUTING_MODE_INVALID")
     info = path.parent.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
             or info.st_mode & 0o077):
         raise SetupError("PRIVATE_FOLDER_PERMISSIONS")
     try:
-        path.lstat()
+        original = path.lstat()
     except FileNotFoundError:
-        pass
-    else:
-        if not validated_live_ai(root, owner_runtime_env(root, path=path)):
-            raise SetupError("EXISTING_AI_CONFIG_NOT_ENABLED")
-        return "EXISTING"
-    keys = {name: os.environ[name] for name in AI_PROVIDER_KEYS if os.environ.get(name)}
-    if not keys.get("TUMBLR_OPENROUTER_API_KEY"):
+        original = None
+    saved = owner_runtime_env(root, path=path) if original is not None else dict(os.environ)
+    keys = {name: saved[name] for name in AI_PROVIDER_KEYS if saved.get(name)}
+    required = AI_PROVIDER_KEYS if routing_mode == "legacy_split" else ("TUMBLR_OPENROUTER_API_KEY",)
+    if original is not None and saved.get("TUMBLR_AI_ROUTING_MODE") == routing_mode:
+        if all(keys.get(name) for name in required) and validated_live_ai(root, saved):
+            return "EXISTING"
+    for name in required:
+        if keys.get(name):
+            continue
         if not sys.stdin.isatty() or not sys.stderr.isatty():
             raise SetupError("OWNER_AI_LOCAL_INPUT_REQUIRED")
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             try:
-                keys["TUMBLR_OPENROUTER_API_KEY"] = getpass.getpass(
-                    "登録済み本番OpenRouter APIキー（入力は非表示）: ").strip()
+                keys[name] = getpass.getpass("登録済み本番 " + name + "（入力は非表示）: ").strip()
             except (getpass.GetPassWarning, EOFError):
                 raise SetupError("OWNER_AI_LOCAL_INPUT_REQUIRED") from None
-    config = {"live_enabled": True, "routing_mode": "free_router",
-              "openrouter_model": "openrouter/free", "provider_keys": keys}
+    config = {"live_enabled": True, "routing_mode": routing_mode,
+              "openrouter_model": saved.get("TUMBLR_OPENROUTER_MODEL", "openrouter/free"),
+              "provider_keys": keys}
     supplied = owner_ai_settings(root, config)
     if any(name in os.environ and os.environ[name] != value
            for name, value in supplied.items()):
         raise SetupError("AI_OWNER_ENV_CONFLICT")
     if not validated_live_ai(root, supplied):
         raise SetupError("AI_CONFIG_INVALID")
-    # Reuse the app's existing private owner directory. Create atomically;
-    # never overwrite another credential or persist a partial configuration.
     fd, name = tempfile.mkstemp(prefix=".ai-runtime-", dir=path.parent)
     pending = Path(name)
     try:
@@ -140,19 +143,31 @@ def setup_ai_config(path, root):
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(pending, path)
+        if original is None:
+            os.link(pending, path)
+        else:
+            # The existing file is private and read through the guarded loader.
+            # Abort if another owner operation changed it before this update.
+            current = path.lstat()
+            if (current.st_dev, current.st_ino, current.st_mtime_ns, current.st_size) != (
+                    original.st_dev, original.st_ino, original.st_mtime_ns, original.st_size):
+                raise SetupError("AI_OWNER_CONFIG_CHANGED")
+            os.replace(pending, path)
     finally:
         pending.unlink(missing_ok=True)
-    return "CREATED_BY_OWNER"
-
+    return "CREATED_BY_OWNER" if original is None else "ROUTING_UPDATED_BY_OWNER"
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--target-sha", required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--reset-token", action="store_true")
-    mode.add_argument("--activate-ai", action="store_true", help="Owner-local activation using existing project key")
+    mode.add_argument("--activate-ai", action="store_true", help="Owner-local activation using existing project keys")
+    parser.add_argument("--ai-routing-mode", choices=("legacy_split", "free_router"),
+                        help="Explicit owner selection: normal split or emergency free router")
     args = parser.parse_args()
+    if args.ai_routing_mode is not None and not args.activate_ai:
+        parser.error("--ai-routing-mode requires --activate-ai")
     root = Path(__file__).resolve().parents[1]
     path = private_password_file()
     if args.reset_token:
@@ -161,7 +176,8 @@ def main():
         state = setup_token(path)
         print("OWNER_TOKEN=" + state, flush=True)
         if args.activate_ai:
-            ai_state = setup_ai_config(path.parent / AI_OWNER_FILENAME, root)
+            ai_state = setup_ai_config(path.parent / AI_OWNER_FILENAME, root,
+                                       args.ai_routing_mode or "legacy_split")
             print("OWNER_AI_CONFIGURATION=" + ai_state, flush=True)
         process = subprocess.run(
             [sys.executable, "-B", str(root / "scripts" / "tumblr_release.py"),
