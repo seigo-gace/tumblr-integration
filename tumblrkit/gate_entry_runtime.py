@@ -196,6 +196,39 @@ class GateEntry:
                 if event!=("entry",link):raise ValueError("campaign_event_id_conflict")
                 self.db.execute("UPDATE gate_entry_links SET cursor=MAX(cursor,?) WHERE link_id=?",(seq,link))
 
+    def _entry_status_dm(self,campaign,topic,link,seq,user,kind,now):
+        """Recipient-bound status delivery; no new admission from a status request."""
+        from tumblrkit import campaign_channels as c
+        from tumblrkit.campaign_participant import _public_link
+        allocation=c.terms(self.db,campaign)
+        if not allocation or allocation.get("draw_mode")!="channel_bonus":return False
+        support=getattr(self.telegram,"supports_campaign_status",None)
+        send=getattr(self.telegram,"campaign_status_dm",None)
+        if not callable(support) or not callable(send):return False
+        event=hashlib.sha256(f"campaign-status:{link}:{seq}:{kind}".encode()).hexdigest()
+        if self.db.execute("SELECT 1 FROM events WHERE id=? AND kind='campaign_status_dm_verified'",(event,)).fetchone():return True
+        title=self.db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()[0]
+        url_link=None
+        if kind=="both":
+            text=f"🎊 {title}：ダブルチャンス応募完了！\n✓ Tumblr応募済み\n✓ Telegram応募済み\n当選時の賞品：合計{allocation['quantities']['both']}点。"
+            url_link=_public_link(self.db,campaign)
+        elif kind=="telegram":
+            text=f"🎉 {title}：Telegram応募済みです。\nTumblrでも応募する場合は、本人専用の応募案内DMから進んでください。Telegram単独応募も有効です。"
+        else:
+            text=f"{title}\nすでにグループに参加されているため、今回のTelegram新規参加枠は対象外です。成立済みのTumblr応募はこの操作で変更されません。"
+            contest=self.db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+            if contest and contest[0]=="open" and now<contest[1]:
+                text+="\nTumblrの新規応募条件を満たせばTumblr枠に応募できます。アカウントをお持ちでない方も登録からご案内します。"
+                url_link=_public_link(self.db,campaign)
+        try:
+            if not support(topic):return False
+            reply=send(topic,user,event,text,url_link)
+        except (OSError,ValueError,TypeError,PermissionError):
+            return False
+        if not isinstance(reply,dict) or reply.get("verified") is not True:return False
+        record_event(self.db,event,"campaign_status_dm_verified",link)
+        return True
+
     def _admit(self,pending,now):
         link,seq,user,topic,code,campaign=pending
         with self.db:self.db.execute("UPDATE gate_entry_inbox SET checked_at=? WHERE link_id=? AND event_seq=?",(now,link,seq))
@@ -210,8 +243,25 @@ class GateEntry:
             # Already admitted records survive a restart between ledger write and inbox completion.
             if not self.db.execute("SELECT 1 FROM campaign_entries WHERE campaign_id=? AND applicant_id=?",(campaign,user)).fetchone():
                 finish("rejected","campaign_not_accepting_entries");return
+        from tumblrkit import campaign_channels as channels
+        allocation=channels.terms(self.db,campaign) if contest else None
+        bonus=bool(allocation and allocation.get("draw_mode")=="channel_bonus")
+        source=self.db.execute("SELECT source_post_id FROM campaign_links WHERE link_id=?",(link,)).fetchone()
+        is_member_route=bool(source and source[0]=="campaign-member")
+        if bonus and is_member_route and self.db.execute("SELECT 1 FROM campaign_channel_evidence WHERE campaign_id=? AND applicant_id=? AND channel='telegram'",(campaign,user)).fetchone():
+            group=channels.cohort(self.db,campaign,user)
+            if self._entry_status_dm(campaign,topic,link,seq,user,group,now):finish("verified","campaign_status_delivered")
+            return
         evidence=GateEligibility(self.db,self.telegram).verified_evidence(campaign,user)
-        if evidence is None:return
+        if evidence is None:
+            if bonus:
+                check=getattr(self.telegram,"entry_join_status",None)
+                try:status=check(topic,link,user) if callable(check) else None
+                except (OSError,ValueError,TypeError,PermissionError):return
+                if isinstance(status,dict) and status.get("join_status")=="existing":
+                    if self._entry_status_dm(campaign,topic,link,seq,user,"existing",now):
+                        finish("rejected","campaign_existing_member")
+            return
         proof=lambda c,u:c==campaign and u==user
         try:
             if code:
@@ -221,6 +271,8 @@ class GateEntry:
                     from tumblrkit import campaign_channels as channels
                     if channels.terms(self.db,campaign):
                         channels.record_telegram(self.db,campaign,link,seq,user,evidence,now)
+                        if bonus and channels.cohort(self.db,campaign,user)=="both":
+                            if not self._entry_status_dm(campaign,topic,link,seq,user,"both",now):return
                     else:
                         CampaignContest(self.db,eligibility=proof).enter(campaign,user)
             event_id=hashlib.sha256(f"gate-verified:{link}:{seq}".encode()).hexdigest()

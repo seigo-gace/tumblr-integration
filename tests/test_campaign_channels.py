@@ -195,6 +195,60 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(len(promoted),2)
         self.assertEqual(self.owner.draw("bonus"),draw)
 
+    def test_reusable_entry_status_and_separate_notices(self):
+        from tumblrkit.catalog_operations import perform
+        from tumblrkit.drafts import DraftStore
+        from tumblrkit.campaign_participant import _view, _public_link
+        import secrets
+        self.owner.create("portable","別の景品",campaign_title="春の企画",deadline=self.deadline,winners=4,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":2,"telegram":2,"both":0},
+                          channel_quantities={"tumblr":1,"telegram":2,"both":3},channel_draw_mode="channel_bonus")
+        original=self.transport
+        sent={}
+        def transport(p):
+            if p["action"]=="campaign_capabilities":
+                return {"verified":True,"contract":"tumblr-gate-v1","account_link":True,"campaign_status":True}
+            if p["action"]=="campaign_status_dm":
+                sent[p["operation_key"]]=p
+                return {"verified":True,"message_id":"90"}
+            return original(p)
+        self.tg.transport=transport
+        drafts=DraftStore(Path(self.tmp.name)/"drafts.sqlite")
+        result=perform("campaign.02",{"campaign_id":"portable"},drafts=drafts,campaign_db=self.db,telegram=self.tg)
+        self.assertTrue(result["ready_for_release"])
+        self.assertIn("春の企画",result["text"])
+        self.assertIn("既存フォロワー",result["text"])
+        self.assertIn("既存グループ会員",result["telegram_text"])
+        self.assertIn("当選：2点",result["text"])
+        self.assertNotEqual(result["draft_id"],result["telegram_draft_id"])
+        self.assertEqual(drafts.meta_of(result["telegram_draft_id"])["destination"],"telegram")
+        member=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id='portable' AND source_post_id='campaign-member'").fetchone()[0]
+        self.assertTrue(result["telegram_buttons"][0][0]["url"].endswith("tc_"+member))
+        # Existing group member is guided to Tumblr, never granted Telegram entry.
+        self.events[member]=[{"seq":"1","user_id":"55","opened_at":self.now-2,"username":"Member55"}]
+        self.join["55"]=("unrelated",self.start-20)
+        self.sync._receive(member,"100",0)
+        self.sync._admit((member,1,"55","100",None,"portable"),self.now)
+        self.assertEqual(self.db.execute("SELECT state,reason FROM gate_entry_inbox WHERE link_id=?",(member,)).fetchone(),("rejected","campaign_existing_member"))
+        self.assertEqual(self.owner.entries("portable"),[])
+        self.assertEqual(len(sent),1)
+        self.assertIn("新規参加枠は対象外",next(iter(sent.values()))["text"])
+        # Current follow state and missing provider time are distinct, never fabricated.
+        for followed,duration,reason in ((False,2,"follow_missing"),(True,None,"follow_time_unknown"),(True,100,"existing_follower")):
+            evidence=c.read_tumblr_identity(Provider(UUIDS[7],followed,duration),"test","owner",clock=lambda:self.now)
+            self.assertEqual(c.record_tumblr(self.db,"portable",evidence,self.now)["reason"],reason)
+        # Fresh visitor gets both optional account guides and standalone route.
+        class Handler:
+            headers={}
+            def _send(inner,status,body,*args,**kwargs):inner.body=body
+        handler=Handler()
+        _view(handler,self.db,_public_link(self.db,"portable"),self.now)
+        self.assertIn("春の企画",handler.body)
+        self.assertIn("Tumblrを初めて利用する方",handler.body)
+        self.assertIn("Telegramを初めて利用する方",handler.body)
+        self.assertIn("Telegramから応募する",handler.body)
+
     def test_generic_quantities_and_assistant_campaign_fixture(self):
         from tumblrkit.assistant import Assistant
         from tumblrkit.conversation_ops import perform

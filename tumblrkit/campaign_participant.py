@@ -150,9 +150,10 @@ def submit_shipping(db,campaign,applicant,fields,now,*,ticket=None):
 def _view(handler,db,link,now,notice=""):
     campaign,prize,deadline,state=_public_campaign(db,link)
     allocation=c.terms(db,campaign)
-    page="<h1>"+_e(prize)+"</h1>"
+    title=db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()
+    page="<h1>"+_e(title[0] if title else prize)+"</h1><p>賞品："+_e(prize)+"</p>"
     from datetime import datetime, timezone, timedelta
-    page+="<p>応募締切："+datetime.fromtimestamp(deadline,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")+"</p>"
+    page+="<p>応募締切："+datetime.fromtimestamp(deadline-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")+"</p>"
     if notice:page+="<p>"+_e(notice)+"</p>"
     page+="<p>"+("Tumblrの新規フォロー＋対象投稿のリブログ" if allocation.get("reblog_post_id") else "Tumblrの新規フォロー")+"・Telegram新規参加の条件を満たした応募者が対象です。</p>"
     labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
