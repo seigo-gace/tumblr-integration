@@ -86,5 +86,35 @@ jobs:
         with:
           python-version: "3.12"
       - run: PYTHONPATH=. python -m unittest tests.test_ai_probe -v
-      # Report only fixed protocol/error classes, not raw denial bodies.
-      - run: PYTHONPATH=. python scripts/tumblr_ai_probe.py --groq-diagnose
+      # Official API curl transport, same fixed endpoint and registered key.
+      # No inference, redirect, proxy change, retry or raw output.
+      - name: Verify documented Groq HTTP client compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$TUMBLR_GROQ_API_KEY" || { echo GROQ_KEY_NOT_SUPPLIED; exit 1; }
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          # Header delivered via stdin, not command arguments.
+          status="$(printf 'Authorization: Bearer %s\n' "$TUMBLR_GROQ_API_KEY" | curl --silent --show-error --max-time 20 --header @- --header 'Accept: application/json' --output "$tmp/body" --dump-header "$tmp/headers" --write-out '%{http_code}' 'https://api.groq.com/openai/v1/models')"
+          PYTHONPATH=. python - "$status" "$tmp/body" "$tmp/headers" <<'PY'
+          import sys,json
+          from pathlib import Path
+          from email.parser import Parser
+          from scripts.tumblr_ai_probe import groq_response_class
+          from tumblrkit.assistant import GROQ_MODEL
+          status=int(sys.argv[1])
+          raw=Path(sys.argv[2]).read_bytes()
+          headers=Parser().parsestr(Path(sys.argv[3]).read_text(errors="replace").split("\n",1)[-1])
+          print("GROQ_CURL_CATALOG_HTTP="+str(status))
+          if status!=200:
+              print("GROQ_CURL_CLASS="+groq_response_class(raw[:1048576],headers))
+              sys.exit(1)
+          models=json.loads(raw).get("data",[])
+          match=any(isinstance(x,dict) and x.get("id")==GROQ_MODEL and x.get("active",True) is True for x in models)
+          print("GROQ_CURL_MODEL_AVAILABLE="+str(match))
+          print("GENERATION_CALLS=ZERO")
+          sys.exit(0 if match else 1)
+          PY
+
