@@ -635,4 +635,11 @@ class ParticipantHttpTests(unittest.TestCase):
                 with closing(connect(dbpath)) as db:
                     rows=CampaignContest(db).entries("reverse")
                     self.assertEqual([(e["applicant_id"],e["cohort"],e["quantity"]) for e in rows],[("45","both",4)])
+                    contest=CampaignContest(db,clock=lambda:now+121)
+                    self.assertEqual(list(contest.draw("reverse").winners), ["45"])
+                    ticket=contest.issue_claim_ticket("reverse","45")["claim_ticket"]
+                status,body,_=req("GET","/participate/claim?ticket="+ticket)
+                self.assertEqual(status,200)
+                self.assertIn("賞品：4点",body)
+                self.assertNotIn("participant-test-token",body)
 

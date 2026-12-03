@@ -324,6 +324,8 @@ def _provider_text(name, payload):
 
 
 class UrllibTransport:
+    MAX_RESPONSE_BYTES = 1024 * 1024
+
     def post(self, url, headers, body):
         request = Request(url, data=body, headers={
             "content-type": "application/json",
@@ -333,12 +335,18 @@ class UrllibTransport:
         }, method="POST")
         try:
             with urlopen(request, timeout=20) as response:
-                return response.status, json.loads(response.read().decode("utf-8"))
+                raw = response.read(self.MAX_RESPONSE_BYTES + 1)
+                if len(raw) > self.MAX_RESPONSE_BYTES:
+                    raise ProviderError("invalid_response")
+                try:
+                    return response.status, json.loads(raw.decode("utf-8"))
+                except (UnicodeError, ValueError):
+                    raise ProviderError("invalid_response") from None
         except HTTPError as error:
-            raw = error.read().decode("utf-8", "replace")
             try:
-                payload = json.loads(raw)
-            except json.JSONDecodeError:
+                raw = error.read(self.MAX_RESPONSE_BYTES + 1)
+                payload = json.loads(raw.decode("utf-8")) if len(raw) <= self.MAX_RESPONSE_BYTES else {}
+            except (UnicodeError, ValueError, OSError):
                 payload = {}
             return error.code, payload
         except (URLError, TimeoutError, socket.timeout, OSError):

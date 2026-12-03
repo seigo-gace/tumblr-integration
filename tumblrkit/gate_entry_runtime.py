@@ -361,7 +361,16 @@ class GateEntry:
         proof=lambda c,u:c==campaign and u==user
         try:
             if code:
-                ReferralManager(self.db,gate=proof).confirm(campaign,user,code)
+                if contest and (contest[0]!="open" or now>=contest[1]):
+                    # Recover only previously committed exact attribution.
+                    prior=self.db.execute("SELECT 1 FROM memberships m JOIN referrals r "
+                        "ON r.campaign_id=m.campaign_id AND r.referrer_id=m.referrer_id "
+                        "WHERE m.campaign_id=? AND m.member_id=? AND r.code=?",
+                        (campaign,user,code)).fetchone()
+                    if not prior:
+                        finish("rejected","campaign_referral_cutoff");return
+                else:
+                    ReferralManager(self.db,gate=proof).confirm(campaign,user,code)
             if contest:
                 if contest[0]=="open" and now<contest[1]:
                     from tumblrkit import campaign_channels as channels

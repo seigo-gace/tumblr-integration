@@ -396,6 +396,35 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual("invalid_response", result["state"])
         self.assertFalse(result["executed"])
 
+    def test_actual_http_transport_invalid_body_stays_in_assistant_recovery(self):
+        from tumblrkit.assistant import HttpProvider, UrllibTransport
+        from unittest.mock import patch
+        from io import BytesIO
+        from urllib.error import HTTPError
+        class Response(BytesIO):
+            status = 200
+        for body in (b"<html>invalid</html>", b"\xff",
+                     b"x" * (UrllibTransport.MAX_RESPONSE_BYTES + 1)):
+            with self.subTest(length=len(body)):
+                adapter = RecordingAdapter()
+                provider = HttpProvider("openrouter", "https://example.invalid", {},
+                                        False, UrllibTransport())
+                with patch("tumblrkit.assistant.urlopen", return_value=Response(body)):
+                    result = Assistant(bridge=Bridge({"tumblr": adapter}),
+                                       providers=[provider]).turn("検索して")
+                self.assertEqual("invalid_response", result["state"])
+                self.assertFalse(result["executed"])
+                self.assertTrue(result["recovery"])
+                self.assertEqual(0, adapter.calls)
+        error = HTTPError("https://example.invalid", 429, "limited", {},
+                          BytesIO(b"not json"))
+        provider = HttpProvider("openrouter", "https://example.invalid", {},
+                                False, UrllibTransport())
+        with patch("tumblrkit.assistant.urlopen", side_effect=error):
+            result = Assistant(providers=[provider]).turn("検索して")
+        self.assertEqual("rate_limited", result["state"])
+        self.assertFalse(result["executed"])
+
     def test_provider_request_identifies_the_client(self):
         from tumblrkit.assistant import HttpProvider, UrllibTransport
         from unittest.mock import patch

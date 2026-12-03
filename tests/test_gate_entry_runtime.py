@@ -91,6 +91,27 @@ class GateEntryTests(unittest.TestCase):
         self.assertTrue(deliver_notice(self.db,self.owner,"contest",event)["verified"])
         self.assertEqual(len([p for p in self.calls if p["action"]=="winner_dm"]),1)
         self.assertFalse(any(p["action"]=="publish" for p in self.calls))
+    def test_existing_contest_entry_cannot_grant_new_referral_after_cutoff(self):
+        import time
+        now=int(time.time())
+        contest=CampaignContest(self.db,clock=lambda:now,eligibility=lambda *_:True)
+        contest.create("late-ref","賞品",deadline=now+60,winners=1,gate_topic_id="100")
+        refs=ReferralManager(self.db)
+        refs.set_tier("late-ref",1,"検証特典")
+        code=refs.issue("late-ref","42")["referral_code"]
+        contest.enter("late-ref","43")
+        self.allowed=True
+        sync=GateEntry(self.db,self.owner)
+        link=sync.prepare("late-ref","referral:"+code,code)["link_id"]
+        self.events=[{"seq":"1","user_id":"43","opened_at":now+61}]
+        sync._receive(link,"100",0)
+        sync._admit((link,1,"43","100",code,"late-ref"),now+62)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM memberships").fetchone()[0],0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM grants").fetchone()[0],0)
+        self.assertEqual(len(contest.entries("late-ref")),1)
+        self.assertEqual(self.db.execute("SELECT state,reason FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone(),
+                         ("rejected","campaign_referral_cutoff"))
+
     def test_conflicting_visit_does_not_create_phantom_event_or_advance_cursor(self):
         create_campaign(self.db,"ref","紹介",{})
         bind_referral_topic(self.db,self.owner,"ref","100")

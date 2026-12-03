@@ -281,7 +281,11 @@ def handle_get(handler,parts):
                 data=_query(parts.query,{"ticket"})
                 campaign,applicant=_ticket_owner(db,data["ticket"],now)
                 row=_winner(db,campaign,applicant,now)
-                _page(handler,"<h1>"+_e(row[2])+"：受取手続き</h1>"+_shipping_form(_hidden("ticket",data["ticket"])))
+                award=c.award(db,campaign,applicant)
+                if c.terms(db,campaign) and award is None:
+                    raise ValueError("campaign_claim_not_available")
+                quantity=award["quantity"] if award else 1
+                _page(handler,"<h1>"+_e(row[2])+"：受取手続き</h1><p>賞品："+str(quantity)+"点</p>"+_shipping_form(_hidden("ticket",data["ticket"])))
     except (ValueError,TypeError,OSError,PermissionError,sqlite3.Error):_error(handler)
     return True
 
