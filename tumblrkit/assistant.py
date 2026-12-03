@@ -570,6 +570,39 @@ class Assistant:
             return self._pack("invalid_response", "AI応答形式が不正なため実行していません。" + omitted, False, recovery=True)
         if len(action) > 128 or len(target) > 256 or len(question) > 2000 or len(reply) > 4000:
             return self._pack("invalid_response", "AI応答が長すぎるため実行していません。" + omitted, False, recovery=True)
+        if "operations" in plan:
+            # Multi-step plans reuse the existing ordered conversation queue.
+            # Validate the complete plan before any operation can execute.
+            operations=plan["operations"]
+            if (action or target or plan.get("fields") or not isinstance(operations,list)
+                    or not 1<=len(operations)<=8):
+                return self._pack("invalid_response","AIの複合操作の形式が不正です。実行していません。",
+                                  False,recovery=True,provider=provider_name)
+            commands=[]
+            for item in operations:
+                if (not isinstance(item,dict) or set(item)!={"action","fields"}
+                        or not isinstance(item["action"],str) or item["action"] not in OPERATION_FIELDS
+                        or not isinstance(item["fields"],dict)):
+                    return self._pack("invalid_tool","AIの複合操作に未登録の操作があります。実行していません。",
+                                      False,recovery=True,provider=provider_name)
+                ident=item["action"]
+                fields=item["fields"]
+                if any(key not in OPERATION_FIELDS[ident] or type(value) not in (str,int)
+                       or len(str(value))>2000 for key,value in fields.items()):
+                    return self._pack("invalid_response","AIの複合操作の入力が不正です。実行していません。",
+                                      False,recovery=True,provider=provider_name)
+                fields=dict(fields)
+                # Never reuse one rights assertion across independent saves.
+                if ident in ("media.02","media.03","media.05"):
+                    fields.pop("rights",None)
+                commands.append({"action":ident,"fields":fields})
+            if question:
+                return self._pack("guidance",redact(question)+"\n回答と操作対象を指定してください。実行していません。"+omitted,
+                                  False,recovery=True,provider=provider_name)
+            self.dialog=blank_dialog()
+            self.dialog["queue"]=commands
+            self.dialog["ai_provider"]=provider_name
+            return self._drain(goals)
         if action in OPERATION_FIELDS:
             self.dialog = blank_dialog()
             self.dialog["current"] = action
@@ -611,6 +644,9 @@ class Assistant:
                 return response
             return self._pack("unclear", "目的をもう少し詳しく教えてください。実行していません。" + omitted,
                               False, recovery=True, provider=provider_name)
+        if question:
+            return self._pack("guidance",redact(question)+omitted,False,recovery=True,
+                              provider=provider_name,action=action)
         response=self._propose(action, target, cleaned, omitted, question, provider_name, ai=True)
         if goals:
             response["plan"]=self._goal_plan(goals)
@@ -632,6 +668,9 @@ class Assistant:
             + "。fieldsの正確なキーと日本語入力名: " + operation_field_schema()
             + "。入力値は利用者が明示したもののみ。未知のID・日時・権利承諾は作らず省略して質問。"
             "questionが必要な場合は実行を指示しない。権利承諾は利用者本人だけが入力する。"
+            + ("" if compose else "。複数の独立した依頼を一緒に実行する場合はactionを空にし、operationsに実行順で最大8件の"
+               "オブジェクト（各actionは79操作のID、fieldsは対応する入力）を入れる。単一操作と混在させない。"
+               "前の操作で初めて判明するIDは推測せず、その項目を省略する。")
             + "。選択目的: " + "・".join(goals or [])
             + "。複数の目的は必ず考慮するが、未接続操作は実行済みと主張しない。"
             + ("。今回は投稿下書きの文章生成だけを行う。完成した本文をfields.textに入れ、"
@@ -873,6 +912,8 @@ class Assistant:
                                   False, recovery=True, provider="conversation")
         if views:
             response["views"] = views
+        if self.dialog.get("ai_provider"):
+            response["provider"]=self.dialog["ai_provider"]
         if goals:
             response["plan"] = {"goals": list(goals), "recommendations": [],
                                 "not_connected_goals": [], "all_actions_count": 0,

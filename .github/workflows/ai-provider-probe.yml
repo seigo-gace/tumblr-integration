@@ -6,7 +6,7 @@ on:
     paths: ['.github/workflows/ai-provider-probe.yml']
 jobs:
   openrouter-free:
-    if: github.event_name == 'workflow_dispatch' || (contains(github.event.head_commit.message, '[verify-free-authoring-once]') || contains(github.event.head_commit.message, '[verify-free-routing-once]') || contains(github.event.head_commit.message, '[verify-free-catalog-once]'))
+    if: github.event_name == 'workflow_dispatch' || (contains(github.event.head_commit.message, '[verify-free-authoring-once]') || contains(github.event.head_commit.message, '[verify-free-routing-once]') || contains(github.event.head_commit.message, '[verify-free-catalog-once]') || contains(github.event.head_commit.message, '[verify-free-composite-once]'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -30,6 +30,8 @@ jobs:
       - if: contains(github.event.head_commit.message, '[verify-free-catalog-once]')
         # Client timeout covers the provider; report only bounded diagnostic fields.
         run: PYTHONPATH=. python scripts/tumblr_ai_authoring_probe.py --catalog
+      - if: contains(github.event.head_commit.message, '[verify-free-composite-once]')
+        run: PYTHONPATH=. python scripts/tumblr_ai_authoring_probe.py --composite
   groq-gemini:
     if: github.event_name == 'workflow_dispatch'
     needs: openrouter-free

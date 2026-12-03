@@ -60,9 +60,36 @@ def verify_catalog_mutation(provider, diagnostic=False):
                   +" favorite="+str(item["favorite"] is True).lower())
         return passed
 
-def main(routing=False,catalog=False):
+def verify_composite(provider,diagnostic=False):
+    """One actual model request, two independent local mutations and readback."""
+    from tests.assistant_acceptance_support import app,candidate,request
+    class CountedProvider:
+        name=provider.name
+        paid=provider.paid
+        calls=0
+        def complete(self,prompt):
+            self.calls+=1
+            return provider.complete(prompt)
+    counted=CountedProvider()
+    with app(providers=[counted]) as (server,root,oauth):
+        candidate(server.httpd.discovery_store)
+        candidate(server.httpd.discovery_store,post="124")
+        result=request(server,timeout=45,message="アプリ内だけで source:123 は閲覧した印を付け、source:124 は好みの投稿に加えてください。両方を指定した順に実行し、最後に保管済みの一覧を見せてください。外部サービスには送信しないでください。")
+        rows={r["candidate_id"]:r for r in server.httpd.library.selected(["source:123","source:124"])["items"]}
+        seen=rows["source:123"]["seen"] is True
+        favorite=rows["source:124"]["favorite"] is True
+        listed=result.get("view",{}).get("data",{}).get("total")==2
+        passed=(counted.calls==1 and result.get("provider")=="openrouter" and result.get("state")=="completed"
+                and seen and favorite and listed and not rows["source:123"]["favorite"] and not rows["source:124"]["seen"])
+        if diagnostic:
+            print("COMPOSITE_DIAGNOSTIC calls="+str(counted.calls)+" seen="+str(seen).lower()
+                  +" favorite="+str(favorite).lower()+" listed="+str(listed).lower()
+                  +" complete="+str(result.get("state")=="completed").lower())
+        return passed
+
+def main(routing=False,catalog=False,composite=False):
     env=os.environ
-    label="CATALOG_ACCEPTANCE" if catalog else ("ROUTING_ACCEPTANCE" if routing else "AUTHORING")
+    label="COMPOSITE_ACCEPTANCE" if composite else ("CATALOG_ACCEPTANCE" if catalog else ("ROUTING_ACCEPTANCE" if routing else "AUTHORING"))
     if (env.get("TUMBLR_AI_LIVE_ENABLED")!="1" or
         env.get("TUMBLR_AI_ROUTING_MODE")!="free_router" or
         env.get("TUMBLR_OPENROUTER_MODEL")!="openrouter/free"):
@@ -79,6 +106,12 @@ def main(routing=False,catalog=False):
         if len(providers)!=1 or providers[0].name!="openrouter" or providers[0].paid:
             print(label+"=FAIL reason=free_route_required")
             return 2
+        if composite:
+            if not verify_composite(providers[0],diagnostic=True):
+                print(label+"=FAIL reason=operation_not_verified")
+                return 1
+            print(label+"=PASS provider=openrouter model=openrouter/free operations=library.03,library.04,library.01")
+            return 0
         if catalog:
             if not verify_catalog_mutation(providers[0],diagnostic=True):
                 print("CATALOG_ACCEPTANCE=FAIL reason=operation_not_verified")
@@ -108,5 +141,6 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--routing",action="store_true")
     parser.add_argument("--catalog",action="store_true")
+    parser.add_argument("--composite",action="store_true")
     args=parser.parse_args()
-    raise SystemExit(main(routing=args.routing,catalog=args.catalog))
+    raise SystemExit(main(routing=args.routing,catalog=args.catalog,composite=args.composite))
