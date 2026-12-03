@@ -212,7 +212,7 @@ class GateEntry:
         if not callable(method) or not callable(support):return
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_reverse_links'").fetchone():return
         c.migrate_reverse_readback(self.db)
-        row=self.db.execute("SELECT v.link_id,v.event_seq,v.user_id,v.opened_at,l.posting_topic_id,cl.campaign_id,cl.source "
+        row=self.db.execute("SELECT v.link_id,v.event_seq,v.user_id,v.opened_at,l.posting_topic_id,cl.campaign_id,cl.source_post_id "
             "FROM gate_entry_revisits v JOIN gate_entry_links l ON l.link_id=v.link_id "
             "JOIN campaign_links cl ON cl.link_id=v.link_id WHERE v.state='pending' ORDER BY v.opened_at,v.event_seq LIMIT 1").fetchone()
         if not row:return
