@@ -56,6 +56,22 @@ class ActionCatalogTests(unittest.TestCase):
         self.assertEqual(unavailable["state"],"not_connected")
         self.assertEqual(len(owner.calls),1)
 
+    def test_explicit_discovery_source_prefix_is_not_duplicated(self):
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.bridge import Bridge
+        class Probe:
+            def __init__(self):self.calls=[]
+            def perform(self,action,target,payload):
+                self.calls.append((action,target))
+                return {"verified":True,"rows":[]}
+        probe=Probe()
+        chat=Assistant(bridge=Bridge({"tumblr":probe}),providers=[])
+        for action,target in (("discovery.05","tag:cats"),("discovery.04","related:owner"),
+                              ("discovery.05","tag:"+"a"*64)):
+            result=chat.turn(catalog_action=action,selected_target=target)
+            self.assertEqual(result["state"],"completed")
+            self.assertEqual(probe.calls[-1],("tumblr.discover",target))
+
     def test_all_action_ids_are_unique_and_not_an_execution_claim(self):
         self.assertEqual(len({action.action_id for action in CATALOG}),79)
         for action in CATALOG:

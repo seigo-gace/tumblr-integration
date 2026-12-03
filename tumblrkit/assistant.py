@@ -355,6 +355,17 @@ def _order(text, providers):
     return ranked
 
 
+def _resolve_catalog_bridge(action_id,target=""):
+    # Explicit canonical source names and bare terms denote the same target.
+    # Normalize only the prefix owned by this particular discovery operation.
+    prefix={"discovery.05":"tag:","discovery.04":"related:"}.get(action_id)
+    if prefix and isinstance(target,str):
+        target=target.strip()
+        if target.startswith(prefix):
+            target=target[len(prefix):].strip()
+    return resolve_bridge_action(action_id,target)
+
+
 class Assistant:
     def __init__(self, bridge=None, providers=None, transport=None, draft_store=None,
                  catalog_perform=None):
@@ -485,7 +496,7 @@ class Assistant:
         if catalog_action is not None:
             from tumblrkit.action_catalog import resolve_bridge_action
             try:
-                action,target=resolve_bridge_action(catalog_action,selected_target or "")
+                action,target=_resolve_catalog_bridge(catalog_action,selected_target or "")
             except ValueError as exc:
                 if str(exc)=="catalog_action_not_connected":
                     return self._pack("not_connected",
@@ -511,7 +522,10 @@ class Assistant:
             edit_target=(selected_action=="tumblr.edit_post" and
                          isinstance(selected_target,str) and
                          re.fullmatch(r"[a-f0-9]{32}:[a-f0-9]{32}",selected_target))
-            maximum=150 if saved_discovery else (65 if edit_target else 64)
+            source_discovery=(selected_action=="tumblr.discover" and
+                              isinstance(selected_target,str) and
+                              selected_target.startswith(("tag:","related:")))
+            maximum=150 if saved_discovery else (72 if source_discovery else (65 if edit_target else 64))
             if (not isinstance(selected_action,str) or selected_action not in ALLOWED
                     or not isinstance(selected_target,str) or not 0<len(selected_target)<=maximum):
                 return self._pack("invalid_tool","未登録の操作または不正な対象を拒否しました。実行していません。",False,recovery=True)
@@ -886,7 +900,7 @@ class Assistant:
         if action in BRIDGE_ROUTES:
             field = BRIDGE_TARGET_FIELD.get(action, "")
             supplied = decision["fields"].get(field, "") if field else ""
-            bridge_action, target = resolve_bridge_action(action, supplied)
+            bridge_action, target = _resolve_catalog_bridge(action, supplied)
             response = self._propose(bridge_action, target, "", "", "", "conversation", ai=False)
             if response["state"] == "confirmation_required":
                 self.dialog["paused"] = True

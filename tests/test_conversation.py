@@ -112,6 +112,13 @@ class ConversationTests(unittest.TestCase):
             self.assertTrue(result["verified"])
             self.assertEqual(probe.seen,[("tumblr.discover","refresh:tag:cats")])
 
+    def test_natural_language_explicit_tag_source_is_not_prefixed_twice(self):
+        probe=Probe()
+        assistant=Assistant(bridge=Bridge({"tumblr":probe}),providers=[])
+        result=assistant.turn("タグから探す\n対象: tag:cats")
+        self.assertEqual(result["state"],"completed")
+        self.assertEqual(probe.seen,[("tumblr.discover","tag:cats")])
+
     def test_every_official_name_selects_its_own_operation(self):
         self.assertEqual(len(FIELDS), 79)
         self.assertEqual(set(FIELDS), {item.action_id for item in CATALOG})
