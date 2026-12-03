@@ -36,9 +36,14 @@ class ProviderFixture:
         if path == "/v2/user/info":
             return {"meta":{"status":200},"response":{"user":{"blogs":[
                 {"name":"fixture","primary":True,"uuid":self.subject}]}}}
+        if path.startswith("/v2/blog/fixture.tumblr.com/posts/"):
+            ident=urlsplit(path).path.rsplit("/",1)[1]
+            return {"meta":{"status":200},"response":{"id_string":ident,"blog":{"uuid":self.subject},
+                "state":"published","timestamp":int(time.time()),
+                "trail":[{"blog":{"uuid":"t:BrowserOwner001"},"post":{"id":"123"}}]}}
         assert path.startswith("/v2/blog/owner.tumblr.com/info?")
         return {"meta":{"status":200},"response":{"blog":{
-            "name":"owner","followed":True,"duration_following_blog":1}}}
+            "name":"owner","uuid":"t:BrowserOwner001","followed":True,"duration_following_blog":1}}}
 
 class OAuthFixture:
     def __init__(self,base):
@@ -161,7 +166,7 @@ def main():
                     for name in ("forward","reverse"):
                         owner.create(name,"検証専用",deadline=now+180,winners=1,claim_seconds=180,gate_topic_id="100",
                           entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":0,"telegram":0,"both":1},
-                          channel_quantities={"tumblr":1,"telegram":1,"both":2})
+                          channel_quantities={"tumblr":1,"telegram":1,"both":2},reblog_post_id="123")
                     forward=local_url(base,public_url(db,"forward"))
                     public_url(db,"reverse")
                     reverse_entry=GateEntry(db,gate).prepare("reverse","campaign-entry")["link_id"]
@@ -190,11 +195,13 @@ def main():
                     ctx=context()
                     page=ctx.new_page()
                     page.goto(forward)
+                    expect(page.get_by_role("link",name="対象投稿のリブログ")).to_be_visible()
+                    page.locator('input[name="reblog"]').fill("https://fixture.tumblr.com/post/456")
                     page.get_by_role("checkbox").check()
                     with page.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
                         page.get_by_role("button",name="Tumblr認証・結果確認").click()
                     assert submitted.value.status==303, ("participant start",submitted.value.status,submitted.value.request.headers.get("origin"))
-                    assert provider.calls==2, ("callback not exchanged",provider.calls,urlsplit(page.url).path,page.locator("main").inner_text()[:160])
+                    assert provider.calls==3, ("callback not exchanged",provider.calls,urlsplit(page.url).path,page.locator("main").inner_text()[:160])
                     expect(page.get_by_text("あなたの結果：応募済み")).to_be_visible()
                     expect(page.get_by_text("応募条件：Tumblr")).to_be_visible()
                     cookies=ctx.cookies()
@@ -221,6 +228,7 @@ def main():
                     p2=second.new_page()
                     provider.subject="t:BrowserFixture002"
                     p2.goto(reverse)
+                    p2.locator('input[name="reblog"]').fill("789")
                     p2.get_by_role("checkbox").check()
                     with p2.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
                         p2.get_by_role("button",name="Tumblr認証・応募").click()
