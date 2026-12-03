@@ -69,3 +69,22 @@ jobs:
         with:
           python-version: "3.12"
       - run: PYTHONPATH=. python scripts/tumblr_ai_probe.py --metadata
+
+  groq-diagnostic:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[diagnose-groq-once]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    env:
+      TUMBLR_GROQ_API_KEY: ${{ secrets.TUMBLR_GROQ_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: PYTHONPATH=. python -m unittest tests.test_ai_probe -v
+      # Report only fixed protocol/error classes, not raw denial bodies.
+      - run: PYTHONPATH=. python scripts/tumblr_ai_probe.py --groq-diagnose
