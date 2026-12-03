@@ -229,7 +229,9 @@ def metadata_get(url, headers):
             return None
     if url not in (GEMINI_MODEL_URL, GROQ_MODEL_URL, GROQ_LIST_URL):
         raise ValueError("metadata_origin_invalid")
-    request = Request(url, headers={"Accept": "application/json", **headers}, method="GET")
+    # Use the same truthful application identity as UrllibTransport in production.
+    request = Request(url, headers={"Accept": "application/json",
+                                    "User-Agent": "tgtumbler-assistant", **headers}, method="GET")
     try:
         with build_opener(NoRedirect()).open(request, timeout=15) as response:
             raw = response.read(1024 * 1024 + 1)

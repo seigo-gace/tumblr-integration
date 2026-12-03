@@ -118,3 +118,6 @@ jobs:
           sys.exit(0 if match else 1)
           PY
 
+
+      - name: Verify actual application HTTP identity on model metadata
+        run: PYTHONPATH=. python scripts/tumblr_ai_probe.py --groq-diagnose
