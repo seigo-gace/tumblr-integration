@@ -72,6 +72,34 @@ class PublisherMediaAcceptance(unittest.TestCase):
             self.assertEqual([x[0] for x in remote.calls].count("edit"),1)
             self.assertEqual([x[0] for x in remote.calls].count("delete"),1)
 
+    def test_ai_paraphrased_post_deletion_uses_existing_confirmation_and_readback(self):
+        from tumblrkit.assistant import ScriptedProvider
+        provider=ScriptedProvider("openrouter",paid=False)
+        with app(providers=[provider]) as (server,root,oauth):
+            drafts=server.httpd.draft_store
+            remote=OfficialFake()
+            publisher=PublisherAdapter("owner",drafts,lambda:"test-owner-token",
+                read_transport=remote,write_transport=remote,budget=Budget())
+            reader=TumblrReadAdapter("owner",oauth/"token",transport=remote,token_provider=lambda:"test-owner-token")
+            reader.publisher=publisher
+            server.assistant.bridge.adapters["tumblr"]=reader
+            execute(self,server,"publisher.01",text="fixture delete")
+            ident=drafts.list()[0]["id"]
+            execute(self,server,"publisher.07",draft_id=ident)
+            provider.payload={"action":"publisher.11","fields":{"target":ident}}
+            result=request(server,message="公開済みの記事を削除してください。\n対象: "+ident)
+            self.assertEqual(result["state"],"confirmation_required",result)
+            self.assertEqual(result["provider"],"openrouter")
+            self.assertFalse(remote.deleted)
+            done=request(server,confirm=True,request_id=result["request_id"])
+            self.assertEqual(done["state"],"completed",done)
+            self.assertTrue(remote.deleted)
+            self.assertEqual(len(provider.prompts),1)
+            self.assertEqual([x[0] for x in remote.calls].count("delete"),1)
+            forbidden=request(server,message="ブログ自体を削除して")
+            self.assertEqual(forbidden["state"],"refused_unlisted")
+            self.assertEqual(len(provider.prompts),1)
+
     def test_media_01_to_07_actual_ledger_files_and_ffmpeg(self):
         with app() as (server,root,oauth):
             store=server.httpd.discovery_store

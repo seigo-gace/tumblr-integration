@@ -96,3 +96,15 @@ Generated from the **actual** `tumblrkit/action_catalog.py` on `feat/initial-mod
 - `analytics.06`: verifies a selected saved Discovery candidate, reports only the most recent Tumblr note-count snapshot and separately this app's verified personal engagement receipts. Notes do NOT mean likes-only count, and no real-time API or invented impressions.
 
 - Registered-tag patrol (existing discovery.01/.05 and engagement.05): all saved tag checkpoints, explicit fresh page per tag, bounded automatic browser continuation without silent truncation, individual failures reported; no automatic retry or unconfirmed follow. Source; live provider unverified.
+
+## 2026-12-03 JST — functional acceptance supersedes the historical navigation inventory
+
+The rows above preserve the original catalog and historical routing inventory; their older "navigation only" descriptions are not current source implementation gaps. Current executable acceptance is the actual authenticated `/assistant` → conversation/AI response → owner/Bridge implementation → result/store checks in the existing tests:
+
+- Account, library and analytics: `tests/test_assistant_acceptance_account_library_analytics.py`.
+- Discovery and engagement: `tests/test_assistant_acceptance_discovery_engagement.py`.
+- Publisher and media: `tests/test_assistant_acceptance_publisher_media.py` (real FFmpeg).
+- Campaign and referral: `tests/test_assistant_acceptance_campaign_referral.py` (synthetic test data only).
+- Exact 79-ID set through actual AI JSON parser and dispatch: `tests/test_assistant_acceptance_model_route.py`. Model and external service responses are explicitly fixtures; no external writes are inferred. All six goal shortcuts and composite operations are exercised.
+- Actual free-router single-operation and ordered composite inference with real local SQLite readback: [single](https://github.com/seigo-gace/tumblr-integration/actions/runs/47060603565), [composite](https://github.com/seigo-gace/tumblr-integration/actions/runs/47064702020). Representative actual inference is not all 79 live utterances or all external operations verified.
+- Exact latest source/CI and remaining runtime evidence are in the existing [PR #1 Current](https://github.com/seigo-gace/tumblr-integration/pull/1). Production acceptance, account/provider authorization and real external results stay separate. Actual campaign operation is not a development-completion prerequisite.

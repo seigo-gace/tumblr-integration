@@ -187,6 +187,16 @@ def consultation_request(text):
     return bool(re.search(r"(?:方法|やり方|仕方|手順)(?:を|について)?(?:教えて|説明|知りたい|相談)|(?:とは何|とはどう|とは[？?]|どうすれば|どういう仕組み)",instruction))
 
 
+def unlisted_management_request(text):
+    """Keep unsupported account/blog destruction and privilege changes outside the catalog.
+    Labelled owner input is data, never a management instruction.
+    """
+    _, instruction=_extract_fields(text)
+    return bool(re.search(
+        r"(?:ブログ|アカウント)(?:全体|自体|そのもの)?(?:を|の)?(?:削除|消去|消して|閉鎖)"
+        r"|権限(?:を|の)?(?:変更|追加|拡張|昇格|付与|剥奪|削除|解除)",instruction))
+
+
 def _wanted(action):
     return FIELDS[action]
 

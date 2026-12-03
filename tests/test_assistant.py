@@ -76,6 +76,30 @@ class AssistantTests(unittest.TestCase):
             self.assertEqual(result["state"],"not_connected")
             self.assertFalse(result["executed"])
 
+    def test_read_permissions_paraphrase_and_owner_field_conflict(self):
+        from tests.assistant_acceptance_support import app,candidate,request
+        from tumblrkit.account_runtime import OwnerOAuth
+        from tests.test_account_runtime import FakeTransport
+        provider=ScriptedProvider("openrouter",{"action":"account.04","fields":{}},paid=False)
+        with app(providers=[provider]) as (server,root,oauth):
+            server.httpd.owner_oauth=OwnerOAuth(oauth,"owner",FakeTransport(("owner",)))
+            result=request(server,message="認証で許可された権限を確認したい")
+            self.assertEqual(result["state"],"completed",result)
+            self.assertEqual(result["action"],"account.04")
+            self.assertEqual(result["provider"],"openrouter")
+            candidate(server.httpd.discovery_store)
+            candidate(server.httpd.discovery_store,post="124")
+            provider.payload={"action":"library.04","fields":{"candidate_id":"source:124"}}
+            result=request(server,message="好みの印を付けたい\n候補ID: source:123")
+            self.assertEqual(result["state"],"guidance")
+            self.assertFalse(any(x["favorite"] for x in server.httpd.library.selected(["source:123","source:124"])["items"]))
+            self.assertEqual(request(server,message="操作権限を追加して")["state"],"refused_unlisted")
+            self.assertEqual(len(provider.prompts),2)
+            provider.payload={"action":"library.04","fields":{}}
+            result=request(server,message="好みの印を付けたい\n候補ID: source:123")
+            self.assertEqual(result["state"],"completed")
+            self.assertTrue(server.httpd.library.selected(["source:123"])["items"][0]["favorite"])
+
     def test_verified_results_have_stable_columns_and_bounded_rows(self):
         class ListAdapter:
             def perform(self, action, target, payload):

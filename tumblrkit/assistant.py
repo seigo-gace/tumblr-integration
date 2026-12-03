@@ -21,7 +21,7 @@ from tumblrkit.bridge import ALLOWED, CONFIRM, Bridge, ActionRequest
 from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
     everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting, consultation_request,
-    registered_patrol, step,
+    registered_patrol, step, unlisted_management_request,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
 
@@ -113,7 +113,7 @@ def redact(text):
 
 def match_index(text):
     found = [action for action, words in INDEX if any(word in text for word in words)]
-    if "削除" in text or "権限" in text:
+    if unlisted_management_request(text):
         return ["unlisted"]
     return found
 
@@ -529,6 +529,10 @@ class Assistant:
         consultation=(selected_action is None and not self.dialog.get("current")
                       and not self.dialog.get("queue") and not self.dialog.get("paused")
                       and not self.dialog.get("registered_active") and consultation_request(uttered))
+        if (selected_action is None and not consultation and not self.dialog.get("current")
+                and unlisted_management_request(uttered)):
+            return self._pack("refused_unlisted","その管理操作は登録された道具に無いため実行していません。",
+                              False,recovery=True)
         if not consultation and (uttered or self.dialog.get("current") or self.dialog.get("queue") or self.dialog.get("paused") or self.dialog.get("registered_active")):
             handled = self._conversation(uttered, goals)
             if handled is not None:
@@ -571,6 +575,9 @@ class Assistant:
         if plan is None:
             if consultation:
                 return self._pack("not_connected","説明を生成するAIが未接続です。操作は実行していません。"+omitted,False,recovery=True)
+            if "削除" in cleaned or "権限" in cleaned:
+                return self._pack("unclear","AIが未接続です。操作を特定できないため実行していません。"+omitted,
+                                  False,recovery=True)
             if goals:
                 return self._goal_guidance(goals)
             return self._local(local, cleaned, omitted)
@@ -626,6 +633,16 @@ class Assistant:
                 if key in OPERATION_FIELDS[action] and isinstance(value, (str, int))
                 and not isinstance(value, bool)
             }
+            # Explicitly labelled owner inputs cannot be silently changed by AI.
+            # Keep absent values available for the ordinary missing-field flow.
+            for key,value in extract(cleaned).items():
+                if key not in OPERATION_FIELDS[action]:
+                    continue
+                if key in self.dialog["fields"] and str(self.dialog["fields"][key])!=value:
+                    self.dialog=blank_dialog()
+                    return self._pack("guidance","指定された入力とAIの解釈が一致しません。対象と入力を再確認してください。実行していません。",
+                                      False,recovery=True,action=action,provider=provider_name)
+                self.dialog["fields"][key]=value
             # Saving rights may only come from the owner, never an inferred
             # value supplied by a language model.
             if action in ("media.02","media.03","media.05"):
