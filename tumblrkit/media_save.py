@@ -399,12 +399,24 @@ class MediaSave:
         if not isinstance(job_id,str) or not KEY.fullmatch(job_id):
             raise MediaError("MEDIA_JOB_INVALID")
         with closing(self._open()) as db:
-            row=db.execute("SELECT state,output_name,output_bytes FROM media_save_jobs WHERE id=?",
+            row=db.execute("SELECT state,output_name,output_bytes,sha256 FROM media_save_jobs WHERE id=?",
                            (job_id,)).fetchone()
         if not row or row[0]!="completed" or row[1] not in {
                 job_id+extension for extension in (".mp4",".jpg",".png",".gif",".webp")}:
             raise MediaError("MEDIA_JOB_NOT_READY")
-        return self._completed_file(job_id,row[1],row[2])
+        path=self._completed_file(job_id,row[1],row[2])
+        self._verify_digest(path,row[3])
+        return path
+
+    @staticmethod
+    def _verify_digest(path,expected):
+        try:
+            with open(path,"rb") as stream:
+                actual=hashlib.file_digest(stream,"sha256").hexdigest()
+        except OSError:
+            raise MediaError("MEDIA_FILE_UNSAFE") from None
+        if actual!=expected:
+            raise MediaError("MEDIA_FILE_INTEGRITY_MISMATCH")
 
     def _completed_file(self,job_id,name,size):
         # Share the same file admission between serving and cached-save results.
@@ -416,7 +428,7 @@ class MediaSave:
             raise MediaError("MEDIA_FILE_UNSAFE")
         return path
 
-    def save(self,candidate_id,media_index,rights_confirmed=False,*,expected_kind=None):
+    def save(self,candidate_id,media_index,rights_confirmed=False,*,expected_kind=None,retry_only=False):
         if rights_confirmed is not True:
             raise MediaError("MEDIA_RIGHTS_CONFIRMATION_REQUIRED")
         if expected_kind not in (None,"image","video"):
@@ -424,11 +436,11 @@ class MediaSave:
         if not self.lock.acquire(blocking=False):
             raise MediaError("MEDIA_BUSY")
         try:
-            return self._save(candidate_id,media_index,expected_kind=expected_kind)
+            return self._save(candidate_id,media_index,expected_kind=expected_kind,retry_only=retry_only)
         finally:
             self.lock.release()
 
-    def _save(self,candidate_id,media_index,*,expected_kind=None):
+    def _save(self,candidate_id,media_index,*,expected_kind=None,retry_only=False):
         self._directory()
         self._space()
         now=int(time.time())
@@ -441,6 +453,8 @@ class MediaSave:
                     raise MediaError("MEDIA_KIND_MISMATCH")
                 previous=db.execute("SELECT id,state,updated_at FROM media_save_jobs WHERE candidate_id=?"
                     " AND media_index=? AND source_url=?",(candidate_id,media_index,url)).fetchone()
+                if retry_only and previous is None:
+                    raise MediaError("MEDIA_RETRY_JOB_MISSING")
                 if previous and previous[1]=="completed":
                     match=db.execute("SELECT id,candidate_id,source_post_id,media_index,state,"
                         "error_code,source_bytes,output_bytes,output_name,source_method,created_at,updated_at"
@@ -456,13 +470,7 @@ class MediaSave:
                         cached_path=self._completed_file(previous[0],name,job["output_bytes"])
                         expected_hash=db.execute("SELECT sha256 FROM media_save_jobs WHERE id=?",
                                                  (previous[0],)).fetchone()[0]
-                        try:
-                            with open(cached_path,"rb") as cached_stream:
-                                actual_hash=hashlib.file_digest(cached_stream,"sha256").hexdigest()
-                        except OSError:
-                            raise MediaError("MEDIA_FILE_UNSAFE") from None
-                        if actual_hash!=expected_hash:
-                            raise MediaError("MEDIA_FILE_INTEGRITY_MISMATCH")
+                        self._verify_digest(cached_path,expected_hash)
                         if expected_kind is not None:
                             suffix=Path(job["output_name"]).suffix.lower()
                             allowed={".mp4"} if expected_kind=="video" else {".png",".jpg",".gif",".webp"}

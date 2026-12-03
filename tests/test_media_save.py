@@ -201,11 +201,33 @@ class MediaSaveTests(unittest.TestCase):
         self.assertEqual(len(self.downloader.calls),2)
         self.assertEqual(self.transcoder.calls,1)
 
+    def test_retry_requires_existing_job_and_preserves_idempotent_result(self):
+        from tumblrkit.conversation_ops import perform
+        payload={"candidate_id":"source:123","media_index":0,"rights":"承諾"}
+        with self.assertRaisesRegex(MediaError,"MEDIA_RETRY_JOB_MISSING"):
+            perform("media.05",payload,{"media":self.worker})
+        self.assertEqual(self.worker.list()["total"],0)
+        self.assertEqual(self.downloader.calls,[])
+        self.transcoder.mode="failed"
+        with self.assertRaisesRegex(MediaError,"MEDIA_CONVERSION_FAILED"):
+            self.worker.save("source:123",0,True)
+        failed=self.worker.list()["jobs"][0]
+        self.assertEqual(failed["state"],"failed")
+        self.transcoder.mode="ok"
+        retry=perform("media.05",payload,{"media":self.worker})
+        self.assertEqual(retry["view"]["id"],failed["id"])
+        calls=list(self.downloader.calls)
+        self.assertEqual(perform("media.05",payload,{"media":self.worker})["view"]["id"],failed["id"])
+        self.assertEqual(self.downloader.calls,calls)
+        self.assertEqual(self.worker.list()["total"],1)
+
     def test_cached_save_rejects_same_size_changed_file_without_fetch(self):
         first=self.worker.save("source:123",0,True)
         path=self.worker.file(first["job_id"])
         data=path.read_bytes()
         path.write_bytes(data[:-1]+bytes([data[-1]^1]))
+        with self.assertRaisesRegex(MediaError,"MEDIA_FILE_INTEGRITY_MISMATCH"):
+            self.worker.file(first["job_id"])
         with self.assertRaisesRegex(MediaError,"MEDIA_FILE_INTEGRITY_MISMATCH"):
             self.worker.save("source:123",0,True)
         self.assertEqual(len(self.downloader.calls),2)

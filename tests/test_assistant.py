@@ -332,6 +332,19 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn("owner@example.com", provider.prompts[0])
         self.assertNotIn("abcdefghijklmnop", provider.prompts[0])
 
+    def test_claim_and_reverse_capabilities_do_not_enter_ai_prompt(self):
+        provider = ScriptedProvider("gemini", {"action": "", "target": "", "question": ""})
+        values = ("a"*43, "b"*43, "c"*43, "d"*43)
+        text = ("これらのリンクについて教えて https://tumblr.example/participate/claim?ticket="+values[0]
+                +" https://tumblr.example/participate?reverse="+values[1]
+                +" https://tumblr.example/oauth/callback?code="+values[2]+"&state="+values[3])
+        Assistant(providers=[provider]).turn(text)
+        self.assertEqual(len(provider.prompts),1)
+        for value in values:
+            self.assertNotIn(value,provider.prompts[0])
+        self.assertIn("ticket=[redacted]",provider.prompts[0])
+        self.assertIn("reverse=[redacted]",provider.prompts[0])
+
     def test_rate_limit_stops_without_consuming_fallback(self):
         paid = ScriptedProvider("groq", error="rate_limited")
         other_paid = ScriptedProvider("gemini", {"action": "analytics.get_summary", "target": "week"})

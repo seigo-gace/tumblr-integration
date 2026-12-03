@@ -541,7 +541,7 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(options[-1], {"rights_confirmed": True, "expected_kind": "image"})
         self.assertTrue(result["view"]["output_name"].endswith(".png"))
         result = perform("media.05", payload, {"media": media})
-        self.assertEqual(options[-1], {"rights_confirmed": True})
+        self.assertEqual(options[-1], {"rights_confirmed": True, "retry_only": True})
         self.assertEqual(checked, [ident, ident, ident])
         media.save = lambda *args, **kwargs: {"verified": False, "state": "completed", "job_id": ident}
         with self.assertRaises(ValueError):

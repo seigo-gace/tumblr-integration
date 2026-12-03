@@ -104,6 +104,10 @@ def redact(text):
     cleaned = SECRET.sub("[redacted]", text)
     cleaned = EMAIL.sub("[redacted]", cleaned)
     cleaned = TELEGRAM.sub("[redacted]", cleaned)
+    # One-time campaign claim/reverse-link capabilities and OAuth secrets
+    # are credentials too, even when pasted as a URL rather than a header.
+    cleaned = re.sub(r"(?i)([?&](?:ticket|reverse|code|state|access_token|refresh_token|client_secret|api_key|token)=)[^&#\s<>]+",
+                     r"\1[redacted]", cleaned)
     return cleaned
 
 

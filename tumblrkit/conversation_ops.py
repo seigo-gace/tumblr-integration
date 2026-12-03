@@ -323,8 +323,10 @@ def _media_candidates(services, payload):
     return result
 
 
-def _media_save(services, payload, expected_kind=None):
+def _media_save(services, payload, expected_kind=None, *, retry_only=False):
     options = {"rights_confirmed": True}
+    if retry_only:
+        options["retry_only"] = True
     if expected_kind is not None:
         options["expected_kind"] = expected_kind
     result = _need(services, "media").save(payload["candidate_id"], payload["media_index"], **options)
@@ -727,7 +729,7 @@ HANDLERS = {
     "media.02": lambda services, payload: _media_save(services, payload, "video"),
     "media.03": lambda services, payload: _media_save(services, payload, "image"),
     "media.04": _media_list,
-    "media.05": _media_save,
+    "media.05": lambda services, payload: _media_save(services, payload, retry_only=True),
     "media.06": _media_list,
     "media.07": _media_capacity,
     "engagement.04": _follow_candidates,
