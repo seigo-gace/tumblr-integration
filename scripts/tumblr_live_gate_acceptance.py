@@ -67,7 +67,7 @@ def run(gate_root, gate_topic, referrer_id=None):
             deadline=int(time.time())+120
             contest=CampaignContest(db)
             contest.create(campaign,"検証専用・賞品なし",deadline=deadline,winners=1,
-                           claim_seconds=300,gate_topic_id=topic)
+                           claim_seconds=300,gate_topic_id=topic,campaign_title=campaign)
             ref=ReferralManager(db,gate=GateEligibility(db,bridge))
             referrer=referrer_id
             code=None
