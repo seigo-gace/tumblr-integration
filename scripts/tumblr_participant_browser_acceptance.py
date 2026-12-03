@@ -264,7 +264,7 @@ def main():
                         assert db.execute("SELECT status FROM campaign_entries WHERE campaign_id='forward' AND applicant_id='41'").fetchone()==("claimed",)
                         assert db.execute("SELECT recipient FROM campaign_shipping_claims WHERE campaign_id='forward'").fetchall()==[("Fixture recipient",)]
                     print("CHROMIUM_PARTICIPANT_CLAIM=PASS",flush=True)
-                    assert provider.calls==4
+                    assert provider.calls==6, ("two three-call verified reblog submissions",provider.calls)
                     browser.close()
                 tls.close()
 if __name__=="__main__":
