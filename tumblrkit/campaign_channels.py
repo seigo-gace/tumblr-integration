@@ -95,11 +95,15 @@ CREATE TABLE IF NOT EXISTS campaign_reverse_links(
  delivery_state TEXT NOT NULL CHECK(delivery_state IN ('sending','sent','needs_reconcile')),
  checked_at INTEGER NOT NULL DEFAULT 0,
  dual_status_sent INTEGER NOT NULL DEFAULT 0 CHECK(dual_status_sent IN (0,1)),
+ active_digest TEXT,
+ delivery_operation TEXT,
+ issued_at INTEGER NOT NULL DEFAULT 0,
  UNIQUE(campaign_id,telegram_user)
 );
 CREATE TABLE IF NOT EXISTS campaign_reverse_sessions(
  session_digest TEXT PRIMARY KEY REFERENCES campaign_participant_sessions(session_digest) ON DELETE CASCADE,
- token_digest TEXT NOT NULL REFERENCES campaign_reverse_links(token_digest)
+ token_digest TEXT NOT NULL REFERENCES campaign_reverse_links(token_digest),
+ generation_digest TEXT
 );
 CREATE TABLE IF NOT EXISTS campaign_participant_oauth(
  state_digest TEXT PRIMARY KEY,
@@ -201,16 +205,22 @@ def migrate_reverse_readback(db):
     """Add bounded receipt polling and a durable dual-status acknowledgement."""
     def columns():
         return {row[1] for row in db.execute("PRAGMA table_info(campaign_reverse_links)")}
-    if {"checked_at","dual_status_sent"} <= columns():
+    fields={"checked_at":"INTEGER NOT NULL DEFAULT 0",
+            "dual_status_sent":"INTEGER NOT NULL DEFAULT 0 CHECK(dual_status_sent IN (0,1))",
+            "active_digest":"TEXT","delivery_operation":"TEXT","issued_at":"INTEGER NOT NULL DEFAULT 0"}
+    sessions=lambda: {row[1] for row in db.execute("PRAGMA table_info(campaign_reverse_sessions)")}
+    if set(fields)<=columns() and "generation_digest" in sessions():
         return
     with db:
         if not db.in_transaction:
             db.execute("BEGIN IMMEDIATE")
         names=columns()
-        if "checked_at" not in names:
-            db.execute("ALTER TABLE campaign_reverse_links ADD COLUMN checked_at INTEGER NOT NULL DEFAULT 0")
-        if "dual_status_sent" not in names:
-            db.execute("ALTER TABLE campaign_reverse_links ADD COLUMN dual_status_sent INTEGER NOT NULL DEFAULT 0 CHECK(dual_status_sent IN (0,1))")
+        for name,definition in fields.items():
+            if name not in names:
+                db.execute("ALTER TABLE campaign_reverse_links ADD COLUMN "+name+" "+definition)
+        if "generation_digest" not in sessions():
+            db.execute("ALTER TABLE campaign_reverse_sessions ADD COLUMN generation_digest TEXT")
+
 
 def migrate_award_quantities(db):
     """Preserve frozen awards while widening only the old 1/2 quantity constraint."""
@@ -367,13 +377,19 @@ def _entry(db,campaign,applicant,now):
                "VALUES(?,?,?,'entered')",(campaign,applicant,now))
 
 def reverse_target(db,key,now):
-    row=db.execute("SELECT campaign_id,telegram_user,expires_at,used_subject FROM campaign_reverse_links WHERE token_digest=?",(key,)).fetchone()
+    row=db.execute("SELECT campaign_id,telegram_user,expires_at,used_subject FROM campaign_reverse_links WHERE COALESCE(active_digest,token_digest)=?",(key,)).fetchone()
     if not row or row[2]<=now or row[3] is not None:
         raise ValueError("campaign_identity_link_invalid")
     open_window(db,row[0],now)
     if not db.execute("SELECT 1 FROM campaign_channel_evidence WHERE campaign_id=? AND channel='telegram' AND subject=? AND applicant_id=?",(row[0],row[1],row[1])).fetchone():
         raise ValueError("campaign_telegram_not_qualified")
     return row[:2]
+
+
+def bind_reverse_session(db,session,key,now):
+    reverse_target(db,key,now)
+    stable=db.execute("SELECT token_digest FROM campaign_reverse_links WHERE COALESCE(active_digest,token_digest)=?",(key,)).fetchone()[0]
+    db.execute("INSERT INTO campaign_reverse_sessions(session_digest,token_digest,generation_digest) VALUES(?,?,?)",(session,stable,key))
 
 
 def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
@@ -414,7 +430,7 @@ def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
                 db.execute("UPDATE campaign_channel_evidence SET applicant_id=? WHERE campaign_id=? AND channel='tumblr' AND subject=?",(user,campaign,subject))
                 db.execute("DELETE FROM campaign_entries WHERE campaign_id=? AND applicant_id=? AND status='entered'",(campaign,applicant))
             applicant=user
-            if db.execute("UPDATE campaign_reverse_links SET used_subject=? WHERE token_digest=? AND used_subject IS NULL",(subject,reverse_key)).rowcount!=1:
+            if db.execute("UPDATE campaign_reverse_links SET used_subject=? WHERE COALESCE(active_digest,token_digest)=? AND used_subject IS NULL",(subject,reverse_key)).rowcount!=1:
                 raise ValueError("campaign_identity_link_invalid")
         blog=evidence.get("blog_name")
         if blog is not None:

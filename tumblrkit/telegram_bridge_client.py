@@ -65,7 +65,7 @@ class LocalTelegramOwner:
 
     def entry_events(self,topic,link,after):
         return self.transport({"action":"entry_events","destination":topic,
-                               "link_id":link,"after":str(after)})
+                               "link_id":link,"after":str(after),"include_revisits":True})
 
     def entry_join_status(self,topic,link,user):
         return self.transport({"action":"entry_join_status","destination":topic,

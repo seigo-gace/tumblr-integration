@@ -192,7 +192,7 @@ def _view(handler,db,link,now,notice=""):
                           "campaign_reblog_not_verified":"対象投稿のリブログを確認できません。投稿URLと公開状態を確認してください。"}
                 page+="<p>"+_e(messages.get(reason,"応募条件を確認できませんでした。必要な操作を行って再認証してください。"))+"</p>"
                 if db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone():
-                    page+="<p>成立済みのTelegram応募は取り消されません。ダブル応募の再試行は元のDMから進めてください。</p>"
+                    page+="<p>成立済みのTelegram応募は取り消されません。ダブル応募の再試行は元のDMから進めてください。リンクを紛失した場合は元のTelegram応募リンクを開き直してください。</p>"
                 else:
                     page+=_telegram_only(db,campaign)
             else:
@@ -249,7 +249,7 @@ def callback_if_participant(handler,query):
             now=int(time.time())
             current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
             if evidence is not None and current and current[0]=="open" and now<current[1]:
-                reverse=db.execute("SELECT token_digest FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
+                reverse=db.execute("SELECT COALESCE(generation_digest,token_digest) FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
                 result=c.record_tumblr(db,campaign,evidence,now,reverse_key=reverse[0] if reverse else None)
                 with db:
                     db.execute("INSERT OR REPLACE INTO campaign_participant_status VALUES(?,?)",(session[0],result["reason"]))
@@ -325,7 +325,7 @@ def handle_post(handler,parts,same_origin):
                     db.execute("INSERT INTO campaign_participant_oauth VALUES(?,?,?)",(c.digest(start.state),key,now+600))
                     if reblog:db.execute("INSERT INTO campaign_session_reblog VALUES(?,?)",(key,reblog))
                     if reverse_key:
-                        db.execute("INSERT INTO campaign_reverse_sessions VALUES(?,?)",(key,reverse_key))
+                        c.bind_reverse_session(db,key,reverse_key,now)
                 handler._send(303,"","text/plain; charset=utf-8",
                               [("Location",start.url),("Set-Cookie",COOKIE+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800")])
             elif parts.path=="/participate/link":

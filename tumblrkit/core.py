@@ -56,6 +56,14 @@ CREATE TABLE IF NOT EXISTS gate_entry_inbox (
  PRIMARY KEY(link_id,event_seq),
  UNIQUE(link_id,user_id)
 );
+CREATE TABLE IF NOT EXISTS gate_entry_revisits (
+ link_id TEXT NOT NULL REFERENCES gate_entry_links(link_id),
+ event_seq INTEGER NOT NULL,
+ user_id TEXT NOT NULL,
+ opened_at INTEGER NOT NULL,
+ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','processed','rejected')),
+ PRIMARY KEY(link_id,event_seq)
+);
 CREATE TABLE IF NOT EXISTS referrals (
  campaign_id TEXT NOT NULL, referrer_id TEXT NOT NULL,
  code TEXT NOT NULL UNIQUE,

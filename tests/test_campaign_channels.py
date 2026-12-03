@@ -351,6 +351,28 @@ class IntegratedChannelTests(unittest.TestCase):
         self.sync._notify_reverse_completion(self.now+123)
         self.assertEqual(len(status),2)
 
+    def test_authenticated_revisit_rotates_reverse_without_new_entry(self):
+        from urllib.parse import parse_qs,urlsplit
+        link=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(link,"45",1)
+        offered=[]
+        self.tg.supports_account_link=lambda topic:True
+        self.tg.offer_account_link=lambda topic,user,event,url:offered.append((user,event,url)) or {"verified":True}
+        self.sync._offer_reverse_link(self.now)
+        old=c.digest(parse_qs(urlsplit(offered[0][2]).query)["reverse"][0])
+        self.events[link].append({"seq":"2","user_id":"45","opened_at":self.now+61,"revisit":True})
+        self.sync._receive(link,"100",1)
+        self.sync._process_reverse_revisit(self.now+61)
+        self.assertEqual(len(offered),2)
+        self.assertNotEqual(offered[0][1],offered[1][1])
+        with self.assertRaises(ValueError):c.reverse_target(self.db,old,self.now+61)
+        new=c.digest(parse_qs(urlsplit(offered[1][2]).query)["reverse"][0])
+        self.assertEqual(c.reverse_target(self.db,new,self.now+61),("multi","45"))
+        self.sync._process_reverse_revisit(self.now+62)
+        self.assertEqual(len(offered),2)
+        self.assertEqual(len(self.owner.entries("multi")),1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone(),(1,))
+
     def test_reverse_account_link_merges_existing_entry_and_rejects_replay(self):
         from urllib.parse import parse_qs,urlsplit
         general=self.sync.prepare("multi","campaign-entry")["link_id"]

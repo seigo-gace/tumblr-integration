@@ -82,6 +82,7 @@ class GateEntry:
         if pending:self._admit(pending,now)
         self._reconcile_reverse_link(now)
         self._offer_reverse_link(now)
+        self._process_reverse_revisit(now)
         self._notify_reverse_completion(now)
 
     def _notify_reverse_completion(self,now):
@@ -132,7 +133,7 @@ class GateEntry:
             if not self.db.in_transaction:
                 self.db.execute("BEGIN IMMEDIATE")
             row=self.db.execute(
-                "SELECT r.token_digest,r.campaign_id,r.telegram_user,g.posting_topic_id "
+                "SELECT r.token_digest,r.campaign_id,r.telegram_user,g.posting_topic_id,r.delivery_operation,r.active_digest "
                 "FROM campaign_reverse_links r JOIN campaign_gate_topics g ON g.campaign_id=r.campaign_id "
                 "JOIN campaign_contests c ON c.campaign_id=r.campaign_id "
                 "JOIN campaigns a ON a.id=r.campaign_id "
@@ -142,9 +143,9 @@ class GateEntry:
                 "ORDER BY r.checked_at,r.token_digest LIMIT 1",(now,now,now-60)).fetchone()
             if not row:
                 return
-            key,campaign,user,topic=row
+            key,campaign,user,topic,operation,generation=row
             self.db.execute("UPDATE campaign_reverse_links SET checked_at=? WHERE token_digest=?",(now,key))
-        event=hashlib.sha256(("campaign-account-link:"+campaign+":"+user).encode()).hexdigest()
+        event=operation or hashlib.sha256(("campaign-account-link:"+campaign+":"+user).encode()).hexdigest()
         try:
             receipt=lookup(topic,user,event)
         except (OSError,ValueError,TypeError):
@@ -154,7 +155,7 @@ class GateEntry:
             return
         with self.db:
             self.db.execute("UPDATE campaign_reverse_links SET delivery_state='sent' "
-                            "WHERE token_digest=? AND delivery_state IN ('sending','needs_reconcile')",(key,))
+                            "WHERE token_digest=? AND active_digest IS ? AND delivery_state IN ('sending','needs_reconcile')",(key,generation))
 
     def _offer_reverse_link(self,now):
         """One private link offer for a qualified Telegram-only applicant; never blind resend."""
@@ -187,8 +188,8 @@ class GateEntry:
         public_url(self.db,campaign)
         token=secrets.token_urlsafe(32);key=c.digest(token)
         with self.db:
-            inserted=self.db.execute("INSERT OR IGNORE INTO campaign_reverse_links(token_digest,campaign_id,telegram_user,expires_at,used_subject,delivery_state,checked_at) VALUES(?,?,?,?,NULL,'sending',?)",
-                                     (key,campaign,user,deadline,now)).rowcount
+            inserted=self.db.execute("INSERT OR IGNORE INTO campaign_reverse_links(token_digest,campaign_id,telegram_user,expires_at,used_subject,delivery_state,checked_at,issued_at) VALUES(?,?,?,?,NULL,'sending',?,?)",
+                                     (key,campaign,user,deadline,now,now)).rowcount
         if inserted!=1:return
         event=hashlib.sha256(("campaign-account-link:"+campaign+":"+user).encode()).hexdigest()
         url=ORIGIN+"/participate?"+urlencode({"reverse":token})
@@ -198,8 +199,53 @@ class GateEntry:
             verified=isinstance(result,dict) and result.get("verified") is True
         except (OSError,ValueError,TypeError):pass
         with self.db:
-            self.db.execute("UPDATE campaign_reverse_links SET delivery_state=? WHERE token_digest=?",
+            self.db.execute("UPDATE campaign_reverse_links SET delivery_state=? WHERE token_digest=? AND active_digest IS NULL",
                             ("sent" if verified else "needs_reconcile",key))
+
+    def _process_reverse_revisit(self,now):
+        """Rotate only after an authenticated repeat visit by an admitted recipient."""
+        from tumblrkit import campaign_channels as c
+        from tumblrkit.campaign_participant import ORIGIN
+        from urllib.parse import urlencode
+        method=getattr(self.telegram,"offer_account_link",None)
+        support=getattr(self.telegram,"supports_account_link",None)
+        if not callable(method) or not callable(support):return
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_reverse_links'").fetchone():return
+        c.migrate_reverse_readback(self.db)
+        row=self.db.execute("SELECT v.link_id,v.event_seq,v.user_id,v.opened_at,l.posting_topic_id,cl.campaign_id,cl.source "
+            "FROM gate_entry_revisits v JOIN gate_entry_links l ON l.link_id=v.link_id "
+            "JOIN campaign_links cl ON cl.link_id=v.link_id WHERE v.state='pending' ORDER BY v.opened_at,v.event_seq LIMIT 1").fetchone()
+        if not row:return
+        link,seq,user,opened,topic,campaign,source=row
+        try:
+            if not support(topic):return
+        except (OSError,ValueError,TypeError):return
+        token=secrets.token_urlsafe(32);generation=c.digest(token)
+        operation=hashlib.sha256(f"campaign-account-link-reissue:{link}:{seq}".encode()).hexdigest()
+        with self.db:
+            if not self.db.in_transaction:self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute("SELECT 1 FROM gate_entry_revisits WHERE link_id=? AND event_seq=? AND state='pending'",(link,seq)).fetchone():return
+            existing=self.db.execute("SELECT r.token_digest,r.issued_at FROM campaign_reverse_links r "
+                "JOIN campaign_contests ct ON ct.campaign_id=r.campaign_id JOIN campaigns a ON a.id=r.campaign_id "
+                "JOIN campaign_entries e ON e.campaign_id=r.campaign_id AND e.applicant_id=r.telegram_user "
+                "WHERE r.campaign_id=? AND r.telegram_user=? AND r.used_subject IS NULL AND r.expires_at>? "
+                "AND ct.state='open' AND ct.deadline>? AND a.active=1 AND e.status='entered' "
+                "AND EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=r.campaign_id AND x.applicant_id=r.telegram_user AND x.channel='telegram') "
+                "AND NOT EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=r.campaign_id AND x.applicant_id=r.telegram_user AND x.channel='tumblr')",(campaign,user,now,now)).fetchone()
+            eligible=(source in ("campaign-entry","campaign-member") and campaign_topic(self.db,campaign)==topic and existing and existing[1]+60<=opened<=now)
+            if not eligible:
+                self.db.execute("UPDATE gate_entry_revisits SET state='rejected' WHERE link_id=? AND event_seq=?",(link,seq));return
+            stable=existing[0]
+            self.db.execute("UPDATE campaign_reverse_links SET active_digest=?,delivery_operation=?,issued_at=?,checked_at=?,delivery_state='sending' WHERE token_digest=?",(generation,operation,now,now,stable))
+            self.db.execute("UPDATE gate_entry_revisits SET state='processed' WHERE link_id=? AND event_seq=?",(link,seq))
+        verified=False
+        try:
+            reply=method(topic,user,operation,ORIGIN+"/participate?"+urlencode({"reverse":token}))
+            verified=isinstance(reply,dict) and reply.get("verified") is True
+        except (OSError,ValueError,TypeError):pass
+        with self.db:
+            self.db.execute("UPDATE campaign_reverse_links SET delivery_state=? WHERE token_digest=? AND active_digest=?",
+                ("sent" if verified else "needs_reconcile",stable,generation))
 
     def _receive(self,link,topic,cursor):
         reply=self.telegram.entry_events(topic,link,cursor)
@@ -216,14 +262,24 @@ class GateEntry:
             username=event.get("username")
             if username is not None and (not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9_]{1,32}",username)):
                 raise ValueError("campaign_event_unverified")
-            batch.append((int(seq),user,opened,username))
-        for seq,user,opened,username in batch:
+            revisit=event.get("revisit",False)
+            if type(revisit) is not bool:raise ValueError("campaign_event_unverified")
+            batch.append((int(seq),user,opened,username,revisit))
+        for seq,user,opened,username,revisit in batch:
             event_id=hashlib.sha256(f"gate-entry:{link}:{seq}".encode()).hexdigest()
             # A source visit, inbox identity and cursor are one durable fact.
             # Do not count a click when its identity conflicts with the inbox.
             with self.db:
                 if not self.db.in_transaction:
                     self.db.execute("BEGIN IMMEDIATE")
+                if revisit:
+                    original=self.db.execute("SELECT opened_at FROM gate_entry_inbox WHERE link_id=? AND user_id=?",(link,user)).fetchone()
+                    if not original or opened<original[0]:raise ValueError("campaign_revisit_unverified")
+                    self.db.execute("INSERT OR IGNORE INTO gate_entry_revisits(link_id,event_seq,user_id,opened_at) VALUES(?,?,?,?)",(link,seq,user,opened))
+                    if self.db.execute("SELECT user_id,opened_at FROM gate_entry_revisits WHERE link_id=? AND event_seq=?",(link,seq)).fetchone()!=(user,opened):
+                        raise ValueError("campaign_event_conflict")
+                    self.db.execute("UPDATE gate_entry_links SET cursor=MAX(cursor,?) WHERE link_id=?",(seq,link))
+                    continue
                 self.db.execute("INSERT OR IGNORE INTO gate_entry_inbox(link_id,event_seq,user_id,opened_at,username) VALUES(?,?,?,?,?)",(link,seq,user,opened,username))
                 row=self.db.execute("SELECT user_id,opened_at FROM gate_entry_inbox WHERE link_id=? AND event_seq=?",(link,seq)).fetchone()
                 if row!=(user,opened):raise ValueError("campaign_event_conflict")
@@ -249,7 +305,7 @@ class GateEntry:
             text=f"🎊 {title}：ダブルチャンス応募完了！\n✓ Tumblr応募済み\n✓ Telegram応募済み\n当選時の賞品：合計{allocation['quantities']['both']}点。"
             url_link=_public_link(self.db,campaign)
         elif kind=="telegram":
-            text=f"🎉 {title}：Telegram応募済みです。\nTumblrでも応募する場合は、本人専用の応募案内DMから進んでください。Telegram単独応募も有効です。"
+            text=f"🎉 {title}：Telegram応募済みです。\nTumblrでも応募する場合は、本人専用の応募案内DMから進んでください。紛失時は元のTelegram応募リンクを開き直してください。Telegram単独応募も有効です。"
         else:
             text=f"{title}\nすでにグループに参加されているため、今回のTelegram新規参加枠は対象外です。成立済みのTumblr応募はこの操作で変更されません。"
             contest=self.db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
