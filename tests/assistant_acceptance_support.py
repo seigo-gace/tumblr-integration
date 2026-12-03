@@ -7,11 +7,12 @@ import tempfile
 import time
 from pathlib import Path
 from contextlib import contextmanager
+from contextvars import ContextVar
 from unittest.mock import patch
 from tumblrkit.action_catalog import BY_ID,BRIDGE_ROUTES
 from tumblrkit.conversation import LABELS,LOCAL_CONFIRM
 from tumblrkit.appserve import AppServer,build_release
-from tumblrkit.assistant import Assistant
+from tumblrkit.assistant import Assistant,HttpProvider
 from tumblrkit.bridge import Bridge
 from tumblrkit.analytics_runtime import AnalyticsAdapter
 from tests.test_app_serve import APP,SHA_A,TOKEN,fetch
@@ -43,10 +44,49 @@ def request(server,**payload):
     assert status==200,(status,raw[:300])
     return json.loads(raw)
 
+_model_route=ContextVar("model_route",default=None)
+
+@contextmanager
+def model_route():
+    """Inject only the external model's JSON response; exercise real parsing and dispatch."""
+    seen=set()
+    token=_model_route.set(seen)
+    try:
+        yield seen
+    finally:
+        _model_route.reset(token)
+
 def operation(server,action,**fields):
     labels={key:label for label,key in LABELS}
-    msg="\n".join([BY_ID[action].name]+[labels[k]+": "+str(v) for k,v in fields.items()])
-    return request(server,message=msg)
+    seen=_model_route.get()
+    if seen is None:
+        msg="\n".join([BY_ID[action].name]+[labels[k]+": "+str(v) for k,v in fields.items()])
+        return request(server,message=msg)
+    previous=server.assistant.providers
+    class ModelTransport:
+        calls=0
+        def post(self,url,headers,body):
+            self.calls+=1
+            prompt=json.loads(body)["messages"][0]["content"]
+            if self.calls==1:
+                assert action+"(" in prompt
+                plan={"action":action,"fields":fields}
+            else:
+                assert "文章生成だけ" in prompt and previous
+                plan=previous[0].complete(prompt)
+            return 200,{"choices":[{"message":{"content":json.dumps(plan,ensure_ascii=False)}}]}
+    transport=ModelTransport()
+    server.assistant.providers=[HttpProvider("openrouter","https://openrouter.ai/api/v1/chat/completions",{},False,transport,model="openrouter/free")]
+    try:
+        # No official operation name: local exact-name parsing cannot satisfy this request.
+        msg="\n".join(["この処理を希望します。"]+[labels[k]+": "+str(v) for k,v in fields.items()])
+        result=request(server,message=msg)
+        assert transport.calls>=1,(action,result)
+        assert result["provider"]=="openrouter",(action,result)
+        seen.add(action)
+        return result
+    finally:
+        server.assistant.providers=previous
 
 def execute(test,server,action,**fields):
     result=operation(server,action,**fields)

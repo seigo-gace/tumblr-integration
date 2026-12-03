@@ -30,9 +30,28 @@ def verify_operation_selection(provider):
                 and result.get("action")=="analytics.get_summary" and bool(rows)
                 and all(row.get("period")=="過去24時間" for row in rows))
 
-def main(routing=False):
+def verify_catalog_mutation(provider):
+    """Real provider chooses an operation; only synthetic local data can change."""
+    from tests.assistant_acceptance_support import app,candidate,request
+    class CountedProvider:
+        name=provider.name
+        paid=provider.paid
+        calls=0
+        def complete(self,prompt):
+            self.calls+=1
+            return provider.complete(prompt)
+    counted=CountedProvider()
+    with app(providers=[counted]) as (server,root,oauth):
+        candidate(server.httpd.discovery_store)
+        result=request(server,message="このアプリ内の好みの投稿コレクションに追加してください。Tumblrには何も送らないでください。\n候補ID: source:123")
+        item=server.httpd.library.selected(["source:123"])["items"][0]
+        return (counted.calls==1 and result.get("provider")=="openrouter"
+                and result.get("state")=="completed" and result.get("action")=="library.04"
+                and item["favorite"] is True)
+
+def main(routing=False,catalog=False):
     env=os.environ
-    label="ROUTING_ACCEPTANCE" if routing else "AUTHORING"
+    label="CATALOG_ACCEPTANCE" if catalog else ("ROUTING_ACCEPTANCE" if routing else "AUTHORING")
     if (env.get("TUMBLR_AI_LIVE_ENABLED")!="1" or
         env.get("TUMBLR_AI_ROUTING_MODE")!="free_router" or
         env.get("TUMBLR_OPENROUTER_MODEL")!="openrouter/free"):
@@ -49,6 +68,12 @@ def main(routing=False):
         if len(providers)!=1 or providers[0].name!="openrouter" or providers[0].paid:
             print(label+"=FAIL reason=free_route_required")
             return 2
+        if catalog:
+            if not verify_catalog_mutation(providers[0]):
+                print("CATALOG_ACCEPTANCE=FAIL reason=operation_not_verified")
+                return 1
+            print("CATALOG_ACCEPTANCE=PASS provider=openrouter model=openrouter/free operation=library.04 persisted=true")
+            return 0
         if routing:
             if not verify_operation_selection(providers[0]):
                 print("ROUTING_ACCEPTANCE=FAIL reason=operation_not_verified")
@@ -71,4 +96,6 @@ if __name__=="__main__":
     import argparse
     parser=argparse.ArgumentParser()
     parser.add_argument("--routing",action="store_true")
-    raise SystemExit(main(routing=parser.parse_args().routing))
+    parser.add_argument("--catalog",action="store_true")
+    args=parser.parse_args()
+    raise SystemExit(main(routing=args.routing,catalog=args.catalog))

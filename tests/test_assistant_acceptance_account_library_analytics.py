@@ -117,3 +117,22 @@ class AccountLibraryAnalyticsAcceptance(unittest.TestCase):
             aborted=request(server,abort=True,request_id=pending["request_id"])
             self.assertEqual(aborted["state"],"aborted")
             self.assertEqual(len(server.httpd.draft_store.list()),1)
+
+    def test_ordered_composite_operations_and_failure_stops_following_mutation(self):
+        from tumblrkit.action_catalog import BY_ID
+        with app() as (server,root,oauth):
+            candidate(server.httpd.discovery_store)
+            candidate(server.httpd.discovery_store,post="124")
+            lib=server.httpd.library
+            first=request(server,message="\n".join((BY_ID["library.03"].name,"候補ID: source:123",
+                BY_ID["library.04"].name,"候補ID: source:124",BY_ID["library.01"].name)))
+            self.assertEqual(first["state"],"completed",first)
+            rows={r["candidate_id"]:r for r in lib.selected(["source:123","source:124"])["items"]}
+            self.assertTrue(rows["source:123"]["seen"])
+            self.assertFalse(rows["source:123"]["favorite"])
+            self.assertTrue(rows["source:124"]["favorite"])
+            self.assertEqual(first["view"]["data"]["total"],2)
+            bad=request(server,message="\n".join((BY_ID["library.03"].name,"候補ID: missing:1",
+                BY_ID["library.05"].name,"候補ID: source:123")))
+            self.assertEqual(bad["state"],"failed",bad)
+            self.assertFalse(lib.selected(["source:123"])["items"][0]["watch_later"])

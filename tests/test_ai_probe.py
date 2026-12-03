@@ -108,6 +108,15 @@ class ProbeTests(unittest.TestCase):
         wrong=ScriptedProvider("openrouter",{"action":"analytics.02","target":"","fields":{}},paid=False)
         self.assertFalse(verify_operation_selection(wrong))
 
+    def test_catalog_mutation_probe_checks_real_persisted_result(self):
+        from scripts.tumblr_ai_authoring_probe import verify_catalog_mutation
+        from tumblrkit.assistant import ScriptedProvider
+        good=ScriptedProvider("openrouter",{"action":"library.04","fields":{"candidate_id":"source:123"}},paid=False)
+        self.assertTrue(verify_catalog_mutation(good))
+        self.assertEqual(len(good.prompts),1)
+        wrong=ScriptedProvider("openrouter",{"action":"library.05","fields":{"candidate_id":"source:123"}},paid=False)
+        self.assertFalse(verify_catalog_mutation(wrong))
+
     def test_gemini_answer_skips_a_leading_thought(self):
         from tumblrkit.assistant import _provider_text
         text = _provider_text("gemini", {"candidates": [{"content": {"parts": [
