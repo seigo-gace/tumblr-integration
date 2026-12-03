@@ -176,7 +176,8 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
     if row["entry_mode"]=="channels":
         from tumblrkit.campaign_participant import public_url
         counts=row["channel_counts"]
-        text+="\n応募条件：期間内のTumblr新規フォロー、Telegram新規参加、または両方。"
+        tumblr_condition="Tumblr新規フォロー＋この告知投稿のリブログ" if row.get("reblog_post_id") else "Tumblr新規フォロー"
+        text+="\n応募条件：期間内の"+tumblr_condition+"、Telegram新規参加、または両方。"
         quantities=row["channel_quantities"]
         labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
         text+="\n"+"／".join(f"{labels[k]}：{counts[k]}名（{quantities[k]}点）" for k in labels if counts[k]>0)

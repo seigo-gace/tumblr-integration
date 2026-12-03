@@ -16,6 +16,23 @@ CREATE TABLE IF NOT EXISTS campaign_channel_terms(
  telegram_winners INTEGER NOT NULL CHECK(telegram_winners>=0),
  both_winners INTEGER NOT NULL CHECK(both_winners>=0)
 );
+CREATE TABLE IF NOT EXISTS campaign_reblog_terms(
+ campaign_id TEXT PRIMARY KEY REFERENCES campaign_channel_terms(campaign_id),
+ target_post_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_reblog_evidence(
+ campaign_id TEXT NOT NULL REFERENCES campaign_channel_terms(campaign_id),
+ subject TEXT NOT NULL,
+ target_post_id TEXT NOT NULL,
+ reblog_id TEXT NOT NULL,
+ reblog_at INTEGER NOT NULL,
+ PRIMARY KEY(campaign_id,subject),
+ UNIQUE(campaign_id,reblog_id)
+);
+CREATE TABLE IF NOT EXISTS campaign_session_reblog(
+ session_digest TEXT PRIMARY KEY REFERENCES campaign_participant_sessions(session_digest) ON DELETE CASCADE,
+ reblog_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS campaign_channel_quantities(
  campaign_id TEXT PRIMARY KEY REFERENCES campaign_channel_terms(campaign_id),
  tumblr_quantity INTEGER NOT NULL CHECK(tumblr_quantity BETWEEN 1 AND 10000),
@@ -156,6 +173,36 @@ def migrate_award_quantities(db):
         db.execute("DROP TABLE campaign_channel_awards_legacy")
 
 
+POST_ID=re.compile(r"[1-9][0-9]{0,24}\Z")
+
+def reblog_target(value):
+    if not isinstance(value,str) or (value!="pending" and not POST_ID.fullmatch(value)):
+        raise ValueError("campaign_reblog_target_invalid")
+    return value
+
+def reblog_input(value):
+    from urllib.parse import urlsplit
+    if not isinstance(value,str) or len(value)>500:
+        raise ValueError("campaign_reblog_input_invalid")
+    value=value.strip()
+    if POST_ID.fullmatch(value):return value
+    u=urlsplit(value)
+    if u.scheme!="https" or u.username or u.password or u.port is not None:
+        raise ValueError("campaign_reblog_input_invalid")
+    host=u.hostname or ""
+    if host.endswith(".tumblr.com") and host!="www.tumblr.com":
+        match=re.fullmatch(r"/post/([1-9][0-9]{0,24})(?:/[^/]*)?/?",u.path)
+    elif host in ("tumblr.com","www.tumblr.com"):
+        match=re.fullmatch(r"/[A-Za-z0-9-]+/([1-9][0-9]{0,24})(?:/[^/]*)?/?",u.path)
+    else:match=None
+    if not match:raise ValueError("campaign_reblog_input_invalid")
+    return match[1]
+
+def set_reblog_target(db,campaign,target):
+    db.execute("INSERT INTO campaign_reblog_terms VALUES(?,?) "
+               "ON CONFLICT(campaign_id) DO UPDATE SET target_post_id=excluded.target_post_id",
+               (campaign,reblog_target(target)))
+
 def terms(db,campaign):
     # Older referral-only connections may not have initialized the contest schema.
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_channel_terms'").fetchone():
@@ -166,8 +213,12 @@ def terms(db,campaign):
         return None
     configured=db.execute("SELECT tumblr_quantity,telegram_quantity,both_quantity FROM campaign_channel_quantities WHERE campaign_id=?",(campaign,)).fetchone()
     # Only historical campaigns without an explicit quantity retain the former rule.
-    return {"owner_blog":row[0],"counts":dict(zip(COHORTS,row[1:])),
+    result={"owner_blog":row[0],"counts":dict(zip(COHORTS,row[1:])),
             "quantities":dict(zip(COHORTS,configured or (1,1,2)))}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_reblog_terms'").fetchone():
+        target=db.execute("SELECT target_post_id FROM campaign_reblog_terms WHERE campaign_id=?",(campaign,)).fetchone()
+        if target:result["reblog_post_id"]=target[0]
+    return result
 
 def open_window(db,campaign,now):
     row=db.execute("SELECT m.starts_at,c.deadline,c.state,a.active FROM campaign_contests c "
@@ -197,19 +248,23 @@ def read_tumblr_subject(transport,token):
         transport.budget.reserve(1)
     return _read_primary(transport,token)["uuid"]
 
-def read_tumblr_identity(transport,token,owner_blog,clock=time.time):
+def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_post_id=None,reblog_id=None):
     """Official authenticated primary blog UUID and documented follow duration.
     The username/UUID are never accepted from a form. An absent optional duration
     is UNKNOWN, not proof of a new follow. No automatic follow or token retention.
     """
     owner=normalize_blog(owner_blog)
+    verify_reblog=bool(target_post_id and target_post_id!="pending" and reblog_id)
+    if verify_reblog:
+        reblog_target(target_post_id)
+        reblog_id=reblog_input(reblog_id)
     if isinstance(transport,OfficialTransport):
-        transport.budget.reserve(2)
+        transport.budget.reserve(3 if verify_reblog else 2)
     primary=[_read_primary(transport,token)]
     # Request start time gives a conservative lower bound on follow time.
     began=int(clock())
     result=_response(transport.get("/v2/blog/"+owner+".tumblr.com/info?"+
-        urlencode({"fields[blogs]":"name,followed,?duration_following_blog"}),token)).get("blog")
+        urlencode({"fields[blogs]":"name,followed,?duration_following_blog"+(",uuid" if verify_reblog else "")}),token)).get("blog")
     ended=int(clock())
     if not isinstance(result,dict) or normalize_blog(result.get("name"))!=owner:
         raise ValueError("campaign_tumblr_blog_unverified")
@@ -219,8 +274,25 @@ def read_tumblr_identity(transport,token,owner_blog,clock=time.time):
         blog_name=normalize_blog(primary[0].get("name"))
     except (TypeError,ValueError):
         blog_name=None
-    return {"subject":primary[0]["uuid"],"blog_name":blog_name,"followed":result.get("followed") is True,
+    evidence={"subject":primary[0]["uuid"],"blog_name":blog_name,"followed":result.get("followed") is True,
             "earliest_follow_at":earliest,"observed_at":ended}
+    if verify_reblog and blog_name and result.get("followed") is True:
+        owner_uuid=result.get("uuid")
+        if not isinstance(owner_uuid,str) or not UUID.fullmatch(owner_uuid):
+            raise ValueError("campaign_tumblr_blog_unverified")
+        post=_response(transport.get("/v2/blog/"+blog_name+".tumblr.com/posts/"+reblog_id+"?post_format=npf",token))
+        blog=post.get("blog")
+        trail=post.get("trail")
+        identity_ok=(isinstance(blog,dict) and blog.get("uuid")==evidence["subject"])
+        target_ok=isinstance(trail,list) and any(
+            isinstance(x,dict) and isinstance(x.get("blog"),dict) and x["blog"].get("uuid")==owner_uuid
+            and isinstance(x.get("post"),dict) and str(x["post"].get("id",""))==target_post_id
+            for x in trail)
+        if (identity_ok and target_ok and str(post.get("id_string") or post.get("id") or "")==reblog_id
+                and post.get("state")=="published" and type(post.get("timestamp")) is int):
+            evidence.update(reblog_target=target_post_id,reblog_id=reblog_id,reblog_at=post["timestamp"])
+        evidence["observed_at"]=int(clock())
+    return evidence
 
 def _entry(db,campaign,applicant,now):
     db.execute("INSERT OR IGNORE INTO campaign_entries(campaign_id,applicant_id,entered_at,status) "
@@ -247,6 +319,15 @@ def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
         if (evidence.get("followed") is not True or type(observed) is not int or type(earliest) is not int
                 or not starts<=earliest<=observed<=now<deadline):
             return {"qualified":False,"reason":"new_follow_not_verified"}
+        target=terms(db,campaign).get("reblog_post_id")
+        if target:
+            rid=evidence.get("reblog_id"); at=evidence.get("reblog_at")
+            if (target=="pending" or evidence.get("reblog_target")!=target or not isinstance(rid,str)
+                    or not POST_ID.fullmatch(rid) or rid==target or type(at) is not int or not starts<=at<=observed):
+                return {"qualified":False,"reason":"campaign_reblog_not_verified"}
+            db.execute("INSERT INTO campaign_reblog_evidence VALUES(?,?,?,?,?) "
+                       "ON CONFLICT(campaign_id,subject) DO UPDATE SET reblog_id=excluded.reblog_id,reblog_at=excluded.reblog_at",
+                       (campaign,subject,target,rid,at))
         row=db.execute("SELECT applicant_id FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND subject=?",
                        (campaign,subject)).fetchone()
         applicant=row[0] if row else "tumblr:"+subject
@@ -271,7 +352,7 @@ def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
                    "ON CONFLICT(campaign_id,channel,subject) DO UPDATE SET observed_at=excluded.observed_at,evidence_at=excluded.evidence_at,blog_name=COALESCE(excluded.blog_name,blog_name)",
                    (campaign,subject,applicant,observed,earliest,blog))
         _entry(db,campaign,applicant,now)
-        return {"qualified":True,"reason":"new_follow_verified"}
+        return {"qualified":True,"reason":"new_follow_and_reblog_verified" if target else "new_follow_verified"}
 
 def bind_link(db,campaign,link,subject,expires,now):
     # Only a verified participant session may call this after explicit consent.

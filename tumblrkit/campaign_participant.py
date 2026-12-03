@@ -64,6 +64,14 @@ def _form(handler,keys):
         raise ValueError("campaign_request_invalid")
     return _query(handler._read_body(4096).decode("utf-8"),keys)
 def _hidden(key,value):return '<input type="hidden" name="'+_e(key)+'" value="'+_e(value)+'">'
+def _reblog_field(allocation):
+    target=allocation.get("reblog_post_id")
+    if not target:return ""
+    if target=="pending":return "<p>対象投稿の公開準備中です。</p>"
+    url="https://"+allocation["owner_blog"]+".tumblr.com/post/"+target
+    return ('<p>新規フォローと<a href="'+_e(url)+'">対象投稿のリブログ</a>の両方が必要です。</p>'
+            '<label>あなたのリブログ投稿URLまたは投稿ID <input name="reblog" maxlength="500"></label>')
+
 def _shipping_form(fields):
     return ('<form method="post" action="/participate/claim">'+fields+
             '<p>賞品発送のための情報です。運営者だけが確認します。</p>'
@@ -117,7 +125,7 @@ def _view(handler,db,link,now,notice=""):
     allocation=c.terms(db,campaign)
     page="<h1>"+_e(prize)+"</h1>"
     if notice:page+="<p>"+_e(notice)+"</p>"
-    page+="<p>新規フォロー・新規参加の条件を満たした応募者が対象です。</p>"
+    page+="<p>"+("Tumblrの新規フォロー＋対象投稿のリブログ" if allocation.get("reblog_post_id") else "Tumblrの新規フォロー")+"・Telegram新規参加の条件を満たした応募者が対象です。</p>"
     labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
     page+="<p>"+"、".join(labels[k]+"："+str(allocation["counts"][k])+"名（"+str(allocation["quantities"][k])+"点）" for k in c.COHORTS if allocation["counts"][k]>0)+"</p>"
     session=_session(db,handler,now)
@@ -138,10 +146,11 @@ def _view(handler,db,link,now,notice=""):
                        '<button>Telegram新規参加へ</button></form>')
         else:
             if state=="open" and now<deadline:
-                page+="<p>新規フォローの条件を確認できませんでした。フォロー後に再認証してください。</p>"
+                page+="<p>応募条件を確認できませんでした。必要なフォロー・リブログを行って再認証してください。</p>"
             else:
                 page+="<p>この企画の応募受付は終了しています。確認済みの応募記録はありません。</p>"
     page+=('<form method="post" action="/participate/start">'+_hidden("link",link)+
+           (_reblog_field(allocation) if state=="open" and now<deadline else "")+
            '<p><label><input name="consent" value="yes" type="checkbox" required> '
            '応募・本人確認・結果確認のためTumblr認証情報の必要最小限の利用に同意します。</label></p>'
            '<button>Tumblr認証・結果確認</button></form>')
@@ -180,7 +189,9 @@ def callback_if_participant(handler,query):
             current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
             evidence=None
             if current and current[0]=="open" and int(time.time())<current[1]:
-                evidence=c.read_tumblr_identity(reader.transport,tokens.access_token,allocation["owner_blog"])
+                rid=db.execute("SELECT reblog_id FROM campaign_session_reblog WHERE session_digest=?",(session[0],)).fetchone()
+                evidence=c.read_tumblr_identity(reader.transport,tokens.access_token,allocation["owner_blog"],
+                    target_post_id=allocation.get("reblog_post_id"),reblog_id=rid[0] if rid else None)
                 subject=evidence["subject"]
             else:
                 subject=c.read_tumblr_subject(reader.transport,tokens.access_token)
@@ -209,8 +220,9 @@ def handle_get(handler,parts):
                 if parts.query.startswith("reverse="):
                     data=_query(parts.query,{"reverse"})
                     campaign,_user=c.reverse_target(db,c.digest(data["reverse"]),now)
-                    _page(handler,'<h1>Tumblr応募・本人確認</h1><p>Telegramの応募にTumblrの新規フォローを追加します。</p>'
+                    _page(handler,'<h1>Tumblr応募・本人確認</h1><p>Telegramの応募にTumblrの応募条件を追加します。</p>'
                           '<form method="post" action="/participate/start">'+_hidden("reverse",data["reverse"])+
+                          _reblog_field(c.terms(db,campaign))+
                           '<p><label><input name="consent" value="yes" type="checkbox" required> 両アカウントの応募情報の照合に同意します。</label></p>'
                           '<button>Tumblr認証・応募</button></form>')
                 else:
@@ -235,15 +247,22 @@ def handle_post(handler,parts,same_origin):
                     raise ValueError("campaign_request_invalid")
                 raw=handler._read_body(4096).decode("utf-8")
                 reverse_key=None
-                if "reverse" in parse_qs(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=2):
-                    data=_query(raw,{"reverse","consent"})
+                fields=parse_qs(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=3)
+                if any(len(v)!=1 for v in fields.values()):raise ValueError("campaign_request_invalid")
+                extra={"reblog"} if "reblog" in fields else set()
+                if "reverse" in fields:
+                    data=_query(raw,{"reverse","consent"}|extra)
                     reverse_key=c.digest(data["reverse"])
                     campaign,_user=c.reverse_target(db,reverse_key,now)
                 else:
-                    data=_query(raw,{"link","consent"})
+                    data=_query(raw,{"link","consent"}|extra)
                     campaign,*_=_public_campaign(db,data["link"])
                 if data["consent"]!="yes" or handler.server.owner_oauth is None:
                     raise ValueError("campaign_oauth_not_connected")
+                reblog=data.get("reblog","").strip()
+                if reblog:
+                    if not c.terms(db,campaign).get("reblog_post_id"):raise ValueError("campaign_reblog_input_invalid")
+                    reblog=c.reblog_input(reblog)
                 start=handler.server.owner_oauth._client().begin(("basic",))
                 token=secrets.token_urlsafe(32);key=c.digest(token)
                 with db:
@@ -254,6 +273,7 @@ def handle_post(handler,parts,same_origin):
                         raise ValueError("campaign_oauth_pending_limit")
                     db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,NULL,?)",(key,campaign,now+1800))
                     db.execute("INSERT INTO campaign_participant_oauth VALUES(?,?,?)",(c.digest(start.state),key,now+600))
+                    if reblog:db.execute("INSERT INTO campaign_session_reblog VALUES(?,?)",(key,reblog))
                     if reverse_key:
                         db.execute("INSERT INTO campaign_reverse_sessions VALUES(?,?)",(key,reverse_key))
                 handler._send(303,"","text/plain; charset=utf-8",

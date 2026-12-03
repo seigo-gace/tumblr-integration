@@ -37,9 +37,9 @@ FIELDS = {
     "publisher.09": ("schedule_id", "publish_at"),
     "publisher.10": ("target",), "publisher.11": ("target",),
     "publisher.12": ("target",),
-    "campaign.01": ("campaign_id", "prize", "deadline", "winners", "claim_seconds", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities"),
+    "campaign.01": ("campaign_id", "prize", "deadline", "winners", "claim_seconds", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities", "reblog_post_id"),
     "campaign.02": ("campaign_id",),
-    "campaign.03": ("campaign_id", "deadline", "winners", "claim_seconds", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities"),
+    "campaign.03": ("campaign_id", "deadline", "winners", "claim_seconds", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities", "reblog_post_id"),
     "campaign.04": ("campaign_id",), "campaign.05": ("campaign_id",),
     "campaign.06": ("campaign_id", "deadline"), "campaign.07": ("campaign_id",),
     "campaign.08": ("campaign_id", "event_id"), "campaign.09": ("campaign_id",),
@@ -88,6 +88,7 @@ QUESTIONS = {
     "entry_mode": "応募条件：既存会員も対象／新規参加／Tumblr・Telegramの条件別。",
     "channel_counts": "当選人数をTumblrのみ、Telegramのみ、両方の順に入力してください（例：3,3,3）。合計人数の再入力は不要です。",
     "channel_quantities": "当選者1人あたりの賞品個数をTumblrのみ、Telegramのみ、両方の順に入力できます（省略時は新規企画すべて1点）。",
+    "reblog_post_id": "リブログを必須にする場合は対象投稿ID、告知公開前は pending を入力してください。省略時は従来条件です。",
     "event_id": "通知IDを書いてください。",
     "referrer_id": "紹介者IDを書いてください。",
     "source_post_id": "紹介元の投稿IDを書いてください。",
@@ -107,7 +108,7 @@ QUESTIONS = {
     "apply": "付けるタグをカンマ区切りで書くか、提案だけなら「なし」と書いてください。",
 }
 LABELS = (
-    ("条件別賞品個数", "channel_quantities"), ("条件別当選人数", "channel_counts"), ("応募条件", "entry_mode"), ("現在の本文", "expected_text"), ("下書きID", "draft_id"),
+    ("リブログ対象投稿ID", "reblog_post_id"), ("条件別賞品個数", "channel_quantities"), ("条件別当選人数", "channel_counts"), ("応募条件", "entry_mode"), ("現在の本文", "expected_text"), ("下書きID", "draft_id"),
     ("候補ID", "candidate_id"), ("企画ID", "campaign_id"),
     ("取消操作", "engagement_action"), ("通知ID", "event_id"),
     ("紹介者", "referrer_id"), ("投稿ID", "source_post_id"),
@@ -185,7 +186,7 @@ def _required(action,fields=None):
     multi=action in ("campaign.01","campaign.03") and fields.get("entry_mode") in ("channels","Tumblr・Telegramの条件別")
     return tuple(field for field in _wanted(action)
                  if not (action=="campaign.08" and field=="event_id")
-                 and field not in ("entry_mode","channel_quantities")
+                 and field not in ("entry_mode","channel_quantities","reblog_post_id")
                  and not (field=="channel_counts" and not multi)
                  and not (field=="winners" and multi))
 

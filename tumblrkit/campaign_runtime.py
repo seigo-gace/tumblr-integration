@@ -171,7 +171,7 @@ class CampaignContest:
             raise ValueError("campaign_identifier_invalid")
         return value
 
-    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member", channel_counts=None, owner_blog=None, channel_quantities=None):
+    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member", channel_counts=None, owner_blog=None, channel_quantities=None, reblog_post_id=None):
         self._ident(campaign_id)
         if not isinstance(prize, str) or not 1 <= len(prize.strip()) <= 200:
             raise ValueError("campaign_prize_invalid")
@@ -187,12 +187,13 @@ class CampaignContest:
                 not 1<=len(gate_topic_id)<=13 or gate_topic_id[0]=="0"):
             raise ValueError("campaign_gate_topic_invalid")
         allocation=None
-        if channel_quantities is not None and channel_counts is None:
+        if (channel_quantities is not None or reblog_post_id is not None) and channel_counts is None:
             raise ValueError("campaign_channel_terms_invalid")
         if channel_counts is not None:
             allocation=channels.counts(channel_counts)
             channel_quantities=channel_quantities if channel_quantities is not None else dict.fromkeys(channels.COHORTS,1)
             channels.quantities(channel_quantities)
+            if reblog_post_id is not None:channels.reblog_target(reblog_post_id)
             if entry_mode!="channels" or not gate_topic_id or sum(allocation)!=winners:
                 raise ValueError("campaign_channel_terms_invalid")
             from tumblrkit.tumblr_read import normalize_blog
@@ -215,6 +216,7 @@ class CampaignContest:
                 self.db.execute("INSERT INTO campaign_channel_terms VALUES(?,?,?,?,?)",
                                 (campaign_id,owner_blog,*allocation))
                 channels.save_quantities(self.db,campaign_id,channel_quantities)
+                if reblog_post_id is not None:channels.set_reblog_target(self.db,campaign_id,reblog_post_id)
             if gate_topic_id is not None:
                 self.db.execute(
                     "INSERT INTO campaign_gate_topics VALUES(?,?)",
@@ -222,7 +224,7 @@ class CampaignContest:
         return {"campaign_id":campaign_id,"seed_commitment":commitment,
                 "deadline":deadline,"winners":winners}
 
-    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None,channel_counts=None,channel_quantities=None):
+    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None,channel_counts=None,channel_quantities=None,reblog_post_id=None):
         """Edit only the original adopted terms, before the first entry.
 
         Preserve the draw seed and commitment. After an entrant appears the
@@ -268,8 +270,16 @@ class CampaignContest:
                             or self.db.execute("SELECT 1 FROM campaign_participant_sessions WHERE campaign_id=?",(campaign_id,)).fetchone()):
                             raise ValueError("campaign_entry_mode_locked")
                         channels.save_quantities(self.db,campaign_id,channel_quantities)
+                if reblog_post_id is not None:
+                    target=channels.reblog_target(reblog_post_id)
+                    previous_target=channel_terms.get("reblog_post_id")
+                    if target!=previous_target:
+                        if previous_target!="pending" and (self.db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=?",(campaign_id,)).fetchone()
+                            or self.db.execute("SELECT 1 FROM campaign_participant_sessions WHERE campaign_id=?",(campaign_id,)).fetchone()):
+                            raise ValueError("campaign_entry_mode_locked")
+                        channels.set_reblog_target(self.db,campaign_id,target)
                 entry_mode=None
-            elif entry_mode=="channels" or channel_counts is not None or channel_quantities is not None:
+            elif entry_mode=="channels" or channel_counts is not None or channel_quantities is not None or reblog_post_id is not None:
                 raise ValueError("campaign_channel_mode_requires_new_campaign")
             if entry_mode is not None and entry_mode!=previous:
                 if self.db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=?",(campaign_id,)).fetchone():
@@ -867,6 +877,7 @@ class CampaignContest:
                 item["channel_counts"]=allocation["counts"]
                 item["channel_quantities"]=allocation["quantities"]
                 item["owner_blog"]=allocation["owner_blog"]
+                if "reblog_post_id" in allocation:item["reblog_post_id"]=allocation["reblog_post_id"]
         return result
 
     def outcomes(self,campaign_id):

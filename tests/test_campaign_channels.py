@@ -77,6 +77,40 @@ class IntegratedChannelTests(unittest.TestCase):
         cursor=self.db.execute("SELECT cursor FROM gate_entry_links WHERE link_id=?",(link,)).fetchone()[0]
         self.sync._receive(link,"100",cursor)
         self.sync._admit((link,seq,user,"100",None,"multi"),self.now)
+    def test_optional_reblog_requires_exact_authenticated_published_post_and_window(self):
+        self.owner.create("reblog","賞品",deadline=self.deadline,winners=3,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,
+                          reblog_post_id="pending")
+        public_url(self.db,"reblog")
+        self.owner.configure_entry_terms("reblog",deadline=self.deadline,winners=3,claim_seconds=60,
+            gate_topic_id="100",reblog_post_id="123")
+        self.now+=3
+        now=self.now
+        class ReblogProvider(Provider):
+            def get(inner,path,bearer):
+                if path.startswith("/v2/blog/example.tumblr.com/posts/456?"):
+                    inner.calls.append((path,bearer))
+                    return {"meta":{"status":200},"response":inner.post}
+                response=super(ReblogProvider,inner).get(path,bearer)
+                if path.startswith("/v2/blog/owner.tumblr.com/info?"):
+                    response["response"]["blog"]["uuid"]=UUIDS[7]
+                return response
+        provider=ReblogProvider()
+        provider.post={"id_string":"456","blog":{"uuid":UUIDS[0]},"state":"published","timestamp":now-1,
+                       "trail":[{"blog":{"uuid":UUIDS[7]},"post":{"id":"123"}}]}
+        def verify():
+            return c.read_tumblr_identity(provider,"test","owner",clock=lambda:now,target_post_id="123",reblog_id="456")
+        self.assertFalse(c.record_tumblr(self.db,"reblog",c.read_tumblr_identity(provider,"test","owner",clock=lambda:now),now)["qualified"])
+        for key,bad in (("state","draft"),("blog",{"uuid":UUIDS[1]}),("trail",[{"blog":{"uuid":UUIDS[7]},"post":{"id":"124"}}]),("timestamp",self.start-1)):
+            good=provider.post[key];provider.post[key]=bad
+            self.assertFalse(c.record_tumblr(self.db,"reblog",verify(),now)["qualified"])
+            provider.post[key]=good
+        self.assertTrue(c.record_tumblr(self.db,"reblog",verify(),now)["qualified"])
+        self.assertEqual(self.db.execute("SELECT target_post_id,reblog_id FROM campaign_reblog_evidence WHERE campaign_id='reblog'").fetchone(),("123","456"))
+        self.assertEqual(c.reblog_input("https://example.tumblr.com/post/456/title"),"456")
+        with self.assertRaises(ValueError):c.reblog_input("https://example.com/post/456")
+        with self.assertRaises(ValueError):self.owner.configure_entry_terms("reblog",deadline=self.deadline,winners=3,claim_seconds=60,gate_topic_id="100",reblog_post_id="124")
+
     def test_complete_channel_draw_and_claim_without_duplicate_or_old_follower(self):
         self.assertFalse(self.tumblr(UUIDS[7],duration=100)["qualified"])
         self.assertFalse(self.tumblr(UUIDS[6],duration=None)["qualified"])
