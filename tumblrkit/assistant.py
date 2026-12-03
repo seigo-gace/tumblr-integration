@@ -329,6 +329,8 @@ def _http_failure(status, payload):
         return "provider_access_denied"
     if status == 402 or error == "quota":
         return "free_tier_exhausted"
+    if 500 <= status <= 599:
+        return "provider_unavailable"
     if status != 200 or not isinstance(payload, dict):
         return "failed"
     return None
@@ -387,8 +389,9 @@ class UrllibTransport:
             raise ProviderError('network_unavailable') from None
 
 
-def _order(text, providers):
-    simple = len(text) <= 80 and not any(word in text for word in ("計画", "文章", "書いて", "構成"))
+def _order(text, providers, compose=False):
+    simple = (not compose and len(text) <= 80 and
+              not any(word in text for word in ("計画", "文章", "書いて", "構成", "企画", "設計", "提案", "投稿文", "本文")))
     names = ["groq", "gemini"] if simple else ["gemini", "groq"]
     ranked = []
     for name in names:
@@ -418,6 +421,9 @@ class Assistant:
         self.dialog = blank_dialog()
         self._turn_lock = threading.RLock()
         self._scoped_turns = {}
+        # Per-primary transient outage window, no background retries.
+        # The existing durable quota still admits every external attempt.
+        self._provider_outage_until = {}
         # One durable Owner draft store; no second in-memory draft ledger.
         self.draft_store = draft_store
         self.catalog_perform = catalog_perform
@@ -708,7 +714,7 @@ class Assistant:
         return response
 
     def _ask(self, cleaned, goals=None, compose=False, consultation=False):
-        providers = _order(cleaned, self._available())
+        providers = _order(cleaned, self._available(), compose=compose)
         if not providers:
             return None, "none"
         prompt = (
@@ -736,19 +742,34 @@ class Assistant:
             + ("。今回は説明のみ。actionは空、operationsは省略し、実行指示を返さない。" if consultation else "")
             + "。利用者の文: " + cleaned
         )
-        primary = providers[0]
-        fallback = next((item for item in providers[1:] if item.name == "openrouter" and not item.paid), None)
-        try:
-            plan = primary.complete(prompt)
-            return plan, primary.name
-        except ProviderError as exc:
-            if fallback is None or exc.code in ("rate_limited", "free_tier_exhausted", "model_forbidden", "provider_auth_failed", "provider_access_denied", "ai_disabled", "quota_exhausted", "quota_cooldown", "quota_unavailable"):
-                raise
+        return self._complete_once(providers, prompt)
+
+    def _complete_once(self, providers, prompt):
+        """One external call per explicit request, never a burst of retries.
+
+        Only a transient network/service outage enables the free backup for
+        subsequent requests. Authentication, permissions, model restrictions,
+        quota errors and invalid responses do not trigger automatic switching.
+        """
+        with self._turn_lock:
+            primary = providers[0]
+            fallback = next((item for item in providers[1:]
+                             if item.name == "openrouter" and not item.paid), None)
+            now = time.monotonic()
+            if (fallback is not None and primary.name in ("groq", "gemini")
+                    and self._provider_outage_until.get(primary.name, 0) > now):
+                # This is a new owner request, not a replay of the failed one.
+                # The same persistent quota/cooldown is enforced by complete().
+                return fallback.complete(prompt), fallback.name
+            self._provider_outage_until.pop(primary.name, None)
             try:
-                plan = fallback.complete(prompt)
-            except ProviderError:
-                raise exc
-            return plan, fallback.name
+                return primary.complete(prompt), primary.name
+            except ProviderError as exc:
+                if (fallback is not None and primary.name in ("groq", "gemini")
+                        and exc.code in ("network_unavailable", "provider_unavailable")):
+                    self._provider_outage_until[primary.name] = time.monotonic() + 300
+                    raise ProviderError("free_backup_available") from None
+                raise
 
     def _goal_plan(self, goals):
         """Display only real dispatch contracts; never silently omit a goal."""
@@ -1686,8 +1707,10 @@ class Assistant:
             return "無料枠保護のため、追加のAI呼出を停止しました。外部へ送信していません。"
         if code == "invalid_response":
             return "AIの応答形式を安全に解釈できませんでした。実行していません。"
-        if code == "network_unavailable":
-            return "AI Providerへの通信に失敗しました。実行していません。"
+        if code == "free_backup_available":
+            return "主担当AIとの通信またはサービスに障害があります。操作は実行していません。前回の呼出から60秒以上経って再送すると、無料OpenRouterに切り替えます。"
+        if code in ("network_unavailable", "provider_unavailable"):
+            return "AI Providerへの通信またはサービスに障害があります。実行していません。"
         if code == "rate_limited":
             return "AI Providerの回数制限です。実行していません。"
         if code == "model_forbidden":

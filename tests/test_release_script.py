@@ -73,7 +73,12 @@ class ReleaseScriptContract(unittest.TestCase):
             gemini_only["TUMBLR_GEMINI_API_KEY"] = "not-real-key"
             with self.assertRaisesRegex(release.ReleaseError,"AI_PROVIDER_KEY_NOT_CONFIGURED"):
                 release.validated_live_ai(root,gemini_only)
-            self.assertTrue(release.validated_live_ai(root,{**gemini_only,"TUMBLR_AI_ROUTING_MODE":"legacy_split"}))
+            with self.assertRaisesRegex(release.ReleaseError,"AI_SPLIT_REQUIRES_ALL_THREE_PROVIDERS"):
+                release.validated_live_ai(root,{**gemini_only,"TUMBLR_AI_ROUTING_MODE":"legacy_split"})
+            self.assertTrue(release.validated_live_ai(root,{**opt,
+                "TUMBLR_AI_ROUTING_MODE":"legacy_split",
+                "TUMBLR_GEMINI_API_KEY":"fixture-gemini",
+                "TUMBLR_GROQ_API_KEY":"fixture-groq"}))
             with self.assertRaisesRegex(release.ReleaseError,"AI_PROVIDER_ROUTING_INVALID"):
                 release.validated_live_ai(root,{**opt,"TUMBLR_OPENROUTER_MODEL":"paid/model"})
             with self.assertRaisesRegex(release.ReleaseError,"AI_PROVIDER_KEY_NOT_CONFIGURED"):
@@ -112,7 +117,10 @@ class ReleaseScriptContract(unittest.TestCase):
             quota.write_bytes(b"existing-quota-marker")
             config = private / release.AI_OWNER_FILENAME
             self.assertEqual(release.owner_runtime_env(root, {}, config), {})
-            with patch.dict(os.environ, {"TUMBLR_OPENROUTER_API_KEY": "fixture-only-value"}, clear=True):
+            keys = {"TUMBLR_OPENROUTER_API_KEY": "fixture-only-value",
+                    "TUMBLR_GEMINI_API_KEY": "fixture-gemini",
+                    "TUMBLR_GROQ_API_KEY": "fixture-groq"}
+            with patch.dict(os.environ, keys, clear=True):
                 self.assertEqual(owner.setup_ai_config(config, root), "CREATED_BY_OWNER")
             self.assertEqual(config.stat().st_mode & 0o777, 0o600)
             with patch.dict(os.environ, {}, clear=True):
@@ -122,6 +130,15 @@ class ReleaseScriptContract(unittest.TestCase):
             self.assertEqual(result["TUMBLR_OPENROUTER_MODEL"], "openrouter/free")
             self.assertEqual(result["TUMBLR_AI_QUOTA_DB"], str(quota))
             self.assertEqual(result["TUMBLR_OPENROUTER_API_KEY"], "fixture-only-value")
+            self.assertEqual(result["TUMBLR_AI_ROUTING_MODE"], "legacy_split")
+            self.assertEqual({k: result[k] for k in keys}, keys)
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(owner.setup_ai_config(config, root, "free_router"), "ROUTING_UPDATED_BY_OWNER")
+                emergency = release.owner_runtime_env(root, {}, config)
+                self.assertEqual(emergency["TUMBLR_AI_ROUTING_MODE"], "free_router")
+                self.assertEqual({k: emergency[k] for k in keys}, keys)
+                self.assertEqual(owner.setup_ai_config(config, root), "ROUTING_UPDATED_BY_OWNER")
+            self.assertEqual(release.owner_runtime_env(root, {}, config)["TUMBLR_AI_ROUTING_MODE"], "legacy_split")
             self.assertEqual(quota.read_bytes(), b"existing-quota-marker")
             with self.assertRaisesRegex(release.ReleaseError, "AI_OWNER_ENV_CONFLICT"):
                 release.owner_runtime_env(root, {"TUMBLR_OPENROUTER_API_KEY": "different-fixture"}, config)
@@ -163,6 +180,8 @@ class ReleaseScriptContract(unittest.TestCase):
             # Refuse to persist settings incompatible with the already supplied
             # owner environment. No partially configured credential file.
             with patch.dict(os.environ, {"TUMBLR_OPENROUTER_API_KEY": "fixture-only-value",
+                                         "TUMBLR_GEMINI_API_KEY": "fixture-gemini",
+                                         "TUMBLR_GROQ_API_KEY": "fixture-groq",
                                          "TUMBLR_AI_LIVE_ENABLED": "0"}, clear=True):
                 with self.assertRaisesRegex(owner.SetupError, "AI_OWNER_ENV_CONFLICT"):
                     owner.setup_ai_config(path, root)

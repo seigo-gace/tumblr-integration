@@ -118,6 +118,60 @@ class DurableFreeQuotaTests(unittest.TestCase):
         del env["TUMBLR_OPENROUTER_API_KEY"]
         self.assertEqual(providers_from_env(env), [])
 
+    def test_split_routes_simple_and_compose_without_calling_backup(self):
+        groq = ScriptedProvider("groq", {"reply": "simple"})
+        gemini = ScriptedProvider("gemini", {"reply": "plan"})
+        backup = ScriptedProvider("openrouter", {"reply": "backup"}, paid=False)
+        app = Assistant(providers=[gemini, groq, backup])
+        self.assertEqual(app._ask("短文")[1], "groq")
+        self.assertEqual(app._ask("短文", compose=True)[1], "gemini")
+        self.assertEqual(app._ask("企画を提案")[1], "gemini")
+        self.assertEqual(len(groq.prompts), 1)
+        self.assertEqual(len(gemini.prompts), 2)
+        self.assertEqual(backup.prompts, [])
+
+    def test_transient_outage_uses_backup_only_on_next_request_with_same_quota(self):
+        from tumblrkit.assistant import HttpProvider
+        import json
+        class Transport:
+            def __init__(self):
+                self.calls = []
+            def post(self, url, headers, body):
+                self.calls.append(url)
+                if url.endswith("/groq"):
+                    return 503, {}
+                return 200, {"choices": [{"message": {"content": json.dumps({"reply": "ok"})}}]}
+        transport = Transport()
+        guard = self.quota()
+        groq = HttpProvider("groq", "https://example.invalid/groq", {}, True, transport, quota=guard)
+        gemini = ScriptedProvider("gemini", {"reply": "plan"})
+        backup = HttpProvider("openrouter", "https://example.invalid/free", {}, False, transport, quota=guard)
+        app = Assistant(providers=[groq, gemini, backup])
+        with patch("time.time", return_value=8640000), patch("time.monotonic", return_value=100):
+            self.assert_code(lambda: app._ask("短文"), "free_backup_available")
+            self.assertEqual(transport.calls, ["https://example.invalid/groq"])
+        with patch("time.time", return_value=8640010), patch("time.monotonic", return_value=110):
+            self.assert_code(lambda: app._ask("短文"), "quota_cooldown")
+            self.assertEqual(len(transport.calls), 1)
+        with patch("time.time", return_value=8640061), patch("time.monotonic", return_value=161):
+            self.assertEqual(app._ask("短文")[1], "openrouter")
+            self.assertEqual(app._ask("短文", compose=True)[1], "gemini")
+            self.assertEqual(transport.calls, ["https://example.invalid/groq", "https://example.invalid/free"])
+        with patch("time.time", return_value=8640301), patch("time.monotonic", return_value=401):
+            self.assert_code(lambda: app._ask("短文"), "free_backup_available")
+            self.assertEqual(transport.calls[-1], "https://example.invalid/groq")
+
+    def test_auth_or_quota_errors_never_arm_backup(self):
+        for code in ("rate_limited", "free_tier_exhausted", "model_forbidden",
+                     "provider_auth_failed", "provider_access_denied", "ai_disabled",
+                     "quota_exhausted", "quota_cooldown", "quota_unavailable", "invalid_response"):
+            primary = ScriptedProvider("groq", error=code)
+            backup = ScriptedProvider("openrouter", {"reply": "unused"}, paid=False)
+            app = Assistant(providers=[primary, backup])
+            self.assert_code(lambda: app._ask("短文"), code)
+            self.assertEqual(app._provider_outage_until, {})
+            self.assertEqual(backup.prompts, [])
+
     def test_429_does_not_try_another_provider(self):
         primary = ScriptedProvider("groq", error="rate_limited")
         fallback = ScriptedProvider("openrouter", {"reply": "would consume more"}, paid=False)

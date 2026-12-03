@@ -284,6 +284,9 @@ def validated_live_ai(root, environ=None):
         raise ReleaseError("AI_PROVIDER_ROUTING_INVALID")
     if not status["configured"]:
         raise ReleaseError("AI_PROVIDER_KEY_NOT_CONFIGURED")
+    if (status["routing_mode"] == "legacy_split"
+            and set(status["providers"]) != {"gemini", "groq", "openrouter"}):
+        raise ReleaseError("AI_SPLIT_REQUIRES_ALL_THREE_PROVIDERS")
     raw = env.get("TUMBLR_AI_QUOTA_DB", "")
     if not raw or not os.path.isabs(raw):
         raise ReleaseError("AI_QUOTA_PERSISTENT_PATH_REQUIRED")
