@@ -400,6 +400,7 @@ class IntegratedChannelTests(unittest.TestCase):
         public_url(self.db,"late-member")
         entry=self.sync.prepare("late-member","campaign-entry")["link_id"]
         member=self.sync.prepare("late-member","campaign-member")["link_id"]
+        self.now += 3
         self.events[entry]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
         self.join["45"]=(entry,self.now-1)
         self.sync._receive(entry,"100",0)
