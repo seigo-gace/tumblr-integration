@@ -255,6 +255,54 @@ def main():
                     expected=list(csv.reader(analytics.report_csv("week").lstrip("\ufeff").splitlines()))
                     assert actual==expected and actual[0]==["metric","value","period","basis"], actual
                     assert not errors, errors
+                    # Original design also requires smartphone operation, not
+                    # only a desktop Chromium viewport. This is mobile emulation,
+                    # with model inference and outside service traffic isolated.
+                    from tumblrkit.assistant import ScriptedProvider
+                    import time
+                    provider=ScriptedProvider("openrouter",{"action":"library.04","fields":{"candidate_id":"candidate-001:1"}},paid=False)
+                    server.assistant.providers=[provider]
+                    mobile=browser.new_page(viewport={"width":375,"height":812},
+                                            is_mobile=True,has_touch=True,device_scale_factor=2)
+                    mobile_errors=[]
+                    mobile.on("pageerror",lambda error:mobile_errors.append(str(error)))
+                    mobile.route("**/*",route_request)
+                    mobile.goto(base+"/login")
+                    mobile.locator("#token").fill(token)
+                    mobile.get_by_role("button",name="ログイン").tap()
+                    expect(mobile.locator("#chat-form")).to_be_visible()
+                    expect(mobile.locator("#goal-grid button")).to_have_count(6)
+                    assert mobile.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "mobile root overflows"
+                    mobile.locator("#instruction").fill("アプリ内の好みの印を付けてください。\n候補ID: candidate-001:1")
+                    with mobile.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        mobile.locator("#send").tap()
+                    result=reply.value.json()
+                    assert result["state"]=="completed" and result["action"]=="library.04" and result["provider"]=="openrouter",result
+                    expect(mobile.locator("#messages")).to_contain_text("閲覧状態を保存しました")
+                    expect(mobile.locator("#send")).to_be_enabled()
+                    assert server.httpd.library.selected(["candidate-001:1"])["items"][0]["favorite"] is True
+                    assert len(provider.prompts)==1
+                    draft=next(x for x in server.httpd.draft_store.list() if x["text"]=="実ブラウザの保存試験")
+                    provider.payload={"action":"publisher.08","fields":{"draft_id":draft["id"],"publish_at":int(time.time())+3600}}
+                    before=server.httpd.scheduler.list()
+                    mobile.locator("#instruction").fill("この保存済みの文章を一時間後に公開するよう設定して。")
+                    with mobile.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        mobile.locator("#send").tap()
+                    result=reply.value.json()
+                    assert result["state"]=="confirmation_required",result
+                    expect(mobile.locator("#confirm")).to_be_visible()
+                    expect(mobile.locator("#messages")).to_contain_text(draft["text"])
+                    expect(mobile.locator("#send")).to_be_enabled()
+                    assert server.httpd.scheduler.list()==before
+                    with mobile.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        mobile.locator("#abort").tap()
+                    assert reply.value.json()["state"]=="aborted"
+                    expect(mobile.locator("#confirm")).to_be_hidden()
+                    assert server.httpd.scheduler.list()==before
+                    assert mobile.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"),"mobile results overflow"
+                    assert not mobile_errors,mobile_errors
+                    mobile.close()
+                    print("CHROMIUM_MOBILE_ASSISTANT_SELECTION_CONFIRM_ABORT=PASS",flush=True)
                     browser.close()
     print("CHROMIUM_LOGIN_DRAFT_PREVIEW_LIBRARY_GOALS=PASS\nCHROMIUM_ENGAGEMENT_HISTORY_PAGINATION=PASS\nCHROMIUM_FOLLOW_CANDIDATES_PAGINATION=PASS\nCHROMIUM_ANALYTICS_CSV_DOWNLOAD=PASS\nCHROMIUM_LIBRARY_REGISTRATION=PASS")
 if __name__=="__main__":
