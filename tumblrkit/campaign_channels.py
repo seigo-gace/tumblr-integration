@@ -16,6 +16,17 @@ CREATE TABLE IF NOT EXISTS campaign_channel_terms(
  telegram_winners INTEGER NOT NULL CHECK(telegram_winners>=0),
  both_winners INTEGER NOT NULL CHECK(both_winners>=0)
 );
+CREATE TABLE IF NOT EXISTS campaign_channel_draw_modes(
+ campaign_id TEXT PRIMARY KEY REFERENCES campaign_channel_terms(campaign_id),
+ mode TEXT NOT NULL CHECK(mode='channel_bonus')
+);
+CREATE TABLE IF NOT EXISTS campaign_draw_slots(
+ campaign_id TEXT NOT NULL,
+ applicant_id TEXT NOT NULL,
+ slot TEXT NOT NULL CHECK(slot IN ('tumblr','telegram')),
+ PRIMARY KEY(campaign_id,applicant_id),
+ FOREIGN KEY(campaign_id,applicant_id) REFERENCES campaign_entries(campaign_id,applicant_id)
+);
 CREATE TABLE IF NOT EXISTS campaign_reblog_terms(
  campaign_id TEXT PRIMARY KEY REFERENCES campaign_channel_terms(campaign_id),
  target_post_id TEXT NOT NULL
@@ -128,6 +139,52 @@ def quantities(value):
     return tuple(value[k] for k in COHORTS)
 
 
+def draw_mode(value, allocation):
+    if value not in ("exclusive","channel_bonus"):
+        raise ValueError("campaign_draw_mode_invalid")
+    if value=="channel_bonus" and (allocation[2]!=0 or min(allocation[:2])<=0):
+        raise ValueError("campaign_draw_mode_counts_invalid")
+    return value
+
+def save_draw_mode(db,campaign,mode):
+    if mode=="exclusive":
+        db.execute("DELETE FROM campaign_channel_draw_modes WHERE campaign_id=?",(campaign,))
+    else:
+        db.execute("INSERT OR REPLACE INTO campaign_channel_draw_modes VALUES(?,?)",(campaign,mode))
+
+def allocate_slots(ranked, limits):
+    """Rank-ordered maximum matching of distinct applicants to eligible slots."""
+    remaining={k:limits[k] for k in COHORTS[:2]}
+    assigned={}
+    flexible={k:[] for k in remaining}
+    for applicant,group in ranked:
+        options=COHORTS[:2] if group=="both" else (group,)
+        for slot in options:
+            if remaining[slot]>0:
+                assigned[applicant]=slot
+                remaining[slot]-=1
+                if group=="both":flexible[slot].append(applicant)
+                break
+        else:
+            for slot in options:
+                other="telegram" if slot=="tumblr" else "tumblr"
+                if remaining[other]>0 and flexible[slot]:
+                    moved=flexible[slot].pop()
+                    assigned[moved]=other
+                    flexible[other].append(moved)
+                    remaining[other]-=1
+                    assigned[applicant]=slot
+                    if group=="both":flexible[slot].append(applicant)
+                    break
+    return assigned
+
+def save_slot(db,campaign,applicant,slot):
+    db.execute("INSERT INTO campaign_draw_slots VALUES(?,?,?)",(campaign,applicant,slot))
+
+def slot_for(db,campaign,applicant):
+    row=db.execute("SELECT slot FROM campaign_draw_slots WHERE campaign_id=? AND applicant_id=?",(campaign,applicant)).fetchone()
+    return row[0] if row else None
+
 def save_quantities(db,campaign,value):
     db.execute("INSERT INTO campaign_channel_quantities VALUES(?,?,?,?) "
                "ON CONFLICT(campaign_id) DO UPDATE SET tumblr_quantity=excluded.tumblr_quantity,"
@@ -215,6 +272,9 @@ def terms(db,campaign):
     # Only historical campaigns without an explicit quantity retain the former rule.
     result={"owner_blog":row[0],"counts":dict(zip(COHORTS,row[1:])),
             "quantities":dict(zip(COHORTS,configured or (1,1,2)))}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_channel_draw_modes'").fetchone():
+        mode=db.execute("SELECT mode FROM campaign_channel_draw_modes WHERE campaign_id=?",(campaign,)).fetchone()
+        if mode:result["draw_mode"]=mode[0]
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_reblog_terms'").fetchone():
         target=db.execute("SELECT target_post_id FROM campaign_reblog_terms WHERE campaign_id=?",(campaign,)).fetchone()
         if target:result["reblog_post_id"]=target[0]

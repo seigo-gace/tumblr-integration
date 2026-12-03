@@ -32,6 +32,7 @@ SAMPLES = {
     "channel_counts": "条件別当選人数: なし",
     "channel_quantities": "条件別賞品個数: なし",
     "reblog_post_id": "リブログ対象投稿ID: なし",
+    "channel_draw_mode": "抽選方式: なし",
     "event_id": "通知ID: event-1",
     "referrer_id": "紹介者: user-1",
     "source_post_id": "投稿ID: post-1",

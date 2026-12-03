@@ -180,7 +180,11 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
         text+="\n応募条件：期間内の"+tumblr_condition+"、Telegram新規参加、または両方。"
         quantities=row["channel_quantities"]
         labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
-        text+="\n"+"／".join(f"{labels[k]}：{counts[k]}名（{quantities[k]}点）" for k in labels if counts[k]>0)
+        if row.get("channel_draw_mode")=="channel_bonus":
+            text+="\n"+f"Tumblr応募枠：{counts['tumblr']}名／Telegram応募枠：{counts['telegram']}名"
+            text+=f"\n単独応募で当選：Tumblr {quantities['tumblr']}点／Telegram {quantities['telegram']}点。両方応募で当選：{quantities['both']}点。重複当選なし。"
+        else:
+            text+="\n"+"／".join(f"{labels[k]}：{counts[k]}名（{quantities[k]}点）" for k in labels if counts[k]>0)
         text+="\nTumblr応募・両方の本人確認・結果確認："+public_url(db,campaign_id)
     elif row["entry_mode"]=="new_join":
         text+="\n応募条件：この応募リンクから新規にGATE参加を完了すること（既存会員は対象外）。"

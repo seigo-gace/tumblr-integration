@@ -137,7 +137,7 @@ class GateEntry:
             "JOIN campaign_channel_terms t ON t.campaign_id=e.campaign_id "
             "JOIN campaign_gate_topics g ON g.campaign_id=e.campaign_id "
             "JOIN campaigns a ON a.id=e.campaign_id "
-            "WHERE c.state='open' AND a.active=1 AND c.deadline>? AND t.both_winners>0 AND e.status='entered' "
+            "WHERE c.state='open' AND a.active=1 AND c.deadline>? AND (t.both_winners>0 OR EXISTS(SELECT 1 FROM campaign_channel_draw_modes m WHERE m.campaign_id=e.campaign_id AND m.mode='channel_bonus')) AND e.status='entered' "
             "AND EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=e.campaign_id AND x.applicant_id=e.applicant_id AND x.channel='telegram') "
             "AND NOT EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=e.campaign_id AND x.applicant_id=e.applicant_id AND x.channel='tumblr') "
             "AND NOT EXISTS(SELECT 1 FROM campaign_reverse_links x WHERE x.campaign_id=e.campaign_id AND x.telegram_user=e.applicant_id) "

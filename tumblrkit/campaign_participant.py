@@ -127,7 +127,12 @@ def _view(handler,db,link,now,notice=""):
     if notice:page+="<p>"+_e(notice)+"</p>"
     page+="<p>"+("Tumblrの新規フォロー＋対象投稿のリブログ" if allocation.get("reblog_post_id") else "Tumblrの新規フォロー")+"・Telegram新規参加の条件を満たした応募者が対象です。</p>"
     labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
-    page+="<p>"+"、".join(labels[k]+"："+str(allocation["counts"][k])+"名（"+str(allocation["quantities"][k])+"点）" for k in c.COHORTS if allocation["counts"][k]>0)+"</p>"
+    if allocation.get("draw_mode")=="channel_bonus":
+        counts=allocation["counts"];qty=allocation["quantities"]
+        page+=f"<p>Tumblr応募枠：{counts['tumblr']}名、Telegram応募枠：{counts['telegram']}名。重複当選なし。</p>"
+        page+=f"<p>当選時：Tumblr単独 {qty['tumblr']}点、Telegram単独 {qty['telegram']}点、両方応募 {qty['both']}点。</p>"
+    else:
+        page+="<p>"+"、".join(labels[k]+"："+str(allocation["counts"][k])+"名（"+str(allocation["quantities"][k])+"点）" for k in c.COHORTS if allocation["counts"][k]>0)+"</p>"
     session=_session(db,handler,now)
     if session and session[1]==campaign and session[2]:
         applicant=c.applicant_for_tumblr(db,campaign,session[2])

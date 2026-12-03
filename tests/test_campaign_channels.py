@@ -168,6 +168,33 @@ class IntegratedChannelTests(unittest.TestCase):
         promoted=self.owner.promote_expired("multi")
         self.assertEqual({c.award(self.db,"multi",u)["cohort"] for u in promoted},{"tumblr","telegram"})
         self.assertEqual(self.owner.draw("multi"),draw)
+    def test_channel_bonus_matching_and_legacy_unchanged(self):
+        ranked=[("a","both"),("b","tumblr"),("c","telegram"),("d","both")]
+        self.assertEqual(c.allocate_slots(ranked,{"tumblr":1,"telegram":1}),{"a":"telegram","b":"tumblr"})
+        self.assertEqual(len(c.allocate_slots([(str(i),"both") for i in range(8)],{"tumblr":3,"telegram":3})),6)
+        self.owner.create("bonus","別の賞品",deadline=self.deadline,winners=6,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":3,"telegram":3,"both":0},
+                          channel_quantities={"tumblr":2,"telegram":2,"both":4},channel_draw_mode="channel_bonus")
+        with self.db:
+            for i in range(8):
+                user=str(100+i)
+                c._entry(self.db,"bonus",user,self.now)
+                for channel,subject in (("tumblr",UUIDS[i]),("telegram",user)):
+                    self.db.execute("INSERT INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at) VALUES(?,?,?,?,?,?)",("bonus",channel,subject,user,self.now,self.now))
+        self.assertNotIn("draw_mode",c.terms(self.db,"multi"))
+        self.assertEqual(c.terms(self.db,"bonus")["draw_mode"],"channel_bonus")
+        self.now=self.deadline+1
+        draw=self.owner.draw("bonus")
+        self.assertEqual(len(set(draw.winners)),6)
+        slots=[c.slot_for(self.db,"bonus",u) for u in draw.winners]
+        self.assertEqual((slots.count("tumblr"),slots.count("telegram")),(3,3))
+        self.assertTrue(all(c.award(self.db,"bonus",u)["quantity"]==4 for u in draw.winners))
+        self.now+=61
+        promoted=self.owner.promote_expired("bonus")
+        self.assertEqual(len(promoted),2)
+        self.assertEqual(self.owner.draw("bonus"),draw)
+
     def test_generic_quantities_and_assistant_campaign_fixture(self):
         from tumblrkit.assistant import Assistant
         from tumblrkit.conversation_ops import perform

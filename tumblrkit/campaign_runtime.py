@@ -171,7 +171,7 @@ class CampaignContest:
             raise ValueError("campaign_identifier_invalid")
         return value
 
-    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member", channel_counts=None, owner_blog=None, channel_quantities=None, reblog_post_id=None):
+    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member", channel_counts=None, owner_blog=None, channel_quantities=None, reblog_post_id=None, channel_draw_mode=None):
         self._ident(campaign_id)
         if not isinstance(prize, str) or not 1 <= len(prize.strip()) <= 200:
             raise ValueError("campaign_prize_invalid")
@@ -187,10 +187,11 @@ class CampaignContest:
                 not 1<=len(gate_topic_id)<=13 or gate_topic_id[0]=="0"):
             raise ValueError("campaign_gate_topic_invalid")
         allocation=None
-        if (channel_quantities is not None or reblog_post_id is not None) and channel_counts is None:
+        if (channel_quantities is not None or reblog_post_id is not None or channel_draw_mode is not None) and channel_counts is None:
             raise ValueError("campaign_channel_terms_invalid")
         if channel_counts is not None:
             allocation=channels.counts(channel_counts)
+            channel_draw_mode=channels.draw_mode(channel_draw_mode or "exclusive",allocation)
             channel_quantities=channel_quantities if channel_quantities is not None else dict.fromkeys(channels.COHORTS,1)
             channels.quantities(channel_quantities)
             if reblog_post_id is not None:channels.reblog_target(reblog_post_id)
@@ -216,6 +217,7 @@ class CampaignContest:
                 self.db.execute("INSERT INTO campaign_channel_terms VALUES(?,?,?,?,?)",
                                 (campaign_id,owner_blog,*allocation))
                 channels.save_quantities(self.db,campaign_id,channel_quantities)
+                channels.save_draw_mode(self.db,campaign_id,channel_draw_mode)
                 if reblog_post_id is not None:channels.set_reblog_target(self.db,campaign_id,reblog_post_id)
             if gate_topic_id is not None:
                 self.db.execute(
@@ -224,7 +226,7 @@ class CampaignContest:
         return {"campaign_id":campaign_id,"seed_commitment":commitment,
                 "deadline":deadline,"winners":winners}
 
-    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None,channel_counts=None,channel_quantities=None,reblog_post_id=None):
+    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None,channel_counts=None,channel_quantities=None,reblog_post_id=None, channel_draw_mode=None):
         """Edit only the original adopted terms, before the first entry.
 
         Preserve the draw seed and commitment. After an entrant appears the
@@ -255,6 +257,12 @@ class CampaignContest:
                 if entry_mode not in (None,"channels"):
                     raise ValueError("campaign_entry_mode_locked")
                 allocation=channels.counts(channel_counts if channel_counts is not None else channel_terms["counts"])
+                mode=channels.draw_mode(channel_draw_mode if channel_draw_mode is not None else channel_terms.get("draw_mode","exclusive"),allocation)
+                if mode!=channel_terms.get("draw_mode","exclusive"):
+                    if (self.db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=?",(campaign_id,)).fetchone()
+                        or self.db.execute("SELECT 1 FROM campaign_participant_sessions WHERE campaign_id=?",(campaign_id,)).fetchone()):
+                        raise ValueError("campaign_entry_mode_locked")
+                    channels.save_draw_mode(self.db,campaign_id,mode)
                 if sum(allocation)!=winners:
                     raise ValueError("campaign_channel_counts_invalid")
                 if channel_counts is not None and channel_counts!=channel_terms["counts"]:
@@ -279,7 +287,7 @@ class CampaignContest:
                             raise ValueError("campaign_entry_mode_locked")
                         channels.set_reblog_target(self.db,campaign_id,target)
                 entry_mode=None
-            elif entry_mode=="channels" or channel_counts is not None or channel_quantities is not None or reblog_post_id is not None:
+            elif entry_mode=="channels" or channel_counts is not None or channel_quantities is not None or reblog_post_id is not None or channel_draw_mode is not None:
                 raise ValueError("campaign_channel_mode_requires_new_campaign")
             if entry_mode is not None and entry_mode!=previous:
                 if self.db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=?",(campaign_id,)).fetchone():
@@ -347,6 +355,8 @@ class CampaignContest:
                 item["cohort"]=channels.cohort(self.db,campaign_id,item["applicant_id"])
                 award=channels.award(self.db,campaign_id,item["applicant_id"])
                 item["quantity"]=award["quantity"] if award else allocation["quantities"][item["cohort"]]
+                if allocation.get("draw_mode")=="channel_bonus":
+                    item["draw_slot"]=channels.slot_for(self.db,campaign_id,item["applicant_id"])
         return result
 
     def audit_entries(self, campaign_id, limit=20):
@@ -454,12 +464,19 @@ class CampaignContest:
                 ranked = sorted(applicants,key=lambda x:(self._order(seed,x),x))
                 allocation=channels.terms(self.db,campaign_id)
                 remaining=allocation["counts"].copy() if allocation else None
+                slots=None
+                if allocation and allocation.get("draw_mode")=="channel_bonus":
+                    slots=channels.allocate_slots(((a,channels.cohort(self.db,campaign_id,a)) for a in ranked),remaining)
                 for rank,applicant in enumerate(ranked):
                     winner = rank < count
                     if remaining is not None:
                         group=channels.cohort(self.db,campaign_id,applicant)
-                        winner=remaining[group]>0
-                        if winner:remaining[group]-=1
+                        if slots is not None:
+                            winner=applicant in slots
+                            if winner:channels.save_slot(self.db,campaign_id,applicant,slots[applicant])
+                        else:
+                            winner=remaining[group]>0
+                            if winner:remaining[group]-=1
                         self.db.execute("INSERT INTO campaign_channel_awards VALUES(?,?,?,?,?)",
                                         (campaign_id,applicant,group,allocation["quantities"][group],int(winner)))
                     self.db.execute(
@@ -622,6 +639,15 @@ class CampaignContest:
                 "AND status='winner' AND claim_deadline<=? ORDER BY rank",
                 (campaign_id,now)).fetchall()
             promoted=[]
+            allocation=channels.terms(self.db,campaign_id)
+            by_slot=None
+            if allocation and allocation.get("draw_mode")=="channel_bonus":
+                vacancies=dict.fromkeys(channels.COHORTS[:2],0)
+                for (applicant,) in expired:
+                    vacancies[channels.slot_for(self.db,campaign_id,applicant)]+=1
+                waiting=self.db.execute("SELECT e.applicant_id,a.cohort FROM campaign_entries e JOIN campaign_channel_awards a ON a.campaign_id=e.campaign_id AND a.applicant_id=e.applicant_id WHERE e.campaign_id=? AND e.status='waitlisted' ORDER BY e.rank",(campaign_id,)).fetchall()
+                assigned=channels.allocate_slots(waiting,vacancies)
+                by_slot={k:[a for a,_ in waiting if assigned.get(a)==k] for k in vacancies}
             for (applicant,) in expired:
                 self.db.execute(
                     "UPDATE campaign_entries SET status='expired' "
@@ -629,7 +655,11 @@ class CampaignContest:
                     (campaign_id,applicant))
                 self._outcome(campaign_id,applicant,"expired",now)
                 allocation=channels.terms(self.db,campaign_id)
-                if allocation:
+                if by_slot is not None:
+                    slot=channels.slot_for(self.db,campaign_id,applicant)
+                    candidate=(by_slot[slot].pop(0),) if by_slot[slot] else None
+                    if candidate:channels.save_slot(self.db,campaign_id,candidate[0],slot)
+                elif allocation:
                     group=channels.award(self.db,campaign_id,applicant)["cohort"]
                     candidate=self.db.execute(
                         "SELECT e.applicant_id FROM campaign_entries e JOIN campaign_channel_awards a "
@@ -878,6 +908,7 @@ class CampaignContest:
                 item["channel_quantities"]=allocation["quantities"]
                 item["owner_blog"]=allocation["owner_blog"]
                 if "reblog_post_id" in allocation:item["reblog_post_id"]=allocation["reblog_post_id"]
+                if "draw_mode" in allocation:item["channel_draw_mode"]=allocation["draw_mode"]
         return result
 
     def outcomes(self,campaign_id):
