@@ -428,19 +428,21 @@ class MediaSave:
             raise MediaError("MEDIA_FILE_UNSAFE")
         return path
 
-    def save(self,candidate_id,media_index,rights_confirmed=False,*,expected_kind=None,retry_only=False):
+    def save(self,candidate_id,media_index,rights_confirmed=False,*,expected_kind=None,retry_only=False,retry_job_id=None):
         if rights_confirmed is not True:
             raise MediaError("MEDIA_RIGHTS_CONFIRMATION_REQUIRED")
         if expected_kind not in (None,"image","video"):
             raise MediaError("MEDIA_KIND_INVALID")
+        if retry_job_id is not None and (not retry_only or not isinstance(retry_job_id,str) or not KEY.fullmatch(retry_job_id)):
+            raise MediaError("MEDIA_JOB_INVALID")
         if not self.lock.acquire(blocking=False):
             raise MediaError("MEDIA_BUSY")
         try:
-            return self._save(candidate_id,media_index,expected_kind=expected_kind,retry_only=retry_only)
+            return self._save(candidate_id,media_index,expected_kind=expected_kind,retry_only=retry_only,retry_job_id=retry_job_id)
         finally:
             self.lock.release()
 
-    def _save(self,candidate_id,media_index,*,expected_kind=None,retry_only=False):
+    def _save(self,candidate_id,media_index,*,expected_kind=None,retry_only=False,retry_job_id=None):
         self._directory()
         self._space()
         now=int(time.time())
@@ -455,6 +457,8 @@ class MediaSave:
                     " AND media_index=? AND source_url=?",(candidate_id,media_index,url)).fetchone()
                 if retry_only and previous is None:
                     raise MediaError("MEDIA_RETRY_JOB_MISSING")
+                if retry_job_id is not None and previous[0]!=retry_job_id:
+                    raise MediaError("MEDIA_RETRY_JOB_MISMATCH")
                 if previous and previous[1]=="completed":
                     match=db.execute("SELECT id,candidate_id,source_post_id,media_index,state,"
                         "error_code,source_bytes,output_bytes,output_name,source_method,created_at,updated_at"

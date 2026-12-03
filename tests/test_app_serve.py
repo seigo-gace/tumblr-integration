@@ -939,6 +939,16 @@ class AppServeTests(unittest.TestCase):
             self.assertEqual(result["state"],"completed")
             self.assertEqual(stub.calls,["HEAD","GET"])
             job_id=result["job_id"]
+            for retry_id in ("f"*32,None):
+                retry=json.dumps({"candidate_id":"owner:55","media_index":0,"rights_confirmed":True,"retry_job_id":retry_id}).encode()
+                status,body,_=fetch(base+"/media/save",TOKEN,method="POST",data=retry,headers=headers)
+                self.assertEqual(status,400)
+                self.assertEqual(json.loads(body)["error"],"MEDIA_RETRY_JOB_MISMATCH" if retry_id else "MEDIA_JOB_INVALID")
+            retry=json.dumps({"candidate_id":"owner:55","media_index":0,"rights_confirmed":True,"retry_job_id":job_id}).encode()
+            status,body,_=fetch(base+"/media/save",TOKEN,method="POST",data=retry,headers=headers)
+            self.assertEqual(status,200)
+            self.assertTrue(json.loads(body)["from_cache"])
+            self.assertEqual(stub.calls,["HEAD","GET"])
             status,_,_=fetch(base+"/media/file/"+job_id)
             self.assertEqual(status,401)
             status,body,_=fetch(base+"/media/file/"+job_id,TOKEN)

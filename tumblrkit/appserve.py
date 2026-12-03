@@ -1085,10 +1085,16 @@ class _Handler(BaseHTTPRequestHandler):
                 if self.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/json":
                     raise MediaError("MEDIA_REQUEST_INVALID")
                 request=json.loads(self._read_body(2048).decode("utf-8"))
-                if not isinstance(request,dict) or set(request)!={"candidate_id","media_index","rights_confirmed"}:
+                required={"candidate_id","media_index","rights_confirmed"}
+                if not isinstance(request,dict) or set(request) not in (required, required|{"retry_job_id"}):
                     raise MediaError("MEDIA_REQUEST_INVALID")
+                options={}
+                if "retry_job_id" in request:
+                    if not isinstance(request["retry_job_id"],str):
+                        raise MediaError("MEDIA_JOB_INVALID")
+                    options={"retry_only":True,"retry_job_id":request["retry_job_id"]}
                 data=self.server.media_save.save(request["candidate_id"],request["media_index"],
-                                                 request["rights_confirmed"])
+                                                 request["rights_confirmed"],**options)
                 self._json(200,data)
             except (ValueError,TypeError,UnicodeError,json.JSONDecodeError) as exc:
                 error=str(exc) if isinstance(exc,MediaError) else "MEDIA_REQUEST_INVALID"

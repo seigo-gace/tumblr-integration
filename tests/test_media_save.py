@@ -214,6 +214,11 @@ class MediaSaveTests(unittest.TestCase):
         failed=self.worker.list()["jobs"][0]
         self.assertEqual(failed["state"],"failed")
         self.transcoder.mode="ok"
+        calls=list(self.downloader.calls)
+        with self.assertRaisesRegex(MediaError,"MEDIA_RETRY_JOB_MISMATCH"):
+            self.worker.save("source:123",0,True,retry_only=True,retry_job_id="f"*32)
+        self.assertEqual(self.downloader.calls,calls)
+        self.assertEqual(self.worker.list()["jobs"][0]["state"],"failed")
         retry=perform("media.05",payload,{"media":self.worker})
         self.assertEqual(retry["view"]["id"],failed["id"])
         calls=list(self.downloader.calls)
