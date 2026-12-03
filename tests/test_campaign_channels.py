@@ -373,6 +373,30 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(len(self.owner.entries("multi")),1)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone(),(1,))
 
+    def test_revisit_after_original_deadline_uses_extended_open_window(self):
+        from urllib.parse import parse_qs,urlsplit
+        link=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(link,"45",1)
+        offered=[]
+        self.tg.supports_account_link=lambda topic:True
+        self.tg.offer_account_link=lambda topic,user,event,url:offered.append(url) or {"verified":True}
+        self.sync._offer_reverse_link(self.now)
+        old=c.digest(parse_qs(urlsplit(offered[0]).query)["reverse"][0])
+        # Owner extends before the original deadline. The old capability is
+        # not silently extended, but the admitted user can request a new one.
+        self.owner.change_deadline("multi",self.deadline+180)
+        moment=self.deadline+1
+        with self.assertRaises(ValueError):c.reverse_target(self.db,old,moment)
+        self.events[link].append({"seq":"2","user_id":"45","opened_at":moment,"revisit":True})
+        self.sync._receive(link,"100",1)
+        self.sync._process_reverse_revisit(moment)
+        self.assertEqual(len(offered),2)
+        new=c.digest(parse_qs(urlsplit(offered[1]).query)["reverse"][0])
+        self.assertEqual(c.reverse_target(self.db,new,moment),("multi","45"))
+        self.assertEqual(self.db.execute("SELECT expires_at FROM campaign_reverse_links WHERE campaign_id='multi'").fetchone(),(self.deadline+180,))
+        with self.assertRaises(ValueError):c.reverse_target(self.db,old,moment)
+        self.assertEqual(len(self.owner.entries("multi")),1)
+
     def test_reverse_account_link_merges_existing_entry_and_rejects_replay(self):
         from urllib.parse import parse_qs,urlsplit
         general=self.sync.prepare("multi","campaign-entry")["link_id"]

@@ -225,18 +225,18 @@ class GateEntry:
         with self.db:
             if not self.db.in_transaction:self.db.execute("BEGIN IMMEDIATE")
             if not self.db.execute("SELECT 1 FROM gate_entry_revisits WHERE link_id=? AND event_seq=? AND state='pending'",(link,seq)).fetchone():return
-            existing=self.db.execute("SELECT r.token_digest,r.issued_at FROM campaign_reverse_links r "
+            existing=self.db.execute("SELECT r.token_digest,r.issued_at,ct.deadline FROM campaign_reverse_links r "
                 "JOIN campaign_contests ct ON ct.campaign_id=r.campaign_id JOIN campaigns a ON a.id=r.campaign_id "
                 "JOIN campaign_entries e ON e.campaign_id=r.campaign_id AND e.applicant_id=r.telegram_user "
-                "WHERE r.campaign_id=? AND r.telegram_user=? AND r.used_subject IS NULL AND r.expires_at>? "
+                "WHERE r.campaign_id=? AND r.telegram_user=? AND r.used_subject IS NULL "
                 "AND ct.state='open' AND ct.deadline>? AND a.active=1 AND e.status='entered' "
                 "AND EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=r.campaign_id AND x.applicant_id=r.telegram_user AND x.channel='telegram') "
-                "AND NOT EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=r.campaign_id AND x.applicant_id=r.telegram_user AND x.channel='tumblr')",(campaign,user,now,now)).fetchone()
+                "AND NOT EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=r.campaign_id AND x.applicant_id=r.telegram_user AND x.channel='tumblr')",(campaign,user,now)).fetchone()
             eligible=(source in ("campaign-entry","campaign-member") and campaign_topic(self.db,campaign)==topic and existing and existing[1]+60<=opened<=now)
             if not eligible:
                 self.db.execute("UPDATE gate_entry_revisits SET state='rejected' WHERE link_id=? AND event_seq=?",(link,seq));return
-            stable=existing[0]
-            self.db.execute("UPDATE campaign_reverse_links SET active_digest=?,delivery_operation=?,issued_at=?,checked_at=?,delivery_state='sending' WHERE token_digest=?",(generation,operation,now,now,stable))
+            stable,_,deadline=existing
+            self.db.execute("UPDATE campaign_reverse_links SET active_digest=?,delivery_operation=?,issued_at=?,checked_at=?,expires_at=?,delivery_state='sending' WHERE token_digest=?",(generation,operation,now,now,deadline,stable))
             self.db.execute("UPDATE gate_entry_revisits SET state='processed' WHERE link_id=? AND event_seq=?",(link,seq))
         verified=False
         try:

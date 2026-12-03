@@ -65,8 +65,13 @@ class GateFixture:
         self.joined={}
         self.offers=[]
         self.notices={}
+        self.statuses={}
     def campaign_capabilities(self,topic):return topic=="100"
     def supports_account_link(self,topic):return topic=="100"
+    def supports_campaign_status(self,topic):return topic=="100"
+    def campaign_status_dm(self,topic,user,event,text,url):
+        self.statuses[event]=(user,text,url)
+        return {"verified":True,"message_id":"101"}
     def prepare_entry(self,topic,link):
         assert topic=="100"
         return {"verified":True,"public_url":"https://t.me/GayBBS_bot?start=tc_"+link}
@@ -167,6 +172,11 @@ def main():
                         owner.create(name,"検証専用",deadline=now+180,winners=1,claim_seconds=180,gate_topic_id="100",
                           entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":0,"telegram":0,"both":1},
                           channel_quantities={"tumblr":1,"telegram":1,"both":2},reblog_post_id="123")
+                    owner.create("bonus","検証専用",deadline=now+180,winners=2,claim_seconds=180,gate_topic_id="100",
+                        entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":1,"both":0},
+                        channel_draw_mode="channel_bonus",channel_quantities={"tumblr":1,"telegram":1,"both":2},reblog_post_id="123")
+                    public_url(db,"bonus")
+                    bonus_entry=GateEntry(db,gate).prepare("bonus","campaign-entry")["link_id"]
                     forward=local_url(base,public_url(db,"forward"))
                     public_url(db,"reverse")
                     reverse_entry=GateEntry(db,gate).prepare("reverse","campaign-entry")["link_id"]
@@ -238,6 +248,40 @@ def main():
                         assert [(x["applicant_id"],x["cohort"]) for x in CampaignContest(db).entries("reverse")]==[("42","both")]
                     assert p2.request.get(reverse).status==400
                     print("CHROMIUM_PARTICIPANT_REVERSE_CONSENT=PASS",flush=True)
+                    entry("bonus",bonus_entry,"43")
+                    with closing(connect(dbpath)) as db:
+                        sync=GateEntry(db,gate)
+                        moment=int(time.time())
+                        sync._offer_reverse_link(moment-61)
+                        original=local_url(base,gate.offers[-1][1])
+                        assert gate.offers[-1][0]=="43"
+                        gate.events[bonus_entry].append({"seq":"2","user_id":"43","opened_at":moment,"revisit":True})
+                        sync._receive(bonus_entry,"100",1)
+                        sync._process_reverse_revisit(moment)
+                        rotated=local_url(base,gate.offers[-1][1])
+                        assert rotated!=original and gate.offers[-1][0]=="43"
+                    bonus=context()
+                    p4=bonus.new_page()
+                    assert p4.request.get(original).status==400
+                    provider.subject="t:BrowserFixture003"
+                    p4.goto(rotated)
+                    p4.locator('input[name="reblog"]').fill("790")
+                    p4.get_by_role("checkbox").check()
+                    with p4.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
+                        p4.get_by_role("button",name="Tumblr認証・応募").click()
+                    assert submitted.value.status==303
+                    expect(p4.get_by_text("応募条件：両方")).to_be_visible()
+                    with closing(connect(dbpath)) as db:
+                        sync=GateEntry(db,gate)
+                        sync._notify_reverse_completion(moment+61)
+                        assert [(x["applicant_id"],x["cohort"]) for x in CampaignContest(db).entries("bonus")]==[("43","both")]
+                        assert len(gate.statuses)==1
+                        status=next(iter(gate.statuses.values()))
+                        assert status[0]=="43" and "合計2点" in status[1]
+                        sync._notify_reverse_completion(moment+62)
+                        assert len(gate.statuses)==1
+                    assert p4.request.get(rotated).status==400
+                    print("CHROMIUM_PARTICIPANT_REISSUE_BONUS_STATUS=PASS",flush=True)
                     with closing(connect(dbpath)) as db:
                         contest=CampaignContest(db,clock=lambda:now+181)
                         assert list(contest.draw("forward").winners)==["41"]
@@ -264,7 +308,7 @@ def main():
                         assert db.execute("SELECT status FROM campaign_entries WHERE campaign_id='forward' AND applicant_id='41'").fetchone()==("claimed",)
                         assert db.execute("SELECT recipient FROM campaign_shipping_claims WHERE campaign_id='forward'").fetchall()==[("Fixture recipient",)]
                     print("CHROMIUM_PARTICIPANT_CLAIM=PASS",flush=True)
-                    assert provider.calls==6, ("two three-call verified reblog submissions",provider.calls)
+                    assert provider.calls==9, ("three three-call verified reblog submissions",provider.calls)
                     browser.close()
                 tls.close()
 if __name__=="__main__":
