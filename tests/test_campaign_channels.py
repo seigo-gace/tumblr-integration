@@ -308,11 +308,13 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(len(reads),1)
 
     def test_reverse_bonus_completion_delivers_dual_status_once_and_recovers(self):
-        self.owner.create("dual-status","賞品",deadline=self.deadline,winners=2,claim_seconds=60,
+        self.owner.create("dual-status","賞品",deadline=self.deadline+120,winners=2,claim_seconds=60,
                           gate_topic_id="100",entry_mode="channels",owner_blog="owner",
                           channel_counts={"tumblr":1,"telegram":1,"both":0},
                           channel_draw_mode="channel_bonus",
                           channel_quantities={"tumblr":1,"telegram":1,"both":2})
+        self.now+=3
+        from urllib.parse import parse_qs,urlsplit
         link=self.sync.prepare("dual-status","campaign-entry")["link_id"]
         self.events[link]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
         self.join["45"]=(link,self.now-1)
@@ -343,12 +345,10 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(len(status),1)
         # Simulate a subsequent timer within the still-open campaign, with the
         # same operation key (GATE returns its existing receipt).
-        with self.db:
-            self.db.execute("UPDATE campaign_reverse_links SET checked_at=? WHERE token_digest=?",(self.now,key))
-        self.sync._notify_reverse_completion(self.now+63)
+        self.sync._notify_reverse_completion(self.now+122)
         self.assertEqual(status[0],status[1])
         self.assertEqual(self.db.execute("SELECT dual_status_sent FROM campaign_reverse_links WHERE token_digest=?",(key,)).fetchone(),(1,))
-        self.sync._notify_reverse_completion(self.now+64)
+        self.sync._notify_reverse_completion(self.now+123)
         self.assertEqual(len(status),2)
 
     def test_reverse_account_link_merges_existing_entry_and_rejects_replay(self):
