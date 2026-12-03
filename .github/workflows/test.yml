@@ -45,6 +45,12 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install playwright==1.51.0
       - run: python -m playwright install --with-deps chromium
+      - name: Install real media conversion tools for browser acceptance
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          ffprobe -version
       - run: PYTHONPATH=. python scripts/tumblr_browser_acceptance.py
   participant-browser:
     runs-on: ubuntu-24.04

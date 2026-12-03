@@ -142,6 +142,64 @@ def main():
                     assert server.httpd.media_save.list()["total"]==1
                     assert server.httpd.media_save.file(job["id"]).read_bytes()==pixel
                     print("CHROMIUM_MEDIA_HISTORY_EXACT_RETRY=PASS",flush=True)
+                    # A generated offline video exercises the actual FFmpeg
+                    # conversion, the natural-language media.02 route, saved
+                    # ledger, and Chromium's authenticated download.
+                    import subprocess,shutil,hashlib
+                    from tumblrkit.media_save import Transcoder
+                    ffmpeg=shutil.which("ffmpeg")
+                    ffprobe=shutil.which("ffprobe")
+                    assert ffmpeg and ffprobe
+                    original=root/"fixture-video.mkv"
+                    subprocess.run([ffmpeg,"-hide_banner","-loglevel","error","-nostdin",
+                        "-f","lavfi","-i","color=c=blue:s=160x90:r=10:d=1",
+                        "-c:v","mpeg4","-pix_fmt","yuv420p",str(original)],
+                        capture_output=True,check=True,timeout=20)
+                    video_bytes=original.read_bytes()
+                    video_url="https://64.media.tumblr.com/fixture-video.mp4"
+                    store.save_page("tag:video-fixture",[],[
+                        {"candidate_id":"video-fixture:2","blog":"video-fixture","post_id":"2",
+                         "url":"https://video-fixture.tumblr.com/post/2","title":"Offline conversion",
+                         "type":"video","date":"","thumbnail_url":"","text_excerpt":"","tags":[],
+                         "note_count":0,"media_refs":[{"url":video_url,"type":"video"}]}],1,True)
+                    class FixtureVideo:
+                        def __init__(self):self.calls=[]
+                        def probe(self,url):
+                            assert url==video_url
+                            self.calls.append("HEAD")
+                            return len(video_bytes)
+                        def fetch(self,url,path,size):
+                            assert url==video_url and size==len(video_bytes)
+                            self.calls.append("GET")
+                            path.write_bytes(video_bytes)
+                            return size
+                    video_downloader=FixtureVideo()
+                    server.httpd.media_save.downloader=video_downloader
+                    converter=Transcoder(ffprobe,ffmpeg)
+                    assert converter._probe(original)["video"]=="mpeg4"
+                    server.httpd.media_save.transcoder=converter
+                    command="動画をMP4で保存\n候補ID: video-fixture:2\nメディア番号: 0\n権利: 承諾"
+                    for _ in range(2):
+                        page.locator("#instruction").fill(command)
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as saved:
+                            page.locator("#send").click()
+                        result=saved.value.json()
+                        assert result["state"]=="completed" and result["action"]=="media.02",result
+                        video_job=result["view"]["id"]
+                        assert video_job==server.httpd.media_save.list(candidate_id="video-fixture:2")["jobs"][0]["id"]
+                    assert video_downloader.calls==["HEAD","GET"]
+                    target=server.httpd.media_save.file(video_job)
+                    assert converter._probe(target)["video"]=="h264"
+                    link=page.get_by_role("link",name="保存済みファイルを取得").last
+                    expect(link).to_be_visible()
+                    with page.expect_download() as downloaded:
+                        link.click()
+                    raw=downloaded.value.path().read_bytes()
+                    assert raw==target.read_bytes() and b"ftyp" in raw[:32]
+                    with sqlite3.connect(store.path) as db:
+                        row=db.execute("SELECT state,sha256,output_bytes FROM media_save_jobs WHERE id=?",(video_job,)).fetchone()
+                    assert row==("completed",hashlib.sha256(raw).hexdigest(),len(raw))
+                    print("CHROMIUM_MEDIA_MP4_CONVERSION_DOWNLOAD=PASS",flush=True)
                     page.locator('[data-goal="投稿"]').click()
                     expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","true")
                     page.locator("#clear-goals").click()

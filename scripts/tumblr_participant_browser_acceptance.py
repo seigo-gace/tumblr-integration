@@ -38,6 +38,7 @@ class ProviderFixture:
                 {"name":"fixture","primary":True,"uuid":self.subject}]}}}
         if path.startswith("/v2/blog/fixture.tumblr.com/posts/"):
             ident=urlsplit(path).path.rsplit("/",1)[1]
+            if getattr(self,"missing_reblog",False):raise ValueError("tumblr_post_unavailable")
             return {"meta":{"status":200},"response":{"id_string":ident,"blog":{"uuid":self.subject},
                 "state":"published","timestamp":int(time.time()),
                 "trail":[{"blog":{"uuid":"t:BrowserOwner001"},"post":{"id":"123"}}]}}
@@ -206,12 +207,23 @@ def main():
                     page=ctx.new_page()
                     page.goto(forward)
                     expect(page.get_by_role("link",name="対象投稿のリブログ")).to_be_visible()
+                    provider.missing_reblog=True
                     page.locator('input[name="reblog"]').fill("https://fixture.tumblr.com/post/456")
                     page.get_by_role("checkbox").check()
+                    page.get_by_role("button",name="Tumblr認証・結果確認").click()
+                    expect(page.get_by_text("対象投稿のリブログを確認できません。",exact=False)).to_be_visible()
+                    expect(page.get_by_text("あなたの結果：応募済み")).to_have_count(0)
+                    with closing(connect(dbpath)) as db:
+                        assert CampaignContest(db).entries("forward")==[]
+                    assert provider.calls==3
+                    provider.missing_reblog=False
+                    page.locator('input[name="reblog"]').fill("https://fixture.tumblr.com/post/456")
+                    page.get_by_role("checkbox").check()
+                    print("CHROMIUM_PARTICIPANT_MISSING_REBLOG_RETRY=PASS",flush=True)
                     with page.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
                         page.get_by_role("button",name="Tumblr認証・結果確認").click()
                     assert submitted.value.status==303, ("participant start",submitted.value.status,submitted.value.request.headers.get("origin"))
-                    assert provider.calls==3, ("callback not exchanged",provider.calls,urlsplit(page.url).path,page.locator("main").inner_text()[:160])
+                    assert provider.calls==6, ("callback not exchanged",provider.calls,urlsplit(page.url).path,page.locator("main").inner_text()[:160])
                     expect(page.get_by_text("あなたの結果：応募済み")).to_be_visible()
                     expect(page.get_by_text("応募条件：Tumblr")).to_be_visible()
                     cookies=ctx.cookies()
@@ -308,7 +320,7 @@ def main():
                         assert db.execute("SELECT status FROM campaign_entries WHERE campaign_id='forward' AND applicant_id='41'").fetchone()==("claimed",)
                         assert db.execute("SELECT recipient FROM campaign_shipping_claims WHERE campaign_id='forward'").fetchall()==[("Fixture recipient",)]
                     print("CHROMIUM_PARTICIPANT_CLAIM=PASS",flush=True)
-                    assert provider.calls==9, ("three three-call verified reblog submissions",provider.calls)
+                    assert provider.calls==12, ("four three-call reblog submissions including one unavailable post",provider.calls)
                     browser.close()
                 tls.close()
 if __name__=="__main__":
