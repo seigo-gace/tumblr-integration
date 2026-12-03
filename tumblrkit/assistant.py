@@ -582,7 +582,7 @@ class Assistant:
         if len(action) > 128 or len(target) > 256 or len(question) > 2000 or len(reply) > 4000:
             return self._pack("invalid_response", "AI応答が長すぎるため実行していません。" + omitted, False, recovery=True)
         if consultation:
-            return self._pack("guidance",redact(reply or question or "説明を生成できませんでした。")+"\n操作は実行していません。"+omitted,
+            return self._pack("guidance",redact("\n".join(x for x in (reply,question) if x) or "説明を生成できませんでした。")+"\n操作は実行していません。"+omitted,
                               False,recovery=True,provider=provider_name)
         if "operations" in plan:
             # Multi-step plans reuse the existing ordered conversation queue.
