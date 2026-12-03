@@ -31,7 +31,7 @@ jobs:
         # Client timeout covers the provider; report only bounded diagnostic fields.
         run: PYTHONPATH=. python scripts/tumblr_ai_authoring_probe.py --catalog
       - if: contains(github.event.head_commit.message, '[verify-free-composite-once]')
-        run: PYTHONPATH=. python scripts/tumblr_ai_authoring_probe.py --composite
+        run: PYTHONPATH=. python -u scripts/tumblr_ai_authoring_probe.py --composite
   groq-gemini:
     if: github.event_name == 'workflow_dispatch'
     needs: openrouter-free

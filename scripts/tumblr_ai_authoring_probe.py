@@ -43,7 +43,7 @@ def verify_catalog_mutation(provider, diagnostic=False):
     counted=CountedProvider()
     with app(providers=[counted]) as (server,root,oauth):
         candidate(server.httpd.discovery_store)
-        result=request(server,timeout=45,message="このアプリ内の好みの投稿コレクションに追加してください。Tumblrには何も送らないでください。\n候補ID: source:123")
+        result=request(server,timeout=65,message="このアプリ内の好みの投稿コレクションに追加してください。Tumblrには何も送らないでください。\n候補ID: source:123")
         item=server.httpd.library.selected(["source:123"])["items"][0]
         passed=(counted.calls==1 and result.get("provider")=="openrouter"
                 and result.get("state")=="completed" and result.get("action")=="library.04"
@@ -74,7 +74,7 @@ def verify_composite(provider,diagnostic=False):
     with app(providers=[counted]) as (server,root,oauth):
         candidate(server.httpd.discovery_store)
         candidate(server.httpd.discovery_store,post="124")
-        result=request(server,timeout=45,message="アプリ内だけで source:123 は閲覧した印を付け、source:124 は好みの投稿に加えてください。両方を指定した順に実行し、最後に保管済みの一覧を見せてください。外部サービスには送信しないでください。")
+        result=request(server,timeout=65,message="アプリ内だけで source:123 は閲覧した印を付け、source:124 は好みの投稿に加えてください。両方を指定した順に実行し、最後に保管済みの一覧を見せてください。外部サービスには送信しないでください。")
         rows={r["candidate_id"]:r for r in server.httpd.library.selected(["source:123","source:124"])["items"]}
         seen=rows["source:123"]["seen"] is True
         favorite=rows["source:124"]["favorite"] is True
@@ -82,7 +82,9 @@ def verify_composite(provider,diagnostic=False):
         passed=(counted.calls==1 and result.get("provider")=="openrouter" and result.get("state")=="completed"
                 and seen and favorite and listed and not rows["source:123"]["favorite"] and not rows["source:124"]["seen"])
         if diagnostic:
-            print("COMPOSITE_DIAGNOSTIC calls="+str(counted.calls)+" seen="+str(seen).lower()
+            state=result.get("state")
+            state=state if state in {"completed","guidance","input_required","failed","confirmation_required","invalid_response","invalid_tool","unclear","not_connected","rate_limited","network_unavailable","free_tier_exhausted","model_forbidden","ai_disabled","quota_exhausted","quota_cooldown","quota_unavailable"} else "other"
+            print("COMPOSITE_DIAGNOSTIC calls="+str(counted.calls)+" state="+state+" seen="+str(seen).lower()
                   +" favorite="+str(favorite).lower()+" listed="+str(listed).lower()
                   +" complete="+str(result.get("state")=="completed").lower())
         return passed

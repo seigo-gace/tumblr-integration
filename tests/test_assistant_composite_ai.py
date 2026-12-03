@@ -79,3 +79,30 @@ class CompositeAI(unittest.TestCase):
             result=request(server,message="数値で把握したい")
             self.assertEqual(result["state"],"guidance")
             self.assertFalse(result["executed"])
+
+    def test_confirmed_external_operation_keeps_order_and_blocks_replay(self):
+        from tests.test_engagement_runtime import Reader,Writer,Budget
+        from tumblrkit.engagement_runtime import EngagementAdapter
+        provider=ScriptedProvider("openrouter",{"operations":[
+            {"action":"engagement.01","fields":{"target":"source:123"}},
+            {"action":"library.04","fields":{"candidate_id":"source:123"}}]},paid=False)
+        with app(providers=[provider]) as (server,root,oauth):
+            candidate(server.httpd.discovery_store)
+            reader=Reader()
+            writer=Writer(reader)
+            server.assistant.bridge.adapters["engagement"]=EngagementAdapter(
+                "owner",server.httpd.discovery_store,lambda:"fixture-owner-token",reader,Budget(),writer)
+            result=request(server,message="外部に一つ反応して、内部にも印を付けたい")
+            self.assertEqual(result["state"],"confirmation_required",result)
+            self.assertEqual(writer.calls,[])
+            self.assertFalse(server.httpd.library.selected(["source:123"])["items"][0]["favorite"])
+            ident=result["request_id"]
+            done=request(server,confirm=True,request_id=ident)
+            self.assertEqual(done["state"],"completed",done)
+            self.assertTrue(reader.liked)
+            self.assertEqual(len(writer.calls),1)
+            self.assertTrue(server.httpd.library.selected(["source:123"])["items"][0]["favorite"])
+            replay=request(server,confirm=True,request_id=ident)
+            self.assertEqual(replay["state"],"failed")
+            self.assertEqual(len(writer.calls),1)
+            self.assertEqual(len(provider.prompts),1)

@@ -329,6 +329,9 @@ def _provider_text(name, payload):
 
 class UrllibTransport:
     MAX_RESPONSE_BYTES = 1024 * 1024
+    # Free-router inference can outlast a 20-second socket deadline.
+    FREE_ROUTER_TIMEOUT = 45
+    DEFAULT_TIMEOUT = 20
 
     def post(self, url, headers, body):
         request = Request(url, data=body, headers={
@@ -338,7 +341,8 @@ class UrllibTransport:
             **headers,
         }, method="POST")
         try:
-            with urlopen(request, timeout=20) as response:
+            timeout=self.FREE_ROUTER_TIMEOUT if url == "https://openrouter.ai/api/v1/chat/completions" else self.DEFAULT_TIMEOUT
+            with urlopen(request, timeout=timeout) as response:
                 raw = response.read(self.MAX_RESPONSE_BYTES + 1)
                 if len(raw) > self.MAX_RESPONSE_BYTES:
                     raise ProviderError("invalid_response")
@@ -353,7 +357,9 @@ class UrllibTransport:
             except (UnicodeError, ValueError, OSError):
                 payload = {}
             return error.code, payload
-        except (URLError, TimeoutError, socket.timeout, OSError):
+        except (TimeoutError, socket.timeout):
+            raise ProviderError('network_unavailable') from None
+        except (URLError, OSError):
             raise ProviderError('network_unavailable') from None
 
 
@@ -658,19 +664,20 @@ class Assistant:
             return None, "none"
         prompt = (
             "Tumblr運用のAIアシスタントとして日本語で要望を理解し誘導する。"
-            "JSONオブジェクトのみ返す。キーはaction,target,reply,question,fields。"
+            "JSONオブジェクトのみ返す。説明・Markdown・思考過程をJSONの外に出さない。キーはaction,target,reply,question,fields。 "
             "操作しない相談・企画・説明はactionを空にしてreplyで案内する。"
             "不足情報はquestionで一つずつ確認する。接続・公開済みと推測で主張しない。"
             "実操作の提案は登録済アクションのみ。許可された操作: "
             + ",".join(sorted(ALLOWED))
-            + "。運営操作は次のIDから一つ選び、actionにそのID、分かった入力はfieldsへ入れる: "
+            + "。単一の運営操作は次のIDをactionに、判明した入力をfieldsに入れる: "
             + operation_names()
             + "。fieldsの正確なキーと日本語入力名: " + operation_field_schema()
             + "。入力値は利用者が明示したもののみ。未知のID・日時・権利承諾は作らず省略して質問。"
             "questionが必要な場合は実行を指示しない。権利承諾は利用者本人だけが入力する。"
             + ("" if compose else "。複数の独立した依頼を一緒に実行する場合はactionを空にし、operationsに実行順で最大8件の"
                "オブジェクト（各actionは79操作のID、fieldsは対応する入力）を入れる。単一操作と混在させない。"
-               "前の操作で初めて判明するIDは推測せず、その項目を省略する。")
+               "単一操作の場合はoperationsキーを出さない。前の操作で初めて判明するIDは推測せず、その項目を省略する。"
+               "複合応答の例: {\\\"operations\\\":[{\\\"action\\\":\\\"library.03\\\",\\\"fields\\\":{\\\"candidate_id\\\":\\\"example:1\\\"}},{\\\"action\\\":\\\"library.01\\\",\\\"fields\\\":{}}]}。例のIDは使わない。")
             + "。選択目的: " + "・".join(goals or [])
             + "。複数の目的は必ず考慮するが、未接続操作は実行済みと主張しない。"
             + ("。今回は投稿下書きの文章生成だけを行う。完成した本文をfields.textに入れ、"
