@@ -80,6 +80,11 @@ def normalize(action, payload):
         elif key == "reblog_post_id":
             from tumblrkit.campaign_channels import reblog_target
             value=reblog_target(value)
+        elif key == "engagement_action":
+            value={"like":"engagement.like","reblog":"engagement.reblog","follow":"engagement.follow",
+                   "スキ":"engagement.like","リブログ":"engagement.reblog","フォロー":"engagement.follow"}.get(value,value)
+            if value not in ("engagement.like","engagement.reblog","engagement.follow"):
+                raise ValueError("engagement_target_invalid")
         elif key == "rights":
             if value != "承諾":
                 raise ValueError("media_rights_required")
@@ -239,7 +244,10 @@ def _discovery_scan(services, payload):
 
 def _discovery_membership(services, payload):
     store = _need(services, "discovery")
-    if payload["mode"].startswith("解除"):
+    mode=payload["mode"]
+    if mode not in ("登録","登録する","解除","解除する"):
+        raise ValueError("discovery_mode_invalid")
+    if mode in ("解除","解除する"):
         result = store.include_blog(payload["target"])
         return _done("対象の登録を解除しました。再取得するまで古い投稿は戻しません。", **result)
     store.exclude_blog(payload["target"])

@@ -69,7 +69,7 @@ class AccountLibraryAnalyticsAcceptance(unittest.TestCase):
             for action in ("analytics.01","analytics.02","analytics.03"):
                 result=execute(self,server,action)
                 self.assertTrue(result["view"]["rows"])
-                self.assertEqual(result["view"]["rows"][0]["value"],1)
+                self.assertEqual(result["view"]["rows"][0]["value"],"1")
             compare=execute(self,server,"analytics.04",period="week")
             self.assertEqual(compare["view"]["rows"][0]["value"],1)
             FollowerAnalytics(reader,store).snapshot()

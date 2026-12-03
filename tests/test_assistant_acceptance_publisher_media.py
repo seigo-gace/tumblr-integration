@@ -47,6 +47,11 @@ class PublisherMediaAcceptance(unittest.TestCase):
             self.assertEqual(remote.text,"art revised")
             execute(self,server,"publisher.01",text="edited fixture")
             revision=next(x["id"] for x in drafts.list() if x["text"]=="edited fixture")
+            # Invalid natural-language edit must return a structured error,
+            # not drop the authenticated HTTP connection.
+            bad=operation(server,"publisher.10",target="x"*65)
+            self.assertEqual(bad["state"],"invalid_tool")
+            self.assertEqual(remote.text,"art revised")
             execute(self,server,"publisher.10",target=ident+":"+revision)
             self.assertEqual(remote.text,"edited fixture")
             execute(self,server,"publisher.12",target=ident)

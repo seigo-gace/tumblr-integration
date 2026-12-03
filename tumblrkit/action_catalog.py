@@ -5,6 +5,7 @@ provider or one of these operations is implemented. Only existing approved
 adapter actions may execute. No seventh top-level goal or 79-button UI.
 """
 from dataclasses import dataclass
+import re
 
 
 @dataclass(frozen=True)
@@ -182,7 +183,12 @@ def resolve_bridge_action(action_id, target=""):
     action, fixed = BRIDGE_ROUTES[action_id]
     if fixed is not None:
         return action, fixed
-    if not isinstance(target,str) or not target.strip() or len(target)>64:
+    if not isinstance(target,str) or not target.strip():
+        raise ValueError("catalog_target_required")
+    target=target.strip()
+    # A revision is two existing 32-hex draft IDs joined by a colon.
+    # Keep the generic limit unchanged for every other action.
+    if len(target)>64 and not (action_id=="publisher.10" and re.fullmatch(r"[0-9a-f]{32}:[0-9a-f]{32}",target)):
         raise ValueError("catalog_target_required")
     if action_id=="discovery.05":
         return action,"tag:"+target.strip()

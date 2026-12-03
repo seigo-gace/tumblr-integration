@@ -939,7 +939,11 @@ class Assistant:
         if action in BRIDGE_ROUTES:
             field = BRIDGE_TARGET_FIELD.get(action, "")
             supplied = decision["fields"].get(field, "") if field else ""
-            bridge_action, target = _resolve_catalog_bridge(action, supplied)
+            try:
+                bridge_action, target = _resolve_catalog_bridge(action, supplied)
+            except ValueError:
+                return self._pack("invalid_tool","操作対象の指定が不正です。実行していません。",
+                                  False,recovery=True,action=action,provider="conversation")
             response = self._propose(bridge_action, target, "", "", "", "conversation", ai=False)
             if response["state"] == "confirmation_required":
                 self.dialog["paused"] = True
