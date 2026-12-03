@@ -78,7 +78,7 @@ class GateEntryTests(unittest.TestCase):
         import time
         now=int(time.time())
         contest=CampaignContest(self.db,clock=lambda:now)
-        contest.create("contest","賞品",deadline=now+60,winners=1,gate_topic_id="100")
+        contest.create("contest","賞品",deadline=now+60,winners=1,gate_topic_id="100",campaign_title="公開企画名")
         self.allowed=True
         sync=GateEntry(self.db,self.owner);sync.prepare("contest","campaign-entry")
         self.events=[{"seq":"2","user_id":"43","opened_at":now}]
@@ -89,7 +89,10 @@ class GateEntryTests(unittest.TestCase):
         event=contest.pending_notifications("contest")[0]["event_id"]
         self.assertTrue(deliver_notice(self.db,self.owner,"contest",event)["verified"])
         self.assertTrue(deliver_notice(self.db,self.owner,"contest",event)["verified"])
-        self.assertEqual(len([p for p in self.calls if p["action"]=="winner_dm"]),1)
+        notices=[p for p in self.calls if p["action"]=="winner_dm"]
+        self.assertEqual(len(notices),1)
+        self.assertIn("企画「公開企画名」の結果：当選",notices[0]["text"])
+        self.assertNotIn("企画「contest」",notices[0]["text"])
         self.assertFalse(any(p["action"]=="publish" for p in self.calls))
     def test_existing_contest_entry_cannot_grant_new_referral_after_cutoff(self):
         import time

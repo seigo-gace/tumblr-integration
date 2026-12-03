@@ -423,10 +423,35 @@ def _preview(services, payload):
                      "media_job_ids": item.get("media_job_ids", [])}}
 
 
+def _schedule_preview(services,payload):
+    action=payload.get("action")
+    if action not in ("publisher.08","publisher.09"):
+        raise ValueError("schedule_preview_invalid")
+    fields=normalize(action,{k:v for k,v in payload.items() if k!="action"})
+    drafts=_need(services,"drafts")
+    if action=="publisher.08":
+        item=drafts.preview(fields["draft_id"])
+        old_at=None
+    else:
+        match=[row for row in _need(services,"scheduler").list() if row["schedule_id"]==fields["schedule_id"] and row["state"]=="pending"]
+        if len(match)!=1:raise ValueError("schedule_not_editable")
+        item=drafts.preview(match[0]["draft_id"])
+        if item["publish_digest"]!=match[0]["expected_digest"]:
+            raise ValueError("schedule_draft_changed")
+        old_at=match[0]["publish_at"]
+    lines=["予約対象: "+item["draft_id"],item["text"]]
+    for key,label in (("attachment_ids","画像添付"),("media_job_ids","動画添付"),("tags","タグ")):
+        lines.append(label+": "+("、".join(item.get(key,[])) or "なし"))
+    if old_at is not None:
+        from datetime import datetime,timezone,timedelta
+        lines.append("変更前: "+datetime.fromtimestamp(old_at,timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M:%S JST"))
+    return {"verified":True,"text":"\n".join(lines),"expected_digest":item["publish_digest"],"expected_at":old_at}
+
+
 def _schedule(services, payload):
     drafts = _need(services, "drafts")
     current = drafts.preview(payload["draft_id"])
-    digest = current["publish_digest"]
+    digest = payload.get("expected_digest",current["publish_digest"])
     result = _need(services, "scheduler").queue(payload["draft_id"], payload["publish_at"], digest)
     return _done("予約を台帳に記録しました。時刻になるまでTumblrへは投稿しません。予約ID: " +
                  str(result.get("schedule_id", "")) + "。", published=False)
@@ -437,7 +462,9 @@ def _reschedule(services, payload):
     match = [row for row in scheduler.list() if row["schedule_id"] == payload["schedule_id"]]
     if len(match) != 1:
         raise ValueError("schedule_not_editable")
-    scheduler.reschedule(payload["schedule_id"], payload["publish_at"], match[0]["expected_digest"])
+    scheduler.reschedule(payload["schedule_id"], payload["publish_at"],
+                         payload.get("expected_digest",match[0]["expected_digest"]),
+                         expected_at=payload.get("expected_at"))
     return _done("予約時刻を変更しました。Tumblrへはまだ投稿していません。", published=False)
 
 
@@ -773,6 +800,9 @@ def _registered_tags(services, payload):
 
 
 def perform(action, payload, services):
+    if action=="publisher.schedule_preview":
+        if not isinstance(payload,dict):raise ValueError("schedule_preview_invalid")
+        return _schedule_preview(services,payload)
     if action == "campaign.winner_notice_preview":
         if not isinstance(payload,dict) or set(payload)!={"campaign_id"}:
             raise ValueError("campaign_notice_selection_invalid")
@@ -793,6 +823,14 @@ def perform(action, payload, services):
     if handler is None:
         raise ValueError("catalog_operation_invalid")
     prepared = normalize(action, payload if isinstance(payload, dict) else None)
+    if action in ("publisher.08","publisher.09") and "expected_digest" in payload:
+        digest=payload["expected_digest"]
+        if not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest):
+            raise ValueError("schedule_digest_invalid")
+        prepared["expected_digest"]=digest
+        if action=="publisher.09":
+            if type(payload.get("expected_at")) is not int:raise ValueError("schedule_time_invalid")
+            prepared["expected_at"]=payload["expected_at"]
     try:
         return handler(services, prepared)
     except PermissionError as exc:

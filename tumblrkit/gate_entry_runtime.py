@@ -399,7 +399,11 @@ class WinnerNotice:
     def publish(self,event,campaign,user,outcome):
         if user!=self.user:raise ValueError("campaign_recipient_mismatch")
         labels={"winner":"当選","waitlisted":"補欠","claimed":"受取済み","expired":"受取期限切れ"}
-        text="企画「"+campaign+"」の結果："+labels.get(outcome,outcome)
+        title=campaign
+        if self.db is not None:
+            named=self.db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()
+            if named and isinstance(named[0],str) and named[0].strip():title=named[0]
+        text="企画「"+title+"」の結果："+labels.get(outcome,outcome)
         if self.db is not None and outcome=="winner":
             from tumblrkit.campaign_participant import ORIGIN
             from tumblrkit import campaign_channels as channels

@@ -84,7 +84,7 @@ class ScheduledPublisher:
                 db.rollback()
                 raise
 
-    def reschedule(self,schedule_id,new_at,expected_digest):
+    def reschedule(self,schedule_id,new_at,expected_digest,*,expected_at=None):
         if type(new_at) is not int or new_at<=int(self.clock()):
             raise ValueError("schedule_time_invalid")
         now=int(self.clock())
@@ -92,11 +92,13 @@ class ScheduledPublisher:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row=db.execute(
-                    "SELECT d.text,s.expected_digest,s.state,d.meta FROM scheduled_publications s "
+                    "SELECT d.text,s.expected_digest,s.state,d.meta,s.publish_at FROM scheduled_publications s "
                     "JOIN operation_drafts d ON d.id=s.draft_id WHERE s.schedule_id=?",
                     (schedule_id,)).fetchone()
                 if not row or row[2]!="pending":
                     raise ValueError("schedule_not_editable")
+                if expected_at is not None and (type(expected_at) is not int or row[4]!=expected_at):
+                    raise ValueError("schedule_time_changed")
                 if row[1]!=expected_digest or DraftStore.publication_digest(row[0],row[3])!=expected_digest:
                     raise ValueError("schedule_draft_changed")
                 db.execute(

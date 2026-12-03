@@ -897,7 +897,34 @@ class Assistant:
             response["view"]=result["view"]
         return response
 
+    def _hold_schedule(self, decision):
+        action=decision["action"]
+        fields=dict(decision["fields"])
+        try:
+            if self.catalog_perform is None:
+                raise ValueError("schedule_not_connected")
+            preview=self.catalog_perform("publisher.schedule_preview",{"action":action,**fields})
+            digest=preview.get("expected_digest")
+            old_at=preview.get("expected_at")
+            if (preview.get("verified") is not True or not isinstance(digest,str)
+                    or not re.fullmatch(r"[0-9a-f]{64}",digest)
+                    or not isinstance(preview.get("text"),str)
+                    or (action=="publisher.09" and type(old_at) is not int)):
+                raise ValueError("schedule_preview_unverified")
+        except (ValueError,TypeError,AttributeError,OSError):
+            return self._pack("failed","予約対象を確認できません。予約は変更していません。",
+                              False,recovery=True,action=action,provider="conversation")
+        fields["expected_digest"]=digest
+        if action=="publisher.09":fields["expected_at"]=old_at
+        request_id=uuid.uuid4().hex
+        self.pending[request_id]={"kind":"catalog","action":action,"payload":fields}
+        self.dialog["paused"]=True
+        return self._pack("confirmation_required",decision["text"]+"\n"+preview["text"],
+                          False,request_id=request_id,action=action,provider="conversation")
+
     def _hold(self, decision):
+        if decision["action"] in ("publisher.08","publisher.09"):
+            return self._hold_schedule(decision)
         if decision["action"]=="campaign.08" and not decision["fields"].get("event_id"):
             return self._hold_winner_notices(decision["fields"],"conversation")
         request_id = uuid.uuid4().hex

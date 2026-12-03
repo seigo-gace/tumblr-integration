@@ -358,7 +358,15 @@ def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_pos
         owner_uuid=result.get("uuid")
         if not isinstance(owner_uuid,str) or not UUID.fullmatch(owner_uuid):
             raise ValueError("campaign_tumblr_blog_unverified")
-        post=_response(transport.get("/v2/blog/"+blog_name+".tumblr.com/posts/"+reblog_id+"?post_format=npf",token))
+        try:
+            post=_response(transport.get("/v2/blog/"+blog_name+".tumblr.com/posts/"+reblog_id+"?post_format=npf",token))
+        except ValueError as exc:
+            if str(exc)!="tumblr_post_unavailable":raise
+            # A deleted or unavailable reblog is not proof of admission.
+            # Preserve authenticated identity so the existing participant
+            # page can explain the missing condition and allow retry.
+            evidence["observed_at"]=int(clock())
+            return evidence
         blog=post.get("blog")
         trail=post.get("trail")
         identity_ok=(isinstance(blog,dict) and blog.get("uuid")==evidence["subject"])

@@ -90,6 +90,7 @@ class IntegratedChannelTests(unittest.TestCase):
             def get(inner,path,bearer):
                 if path.startswith("/v2/blog/example.tumblr.com/posts/456?"):
                     inner.calls.append((path,bearer))
+                    if getattr(inner,"missing",False):raise ValueError("tumblr_post_unavailable")
                     return {"meta":{"status":200},"response":inner.post}
                 response=super(ReblogProvider,inner).get(path,bearer)
                 if path.startswith("/v2/blog/owner.tumblr.com/info?"):
@@ -105,6 +106,12 @@ class IntegratedChannelTests(unittest.TestCase):
             good=provider.post[key];provider.post[key]=bad
             self.assertFalse(c.record_tumblr(self.db,"reblog",verify(),now)["qualified"])
             provider.post[key]=good
+        provider.missing=True
+        missing=verify()
+        self.assertEqual(missing["subject"],UUIDS[0])
+        self.assertEqual(c.record_tumblr(self.db,"reblog",missing,now)["reason"],"campaign_reblog_not_verified")
+        self.assertEqual(self.owner.entries("reblog"),[])
+        provider.missing=False
         self.assertTrue(c.record_tumblr(self.db,"reblog",verify(),now)["qualified"])
         self.assertEqual(self.db.execute("SELECT target_post_id,reblog_id FROM campaign_reblog_evidence WHERE campaign_id='reblog'").fetchone(),("123","456"))
         self.assertEqual(c.reblog_input("https://example.tumblr.com/post/456/title"),"456")

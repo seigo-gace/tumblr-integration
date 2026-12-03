@@ -130,6 +130,9 @@ class ConversationTests(unittest.TestCase):
         owner = []
 
         def catalog_perform(action, payload):
+            if action=="publisher.schedule_preview":
+                return {"verified":True,"text":"保存済み本文","expected_digest":"a"*64,
+                        "expected_at":1999999999 if payload["action"]=="publisher.09" else None}
             owner.append(action)
             return {"verified": True, "summary": action}
 

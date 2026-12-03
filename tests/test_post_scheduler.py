@@ -63,6 +63,32 @@ class ScheduledPublisherTests(unittest.TestCase):
         self.assertEqual(self.owner.list()[0]["publish_at"], operation_timestamp("2030-12-11T12:00Z"))
         self.assertEqual(self.remote.calls, [])
 
+    def test_assistant_reservation_and_reschedule_bind_confirmation_snapshot(self):
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.conversation_ops import perform
+        services={"drafts":self.drafts,"scheduler":self.owner}
+        assistant=Assistant(providers=[],catalog_perform=lambda a,p:perform(a,p,services))
+        command="予約投稿\n下書きID: "+self.draft["id"]+"\n予約時刻: 2000000000"
+        first=assistant.turn(command)
+        self.assertEqual(first["state"],"confirmation_required")
+        self.assertIn(self.draft["text"],first["text"])
+        self.drafts.update(self.draft["id"],"変更後",self.draft["text"])
+        failure=assistant.turn(confirm=True,request_id=first["request_id"])
+        self.assertEqual(failure["state"],"failed")
+        self.assertEqual(self.owner.list(),[])
+        again=assistant.turn(command)
+        self.assertEqual(again["state"],"confirmation_required")
+        self.assertIn("変更後",again["text"])
+        self.assertEqual(assistant.turn(confirm=True,request_id=again["request_id"])["state"],"completed")
+        row=self.owner.list()[0]
+        proposal=assistant.turn("予約を変更\n予約ID: "+row["schedule_id"]+"\n予約時刻: 2000000200")
+        self.assertEqual(proposal["state"],"confirmation_required")
+        self.owner.reschedule(row["schedule_id"],2000000100,row["expected_digest"])
+        result=assistant.turn(confirm=True,request_id=proposal["request_id"])
+        self.assertEqual(result["state"],"failed")
+        self.assertEqual(self.owner.list()[0]["publish_at"],2000000100)
+        self.assertEqual(self.remote.calls,[])
+
     def test_cancelled_schedule_never_sends(self):
         item=self.owner.queue(self.draft["id"],1200,self.digest)
         self.assertTrue(self.owner.cancel(item["schedule_id"]))
