@@ -240,6 +240,27 @@ class OwnerAccountTests(unittest.TestCase):
         self.assertFalse(oauth.status()["can_publish"])
         self.assertEqual(oauth.refresh_if_needed(), "new-access-token-123")
 
+    def test_refresh_without_rotation_retains_previous_refresh_token(self):
+        from tumblrkit.oauth import AccountTokens
+        class NoRotation(FakeTransport):
+            def post_form(self, url, data):
+                response = super().post_form(url, data)
+                if data["grant_type"] == "refresh_token":
+                    response.pop("refresh_token")
+                return response
+        oauth = OwnerOAuth(self.root, "recruitment", NoRotation())
+        oauth.store.write(AccountTokens(
+            "previous-access-token", "bearer", "previous-refresh-token", 3600,
+            ("basic", "write", "offline_access")), "recruitment")
+        for _ in range(2):
+            saved = oauth.store.read()
+            saved["expires_at"] = int(time.time()) - 1
+            oauth.store._atomic(oauth.store.tokens, json.dumps(saved))
+            self.assertEqual(oauth.publish_access_token(), "new-access-token-123")
+            self.assertEqual(oauth.store.read()["refresh_token"], "previous-refresh-token")
+        self.assertEqual([data["refresh_token"] for _, data in oauth.transport.posts],
+                         ["previous-refresh-token"] * 2)
+
     def test_refresh_must_not_escalate_saved_scopes(self):
         from tumblrkit.oauth import AccountTokens
         class ElevatedRefresh(FakeTransport):
@@ -262,7 +283,7 @@ class OwnerAccountTests(unittest.TestCase):
 
     def test_refresh_rejects_non_bearer_and_boolean_expiry_without_overwriting(self):
         from tumblrkit.oauth import AccountTokens
-        for invalid in ({"token_type": "mac"}, {"expires_in": True}, {"token_type": None}):
+        for invalid in ({"token_type": "mac"}, {"expires_in": True}, {"token_type": None}, {"refresh_token": None}, {"refresh_token": ""}):
             with self.subTest(invalid=invalid):
                 class MalformedRefresh(FakeTransport):
                     def post_form(self, url, data):

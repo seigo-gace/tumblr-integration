@@ -389,6 +389,33 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(len(self.owner.entries("forward-cutoff")),1)
         self.assertEqual(len(sent),2)
 
+    def test_member_route_does_not_send_stale_entry_status_after_draw(self):
+        self.owner.create("late-member","賞品",deadline=self.deadline,winners=2,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":1,"telegram":1,"both":0},
+                          channel_draw_mode="channel_bonus")
+        self.tg.supports_campaign_status=lambda topic:True
+        sent=[]
+        self.tg.campaign_status_dm=lambda *args:sent.append(args) or {"verified":True}
+        public_url(self.db,"late-member")
+        entry=self.sync.prepare("late-member","campaign-entry")["link_id"]
+        member=self.sync.prepare("late-member","campaign-member")["link_id"]
+        self.events[entry]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
+        self.join["45"]=(entry,self.now-1)
+        self.sync._receive(entry,"100",0)
+        self.sync._admit((entry,1,"45","100",None,"late-member"),self.now)
+        self.assertEqual(c.cohort(self.db,"late-member","45"),"telegram")
+        self.now=self.deadline+1
+        self.owner.draw("late-member")
+        before=self.owner.entries("late-member")
+        self.events[member]=[{"seq":"1","user_id":"45","opened_at":self.now}]
+        self.sync._receive(member,"100",0)
+        self.sync._admit((member,1,"45","100",None,"late-member"),self.now)
+        self.assertEqual(sent,[])
+        self.assertEqual(self.owner.entries("late-member"),before)
+        self.assertEqual(self.db.execute("SELECT state,reason FROM gate_entry_inbox WHERE link_id=?",(member,)).fetchone(),
+                         ("rejected","campaign_not_accepting_entries"))
+
     def test_authenticated_revisit_rotates_reverse_without_new_entry(self):
         from urllib.parse import parse_qs,urlsplit
         link=self.sync.prepare("multi","campaign-entry")["link_id"]

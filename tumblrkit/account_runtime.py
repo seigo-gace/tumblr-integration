@@ -281,7 +281,9 @@ class OwnerOAuth:
             if not isinstance(result, dict):
                 raise ValueError("oauth_refresh_invalid")
             token = result.get("access_token")
-            refresh = result.get("refresh_token")
+            # RFC 6749 §6 permits a successful refresh without rotation.
+            # Only omission preserves the previous token; an explicit invalid value fails.
+            refresh = result.get("refresh_token", record["refresh_token"])
             lifetime = result.get("expires_in")
             kind = result.get("token_type")
             if (not isinstance(kind, str) or kind.lower() != "bearer"

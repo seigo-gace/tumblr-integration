@@ -340,6 +340,10 @@ class GateEntry:
         bonus=bool(allocation and allocation.get("draw_mode")=="channel_bonus")
         source=self.db.execute("SELECT source_post_id FROM campaign_links WHERE link_id=?",(link,)).fetchone()
         is_member_route=bool(source and source[0]=="campaign-member")
+        # Member-only guidance is an entry-stage message, never a result notice.
+        # After drawing/closure, retain the existing ledger and reject this visit.
+        if bonus and is_member_route and contest[0]!="open":
+            finish("rejected","campaign_not_accepting_entries");return
         if bonus and is_member_route and self.db.execute("SELECT 1 FROM campaign_channel_evidence WHERE campaign_id=? AND applicant_id=? AND channel='telegram'",(campaign,user)).fetchone():
             group=channels.cohort(self.db,campaign,user)
             if self._entry_status_dm(campaign,topic,link,seq,user,group,now):finish("verified","campaign_status_delivered")
