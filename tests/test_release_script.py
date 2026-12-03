@@ -196,6 +196,7 @@ class ReleaseScriptContract(unittest.TestCase):
                     try:
                         self.assertTrue(release.wait_port(port, True, 15))
                         release.verify(port, commit, "isolated-probe-token")
+                        release.verify_isolated_stage(port, "isolated-probe-token")
                         child_env = spawn.call_args.kwargs["env"]
                         self.assertEqual(child_env["HOME"], str(isolated_home.resolve()))
                         self.assertEqual(child_env["TUMBLR_AI_LIVE_ENABLED"], "0")

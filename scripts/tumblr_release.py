@@ -78,6 +78,16 @@ def verify(port, sha, token):
     verify_attachments(port, token)
 
 
+def verify_isolated_stage(port, token):
+    status, body = request(port, "/discovery/candidates", token)
+    data = json.loads(body) if status == 200 else {}
+    if status != 200 or data.get("posts") != [] or data.get("total") != 0:
+        raise ReleaseError("STAGING_DISCOVERY_NOT_ISOLATED")
+    status, body = request(port, "/oauth/status", token)
+    if status != 200 or json.loads(body).get("connected") is not False:
+        raise ReleaseError("STAGING_OAUTH_NOT_ISOLATED")
+
+
 def verify_browser_session(port, token):
     """Exercise the actual owner form flow, without printing the key or cookie."""
     login_status, login_body = request(port, "/login")
@@ -225,7 +235,9 @@ def start(port, release, token, root, live_ai=False, isolated_home=None):
         # application configuration; its HOME and private stores are disposable.
         env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
                if key in os.environ}
-        env["HOME"] = str(Path(isolated_home).resolve(strict=True))
+        home = Path(isolated_home).resolve(strict=True)
+        (home / ".config" / "tgtumbler" / "tumblr-oauth").mkdir(parents=True, mode=0o700)
+        env["HOME"] = str(home)
     env["TUMBLR_APP_ACCESS_TOKEN"] = token
     env["TUMBLR_AI_LIVE_ENABLED"] = "1" if live_ai else "0"
     with os.fdopen(fd, "ab") as log:
@@ -327,6 +339,7 @@ def main():
             if not wait_port(STAGING_PORT, True):
                 raise ReleaseError("STAGING_NOT_RUNNING")
             verify(STAGING_PORT, args.target_sha, stage_token)
+            verify_isolated_stage(STAGING_PORT, stage_token)
         finally:
             staged.terminate()
             try:
