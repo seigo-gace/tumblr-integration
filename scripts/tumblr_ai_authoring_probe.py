@@ -30,7 +30,7 @@ def verify_operation_selection(provider):
                 and result.get("action")=="analytics.get_summary" and bool(rows)
                 and all(row.get("period")=="過去24時間" for row in rows))
 
-def verify_catalog_mutation(provider):
+def verify_catalog_mutation(provider, diagnostic=False):
     """Real provider chooses an operation; only synthetic local data can change."""
     from tests.assistant_acceptance_support import app,candidate,request
     class CountedProvider:
@@ -45,9 +45,20 @@ def verify_catalog_mutation(provider):
         candidate(server.httpd.discovery_store)
         result=request(server,timeout=45,message="このアプリ内の好みの投稿コレクションに追加してください。Tumblrには何も送らないでください。\n候補ID: source:123")
         item=server.httpd.library.selected(["source:123"])["items"][0]
-        return (counted.calls==1 and result.get("provider")=="openrouter"
+        passed=(counted.calls==1 and result.get("provider")=="openrouter"
                 and result.get("state")=="completed" and result.get("action")=="library.04"
                 and item["favorite"] is True)
+        if diagnostic:
+            # Fixed fields only; never emit provider prose, prompts, credentials or IDs.
+            from tumblrkit.action_catalog import BY_ID
+            from tumblrkit.bridge import ALLOWED
+            state=result.get("state")
+            action=result.get("action")
+            print("CATALOG_DIAGNOSTIC calls="+str(counted.calls)
+                  +" state="+(state if state in {"completed","guidance","input_required","failed","confirmation_required","invalid_response","invalid_tool","unclear","not_connected","rate_limited","network_unavailable","free_tier_exhausted","model_forbidden","ai_disabled","quota_exhausted","quota_cooldown","quota_unavailable"} else "other")
+                  +" action="+(action if action in BY_ID or action in ALLOWED else "none")
+                  +" favorite="+str(item["favorite"] is True).lower())
+        return passed
 
 def main(routing=False,catalog=False):
     env=os.environ
@@ -69,7 +80,7 @@ def main(routing=False,catalog=False):
             print(label+"=FAIL reason=free_route_required")
             return 2
         if catalog:
-            if not verify_catalog_mutation(providers[0]):
+            if not verify_catalog_mutation(providers[0],diagnostic=True):
                 print("CATALOG_ACCEPTANCE=FAIL reason=operation_not_verified")
                 return 1
             print("CATALOG_ACCEPTANCE=PASS provider=openrouter model=openrouter/free operation=library.04 persisted=true")
