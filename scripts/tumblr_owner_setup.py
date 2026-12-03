@@ -6,6 +6,9 @@ deliberately not run by Actions, GPT CHAT, a remote public endpoint or CI.
 import argparse
 import getpass
 import hmac
+import json
+import warnings
+import stat
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +17,8 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tumblrkit.appserve import require_token, ServeError
+from scripts.tumblr_release import (AI_PROVIDER_KEYS, AI_OWNER_FILENAME, ReleaseError,
+                                    owner_ai_settings, owner_runtime_env, validated_live_ai)
 
 
 class SetupError(Exception):
@@ -23,7 +28,9 @@ class SetupError(Exception):
 def private_password_file():
     folder = Path.home() / ".config" / "tgtumbler" / "tumblr-operation-app"
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if folder.stat().st_mode & 0o077:
+    info = folder.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & 0o077):
         raise SetupError("PRIVATE_FOLDER_PERMISSIONS")
     return folder / "tumblr-app-access-token"
 
@@ -85,10 +92,66 @@ def reset_token(path, root, target_sha):
             pending.unlink()
 
 
+def setup_ai_config(path, root):
+    """Owner-local provisioning of existing project credentials, never rotation.
+
+    The registered CI values are write-only outside their workflow. Consume an
+    already supplied owner environment first; only the interactive owner may
+    enter an existing key if the private runtime has not received it.
+    """
+    info = path.parent.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & 0o077):
+        raise SetupError("PRIVATE_FOLDER_PERMISSIONS")
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if not validated_live_ai(root, owner_runtime_env(root, path=path)):
+            raise SetupError("EXISTING_AI_CONFIG_NOT_ENABLED")
+        return "EXISTING"
+    keys = {name: os.environ[name] for name in AI_PROVIDER_KEYS if os.environ.get(name)}
+    if not keys.get("TUMBLR_OPENROUTER_API_KEY"):
+        if not sys.stdin.isatty() or not sys.stderr.isatty():
+            raise SetupError("OWNER_AI_LOCAL_INPUT_REQUIRED")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            try:
+                keys["TUMBLR_OPENROUTER_API_KEY"] = getpass.getpass(
+                    "登録済み本番OpenRouter APIキー（入力は非表示）: ").strip()
+            except (getpass.GetPassWarning, EOFError):
+                raise SetupError("OWNER_AI_LOCAL_INPUT_REQUIRED") from None
+    config = {"live_enabled": True, "routing_mode": "free_router",
+              "openrouter_model": "openrouter/free", "provider_keys": keys}
+    supplied = owner_ai_settings(root, config)
+    if any(name in os.environ and os.environ[name] != value
+           for name, value in supplied.items()):
+        raise SetupError("AI_OWNER_ENV_CONFLICT")
+    if not validated_live_ai(root, supplied):
+        raise SetupError("AI_CONFIG_INVALID")
+    # Reuse the app's existing private owner directory. Create atomically;
+    # never overwrite another credential or persist a partial configuration.
+    fd, name = tempfile.mkstemp(prefix=".ai-runtime-", dir=path.parent)
+    pending = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(config, stream, separators=(",", ":"))
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(pending, path)
+    finally:
+        pending.unlink(missing_ok=True)
+    return "CREATED_BY_OWNER"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--target-sha", required=True)
-    parser.add_argument("--reset-token", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reset-token", action="store_true")
+    mode.add_argument("--activate-ai", action="store_true", help="Owner-local activation using existing project key")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     path = private_password_file()
@@ -97,6 +160,9 @@ def main():
     else:
         state = setup_token(path)
         print("OWNER_TOKEN=" + state, flush=True)
+        if args.activate_ai:
+            ai_state = setup_ai_config(path.parent / AI_OWNER_FILENAME, root)
+            print("OWNER_AI_CONFIGURATION=" + ai_state, flush=True)
         process = subprocess.run(
             [sys.executable, "-B", str(root / "scripts" / "tumblr_release.py"),
              "--token-file", str(path), "--target-sha", args.target_sha],
@@ -110,6 +176,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, SetupError) as error:
+    except (OSError, ValueError, SetupError, ReleaseError) as error:
         print("OWNER_SETUP=FAIL_" + str(error).split("\n", 1)[0][:80], flush=True)
         sys.exit(1)
