@@ -82,6 +82,10 @@ CREATE TABLE IF NOT EXISTS campaign_participant_sessions(
  tumblr_subject TEXT,
  expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS campaign_participant_status(
+ session_digest TEXT PRIMARY KEY REFERENCES campaign_participant_sessions(session_digest) ON DELETE CASCADE,
+ reason TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS campaign_reverse_links(
  token_digest TEXT PRIMARY KEY,
  campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
@@ -376,9 +380,12 @@ def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
         if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
         starts,deadline=open_window(db,campaign,now)
         observed=evidence.get("observed_at"); earliest=evidence.get("earliest_follow_at")
-        if (evidence.get("followed") is not True or type(observed) is not int or type(earliest) is not int
-                or not starts<=earliest<=observed<=now<deadline):
-            return {"qualified":False,"reason":"new_follow_not_verified"}
+        if evidence.get("followed") is not True:
+            return {"qualified":False,"reason":"follow_missing"}
+        if type(observed) is not int or type(earliest) is not int or not earliest<=observed<=now<deadline:
+            return {"qualified":False,"reason":"follow_time_unknown"}
+        if earliest<starts:
+            return {"qualified":False,"reason":"existing_follower"}
         target=terms(db,campaign).get("reblog_post_id")
         if target:
             rid=evidence.get("reblog_id"); at=evidence.get("reblog_at")

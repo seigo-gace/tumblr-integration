@@ -72,6 +72,33 @@ def _reblog_field(allocation):
     return ('<p>新規フォローと<a href="'+_e(url)+'">対象投稿のリブログ</a>の両方が必要です。</p>'
             '<label>あなたのリブログ投稿URLまたは投稿ID <input name="reblog" maxlength="500"></label>')
 
+def _public_gate(db,campaign):
+    row=db.execute("SELECT g.public_url FROM gate_entry_links g JOIN campaign_links l ON l.link_id=g.link_id "
+                   "WHERE l.campaign_id=? AND l.source_post_id='campaign-entry'",(campaign,)).fetchone()
+    return row[0] if row and row[0] else None
+
+def _tumblr_guide(allocation):
+    url="https://"+allocation["owner_blog"]+".tumblr.com/"
+    return ('<details><summary>Tumblrを初めて利用する方はこちら</summary>'
+            '<p>1. <a href="https://www.tumblr.com/">Tumblr公式サイト</a>でアカウントを作成。'
+            '2. <a href="'+_e(url)+'">対象ブログ</a>をフォロー。'
+            +('3. 対象投稿をリブログし、投稿URLを入力。' if allocation.get("reblog_post_id") else '')+
+            ' 最後に本人認証・応募へ進んでください。登録途中で離れた場合は元の案内に戻れます。</p></details>')
+
+def _telegram_guide():
+    return ('<details><summary>Telegramを初めて利用する方はこちら</summary>'
+            '<p>1. <a href="https://telegram.org/apps">公式アプリ</a>を入手しアカウントを作成。'
+            '2. Telegramの設定でユーザーネームを設定。'
+            '3. 登録後にこの応募ページへ戻り、参加リンクを開く。'
+            '4. 既存GATEの参加資格・規約・3グループのルール・Bot対策に回答し、実際に参加。'
+            '既に成立した応募は、追加登録をしなくても有効です。</p></details>')
+
+def _telegram_only(db,campaign):
+    url=_public_gate(db,campaign)
+    if not url:return '<p>Telegram応募リンクはまだ発行されていません。</p>'
+    return ('<p>Telegram未参加の方は、Telegram単独でも応募できます。</p>'+_telegram_guide()+
+            '<p><a href="'+_e(url)+'">Telegramから応募する</a></p>')
+
 def _shipping_form(fields):
     return ('<form method="post" action="/participate/claim">'+fields+
             '<p>賞品発送のための情報です。運営者だけが確認します。</p>'
@@ -124,6 +151,8 @@ def _view(handler,db,link,now,notice=""):
     campaign,prize,deadline,state=_public_campaign(db,link)
     allocation=c.terms(db,campaign)
     page="<h1>"+_e(prize)+"</h1>"
+    from datetime import datetime, timezone, timedelta
+    page+="<p>応募締切："+datetime.fromtimestamp(deadline,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")+"</p>"
     if notice:page+="<p>"+_e(notice)+"</p>"
     page+="<p>"+("Tumblrの新規フォロー＋対象投稿のリブログ" if allocation.get("reblog_post_id") else "Tumblrの新規フォロー")+"・Telegram新規参加の条件を満たした応募者が対象です。</p>"
     labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
@@ -134,6 +163,8 @@ def _view(handler,db,link,now,notice=""):
     else:
         page+="<p>"+"、".join(labels[k]+"："+str(allocation["counts"][k])+"名（"+str(allocation["quantities"][k])+"点）" for k in c.COHORTS if allocation["counts"][k]>0)+"</p>"
     session=_session(db,handler,now)
+    if state=="open" and now<deadline:
+        page+=_tumblr_guide(allocation)
     if session and session[1]==campaign and session[2]:
         applicant=c.applicant_for_tumblr(db,campaign,session[2])
         row=_entry(db,campaign,applicant) if applicant else None
@@ -145,15 +176,28 @@ def _view(handler,db,link,now,notice=""):
             if row[0]=="winner" and row[1] and now<row[1] and row[3]=="drawn":
                 page+="<p>賞品："+str(c.award(db,campaign,applicant)["quantity"])+"点</p>"+_shipping_form(_hidden("link",link))
             elif state=="open" and now<deadline and group=="tumblr":
+                page+="<h2>ダブルチャンス！</h2><p>Telegramも新規参加すると、当選時の賞品は"+str(allocation["quantities"]["both"])+"点です。片方だけの応募も有効です。</p>"+_telegram_guide()
                 page+=('<form method="post" action="/participate/link">'+_hidden("link",link)+
                        '<p><label><input type="checkbox" name="consent" value="yes" required> '
                        '両方の応募を同一応募者として扱うため、Telegramの本人確認と応募情報の照合に同意します。</label></p>'
                        '<button>Telegram新規参加へ</button></form>')
         else:
             if state=="open" and now<deadline:
-                page+="<p>応募条件を確認できませんでした。必要なフォロー・リブログを行って再認証してください。</p>"
+                record=db.execute("SELECT reason FROM campaign_participant_status WHERE session_digest=?",(session[0],)).fetchone()
+                reason=record[0] if record else None
+                messages={"existing_follower":"いつもフォローありがとうございます。今回はTumblrの新規フォロワーが対象です。",
+                          "follow_missing":"対象ブログのフォローを確認できません。フォロー後に再確認してください。",
+                          "follow_time_unknown":"フォロー時期を確認できませんでした。時間をおいて再認証してください。",
+                          "campaign_reblog_not_verified":"対象投稿のリブログを確認できません。投稿URLと公開状態を確認してください。"}
+                page+="<p>"+_e(messages.get(reason,"応募条件を確認できませんでした。必要な操作を行って再認証してください。"))+"</p>"
+                if db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone():
+                    page+="<p>成立済みのTelegram応募は取り消されません。ダブル応募の再試行は元のDMから進めてください。</p>"
+                else:
+                    page+=_telegram_only(db,campaign)
             else:
                 page+="<p>この企画の応募受付は終了しています。確認済みの応募記録はありません。</p>"
+    if not session and state=="open" and now<deadline:
+        page+=_telegram_only(db,campaign)
     page+=('<form method="post" action="/participate/start">'+_hidden("link",link)+
            (_reblog_field(allocation) if state=="open" and now<deadline else "")+
            '<p><label><input name="consent" value="yes" type="checkbox" required> '
@@ -206,8 +250,8 @@ def callback_if_participant(handler,query):
             if evidence is not None and current and current[0]=="open" and now<current[1]:
                 reverse=db.execute("SELECT token_digest FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
                 result=c.record_tumblr(db,campaign,evidence,now,reverse_key=reverse[0] if reverse else None)
-                if reverse and not result["qualified"]:
-                    raise ValueError("campaign_tumblr_not_qualified")
+                with db:
+                    db.execute("INSERT OR REPLACE INTO campaign_participant_status VALUES(?,?)",(session[0],result["reason"]))
             elif not c.applicant_for_tumblr(db,campaign,subject):
                 raise ValueError("campaign_entry_missing")
             with db:
@@ -225,7 +269,7 @@ def handle_get(handler,parts):
                 if parts.query.startswith("reverse="):
                     data=_query(parts.query,{"reverse"})
                     campaign,_user=c.reverse_target(db,c.digest(data["reverse"]),now)
-                    _page(handler,'<h1>Tumblr応募・本人確認</h1><p>Telegramの応募にTumblrの応募条件を追加します。</p>'
+                    _page(handler,'<h1>Tumblr応募・本人確認</h1><p>Telegramの応募にTumblrの応募条件を追加します。追加応募をしなくても、成立済みのTelegram応募は有効です。</p>'+_tumblr_guide(c.terms(db,campaign))+
                           '<form method="post" action="/participate/start">'+_hidden("reverse",data["reverse"])+
                           _reblog_field(c.terms(db,campaign))+
                           '<p><label><input name="consent" value="yes" type="checkbox" required> 両アカウントの応募情報の照合に同意します。</label></p>'
@@ -297,7 +341,7 @@ def handle_post(handler,parts,same_origin):
                 prepared=GateEntry(db,telegram).prepare(campaign,"consent:"+secrets.token_hex(16),local_only=False)
                 if not prepared["public_url"]:raise ValueError("campaign_gate_not_connected")
                 now=int(time.time());c.bind_link(db,campaign,prepared["link_id"],subject,min(deadline,now+600),now)
-                _page(handler,'<h1>Telegram本人確認</h1><p>10分以内に本人のTelegramで開いてください。</p><a href="'+_e(prepared["public_url"])+'">Telegramへ</a>')
+                _page(handler,'<h1>Telegram本人確認</h1><p>10分以内に本人のTelegramで開いてください。承認と実参加が必要です。既に参加済みの場合は新規参加の対象外です。</p><a href="'+_e(prepared["public_url"])+'">Telegramへ</a><p>期限切れ・登録途中の場合は<a href="/participate?'+urlencode({"link":data["link"]})+'">応募ページへ戻る</a>。成立済みのTumblr応募は有効です。</p>')
             else:
                 if handler.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/x-www-form-urlencoded":
                     raise ValueError("campaign_request_invalid")

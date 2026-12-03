@@ -171,10 +171,12 @@ class CampaignContest:
             raise ValueError("campaign_identifier_invalid")
         return value
 
-    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member", channel_counts=None, owner_blog=None, channel_quantities=None, reblog_post_id=None, channel_draw_mode=None):
+    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member", channel_counts=None, owner_blog=None, channel_quantities=None, reblog_post_id=None, channel_draw_mode=None, campaign_title=None):
         self._ident(campaign_id)
         if not isinstance(prize, str) or not 1 <= len(prize.strip()) <= 200:
             raise ValueError("campaign_prize_invalid")
+        if campaign_title is not None and (not isinstance(campaign_title,str) or not 1<=len(campaign_title.strip())<=120):
+            raise ValueError("campaign_title_invalid")
         now = int(self.clock())
         if (type(deadline) is not int or deadline <= now or
                 type(winners) is not int or not 1 <= winners <= 10000 or
@@ -206,7 +208,7 @@ class CampaignContest:
         commitment = hashlib.sha256(bytes.fromhex(seed)).hexdigest()
         with self.db:
             self.db.execute("INSERT INTO campaigns(id,name,active) VALUES(?,?,1)",
-                            (campaign_id,prize.strip()))
+                            (campaign_id,campaign_title.strip() if campaign_title is not None else prize.strip()))
             self.db.execute(
                 "INSERT INTO campaign_contests VALUES(?,?,?,?,?,?,?,?,?)",
                 (campaign_id,prize.strip(),deadline,winners,claim_seconds,
@@ -226,13 +228,15 @@ class CampaignContest:
         return {"campaign_id":campaign_id,"seed_commitment":commitment,
                 "deadline":deadline,"winners":winners}
 
-    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None,channel_counts=None,channel_quantities=None,reblog_post_id=None, channel_draw_mode=None):
+    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None,channel_counts=None,channel_quantities=None,reblog_post_id=None, channel_draw_mode=None, campaign_title=None):
         """Edit only the original adopted terms, before the first entry.
 
         Preserve the draw seed and commitment. After an entrant appears the
         contest terms are frozen; never silently change eligibility/rank.
         """
         self._ident(campaign_id)
+        if campaign_title is not None and (not isinstance(campaign_title,str) or not 1<=len(campaign_title.strip())<=120):
+            raise ValueError("campaign_title_invalid")
         now=int(self.clock())
         if (type(deadline) is not int or deadline<=now or
             type(winners) is not int or not 1<=winners<=10000 or
@@ -303,6 +307,8 @@ class CampaignContest:
                 (deadline,winners,claim_seconds,campaign_id,now)).rowcount
             if changed!=1:
                 raise ValueError("campaign_terms_locked")
+            if campaign_title is not None:
+                self.db.execute("UPDATE campaigns SET name=? WHERE id=?",(campaign_title.strip(),campaign_id))
             self.db.execute(
                 "INSERT INTO campaign_gate_topics(campaign_id,posting_topic_id) "
                 "VALUES(?,?) ON CONFLICT(campaign_id) DO UPDATE SET "
@@ -901,6 +907,8 @@ class CampaignContest:
             for r in rows
         ]
         for item in result:
+            title=self.db.execute("SELECT name FROM campaigns WHERE id=?",(item["campaign_id"],)).fetchone()
+            if title and title[0]!=item["prize"]:item["campaign_title"]=title[0]
             allocation=channels.terms(self.db,item["campaign_id"])
             if allocation:
                 item["entry_mode"]="channels"

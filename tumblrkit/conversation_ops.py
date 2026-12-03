@@ -12,7 +12,7 @@ from tumblrkit.conversation import FIELDS, operation_timestamp
 _BLANK = frozenset({"なし", "なし。", "ない", "-"})
 _INTS = frozenset({"deadline", "winners", "claim_seconds", "publish_at", "media_index", "threshold"})
 _LISTS = frozenset({"attachment_ids", "media_job_ids", "apply"})
-_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities", "reblog_post_id", "channel_draw_mode"})
+_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities", "reblog_post_id", "channel_draw_mode", "campaign_title"})
 
 
 def _need(services, name):
@@ -169,6 +169,8 @@ def _catalog_summary(action, result):
             text += "\n" + result["text"][:1600]
         else:
             text += "\n" + result["text"][:400]
+    if action=="campaign.02" and isinstance(result.get("telegram_draft_id"),str):
+        text+="\n\nTelegramグループ内告知（下書きID: "+result["telegram_draft_id"]+"）\n"+result["telegram_text"][:1600]
     return text
 
 
@@ -449,7 +451,7 @@ def _campaign_create(services, payload):
         payload["campaign_id"], payload["prize"], deadline=payload["deadline"],
         winners=payload["winners"], claim_seconds=payload["claim_seconds"],
         gate_topic_id=payload.get("gate_topic_id"),entry_mode=payload.get("entry_mode","member"),
-        channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),reblog_post_id=payload.get("reblog_post_id"),channel_draw_mode=payload.get("channel_draw_mode"),owner_blog=getattr(services.get("tumblr"),"blog",None))
+        channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),reblog_post_id=payload.get("reblog_post_id"),channel_draw_mode=payload.get("channel_draw_mode"),campaign_title=payload.get("campaign_title"),owner_blog=getattr(services.get("tumblr"),"blog",None))
     return _done("企画を台帳に作成しました。公開と抽選は別の操作です。", **{
         key: result[key] for key in ("campaign_id", "deadline", "winners") if key in result
     })
@@ -459,7 +461,7 @@ def _campaign_terms(services, payload):
     _contest(services).configure_entry_terms(
         payload["campaign_id"], deadline=payload["deadline"], winners=payload["winners"],
         claim_seconds=payload["claim_seconds"], gate_topic_id=payload.get("gate_topic_id"),
-        entry_mode=payload.get("entry_mode"),channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),reblog_post_id=payload.get("reblog_post_id"),channel_draw_mode=payload.get("channel_draw_mode"))
+        entry_mode=payload.get("entry_mode"),channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),reblog_post_id=payload.get("reblog_post_id"),channel_draw_mode=payload.get("channel_draw_mode"),campaign_title=payload.get("campaign_title"))
     return _done("応募条件を保存しました。応募者へは通知していません。")
 
 

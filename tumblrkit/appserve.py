@@ -981,12 +981,12 @@ class _Handler(BaseHTTPRequestHandler):
                     if action in ("create","configure") and "channel_counts" in data and "winners" not in data:
                         data["winners"]=sum(channels.counts(data["channel_counts"]))
                     create_fields={"action","campaign_id","prize","deadline","winners","claim_seconds"}
-                    if action=="create" and create_fields<=set(data)<=create_fields|{"gate_topic_id","entry_mode","channel_counts","channel_quantities","reblog_post_id","channel_draw_mode"}:
+                    if action=="create" and create_fields<=set(data)<=create_fields|{"gate_topic_id","entry_mode","channel_counts","channel_quantities","reblog_post_id","channel_draw_mode","campaign_title"}:
                         response=owner.create(data["campaign_id"],data["prize"],
                                               deadline=data["deadline"],winners=data["winners"],
                                               claim_seconds=data["claim_seconds"],
                                               gate_topic_id=data.get("gate_topic_id"),entry_mode=data.get("entry_mode","member"),
-                                              channel_counts=data.get("channel_counts"),channel_quantities=data.get("channel_quantities"),reblog_post_id=data.get("reblog_post_id"),channel_draw_mode=data.get("channel_draw_mode"),
+                                              channel_counts=data.get("channel_counts"),channel_quantities=data.get("channel_quantities"),reblog_post_id=data.get("reblog_post_id"),channel_draw_mode=data.get("channel_draw_mode"),campaign_title=data.get("campaign_title"),
                                               owner_blog=getattr(self.server.assistant.bridge.adapters.get("tumblr"),"blog",None))
                     elif action=="enter" and set(data)=={"action","campaign_id","applicant_id"}:
                         response={"state":owner.enter(data["campaign_id"],data["applicant_id"])}
@@ -995,12 +995,12 @@ class _Handler(BaseHTTPRequestHandler):
                         response={"campaign_id":result.campaign_id,"commitment":result.commitment,
                                   "winners":list(result.winners),"participants":result.participants,
                                   "winner_count":result.winner_count}
-                    elif action=="configure" and {"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id"}<=set(data)<={"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id","entry_mode","channel_counts","channel_quantities","reblog_post_id","channel_draw_mode"}:
+                    elif action=="configure" and {"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id"}<=set(data)<={"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id","entry_mode","channel_counts","channel_quantities","reblog_post_id","channel_draw_mode","campaign_title"}:
                         response=owner.configure_entry_terms(
                             data["campaign_id"],deadline=data["deadline"],
                             winners=data["winners"],claim_seconds=data["claim_seconds"],
                             gate_topic_id=data["gate_topic_id"],entry_mode=data.get("entry_mode"),
-                            channel_counts=data.get("channel_counts"),channel_quantities=data.get("channel_quantities"),reblog_post_id=data.get("reblog_post_id"),channel_draw_mode=data.get("channel_draw_mode"))
+                            channel_counts=data.get("channel_counts"),channel_quantities=data.get("channel_quantities"),reblog_post_id=data.get("reblog_post_id"),channel_draw_mode=data.get("channel_draw_mode"),campaign_title=data.get("campaign_title"))
                     elif action=="reschedule" and set(data)=={"action","campaign_id","deadline"}:
                         response=owner.change_deadline(data["campaign_id"],data["deadline"])
                     elif action=="entries" and set(data)=={"action","campaign_id"}:

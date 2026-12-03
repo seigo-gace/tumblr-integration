@@ -359,6 +359,8 @@ class PublisherAdapter:
                 or not re.fullmatch(r"[0-9a-f]{64}",approved_digest)):
             raise ValueError("tumblr_publish_payload_unsupported")
         draft=self.drafts.preview(target)
+        if self.drafts.meta_of(target).get("destination")=="telegram":
+            raise ValueError("tumblr_publish_wrong_destination")
         content=draft["text"]
         if not content or len(content)>2000:
             raise ValueError("tumblr_publish_text_invalid")

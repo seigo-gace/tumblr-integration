@@ -169,6 +169,8 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
     row = match[0]
     when = datetime.fromtimestamp(row["deadline"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     intro, authoring = _author_intro(author, "campaign", {"prize":row["prize"]})
+    if row.get("channel_draw_mode")=="channel_bonus":
+        return _channel_campaign_copy(db,drafts,row,intro,authoring,telegram)
     text = (intro + f"{row['prize']}\n応募締切: {when}\n当選人数: {row['winner_count']}\n"
             f"受取期限: {row['claim_seconds']}秒\n"
             "この文面は保存済みの企画条件から作成した下書きです。"
@@ -201,6 +203,49 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
             "authoring":authoring,"published": False, "notified": False,
             "public_url":public["public_url"]}
 
+
+def _channel_campaign_copy(db,drafts,row,intro,authoring,telegram):
+    """Two distinct audience-specific drafts, never a publication."""
+    from datetime import timedelta
+    from tumblrkit.campaign_participant import public_url
+    from tumblrkit.gate_entry_runtime import GateEntry
+    campaign=row["campaign_id"]
+    title=row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")
+    qty=row["channel_quantities"];counts=row["channel_counts"]
+    when=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
+    apply=public_url(db,campaign)
+    gate=GateEntry(db,telegram).prepare(campaign,"campaign-entry",local_only=False)["public_url"]
+    condition="新規フォロー＋この告知投稿のリブログ" if row.get("reblog_post_id") else "新規フォロー"
+    bonus=f"両方の新規応募条件を達成して当選すると、賞品は合計{qty['both']}点！ 重複当選はありません。"
+    tumblr=(f"🎁 {title}\n\n{intro}\n賞品：{row['prize']}\n"
+            f"Tumblr枠：抽選で{counts['tumblr']}名（単独応募当選：{qty['tumblr']}点）\n"
+            f"応募方法：当ブログを{condition}し、本人認証・応募へ。\n{apply}\n"
+            f"──────────\n🎁 ダブルチャンス！\nTelegram新規参加枠も{counts['telegram']}名（単独応募当選：{qty['telegram']}点）。\n{bonus}\n"
+            "既存フォロワーの方もTelegramへの新規参加で応募できます。アカウントをお持ちでない方は登録からご案内します。\n"
+            +("Telegramから応募："+gate if gate else "Telegram応募リンク：未発行")+
+            f"\n締切：{when}\n運営")
+    target=row.get("reblog_post_id")
+    post_url=("https://"+row["owner_blog"]+".tumblr.com/post/"+target) if target and target!="pending" else None
+    tg_condition="新規フォロー＋対象キャンペーン投稿のリブログ" if target else "新規フォロー"
+    tg=(f"🎁 {title}\n\nTumblrでもプレゼントキャンペーンを開催中！\n賞品：{row['prize']}\n"
+        f"Tumblr枠：抽選で{counts['tumblr']}名（単独応募当選：{qty['tumblr']}点）。\n"
+        f"応募方法：Tumblrの当ブログを{tg_condition}し、本人認証・応募へ。\n"
+        "アカウントをお持ちでない方も無料登録から応募できます。\n"
+        f"──────────\nキャンペーン対象のTelegram新規参加者はダブルチャンス！\n{bonus}\n"
+        "既存グループ会員の方も、Tumblrの新規応募条件を満たせばTumblr枠へ応募できます。\n"
+        f"締切：{when}\n運営")
+    buttons=[[{"text":"Tumblrから応募する","url":apply}]]
+    if post_url:buttons.insert(0,[{"text":"キャンペーン投稿を開く","url":post_url}])
+    if gate:buttons.append([{"text":"新規参加キャンペーンを紹介する","url":gate}])
+    # Save two separate drafts. The Telegram draft cannot be published to Tumblr.
+    saved=drafts.save(tumblr)
+    drafts.set_meta(saved["id"],saved["text"],{"catalog":"campaign.02","campaign_id":campaign,"authoring":authoring,"destination":"tumblr"})
+    other=drafts.save(tg)
+    drafts.set_meta(other["id"],other["text"],{"catalog":"campaign.02","campaign_id":campaign,"destination":"telegram","buttons":buttons})
+    return {"verified":True,"draft_id":saved["id"],"text":saved["text"],"telegram_draft_id":other["id"],
+            "telegram_text":other["text"],"telegram_buttons":buttons,"authoring":authoring,
+            "published":False,"notified":False,"public_url":gate,
+            "ready_for_release":bool(gate and (not target or post_url))}
 
 def _notify(db, telegram, campaign_id, event_id):
     from tumblrkit.gate_entry_runtime import deliver_notice
