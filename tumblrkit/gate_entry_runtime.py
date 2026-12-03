@@ -82,6 +82,42 @@ class GateEntry:
         if pending:self._admit(pending,now)
         self._reconcile_reverse_link(now)
         self._offer_reverse_link(now)
+        self._notify_reverse_completion(now)
+
+    def _notify_reverse_completion(self,now):
+        """After participant OAuth, deliver the same recipient-bound dual status.
+        The browser callback never sends a DM. Reuse the original GATE visit
+        and operation key, so receipt recovery cannot create another message.
+        """
+        from tumblrkit import campaign_channels as c
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_reverse_links'").fetchone():
+            return
+        c.migrate_reverse_readback(self.db)
+        with self.db:
+            if not self.db.in_transaction:
+                self.db.execute("BEGIN IMMEDIATE")
+            row=self.db.execute(
+                "SELECT r.token_digest,r.campaign_id,r.telegram_user,g.posting_topic_id,i.link_id,i.event_seq "
+                "FROM campaign_reverse_links r JOIN campaign_gate_topics g ON g.campaign_id=r.campaign_id "
+                "JOIN campaign_channel_draw_modes m ON m.campaign_id=r.campaign_id AND m.mode='channel_bonus' "
+                "JOIN campaign_contests c ON c.campaign_id=r.campaign_id "
+                "JOIN campaigns a ON a.id=r.campaign_id "
+                "JOIN gate_entry_links l ON l.posting_topic_id=g.posting_topic_id "
+                "JOIN campaign_links cl ON cl.link_id=l.link_id AND cl.campaign_id=r.campaign_id "
+                "JOIN gate_entry_inbox i ON i.link_id=l.link_id AND i.user_id=r.telegram_user "
+                "WHERE r.used_subject IS NOT NULL AND r.dual_status_sent=0 AND r.checked_at<=? "
+                "AND c.state='open' AND c.deadline>? AND a.active=1 "
+                "AND i.state='verified' AND i.reason='gate_member_verified' "
+                "AND EXISTS(SELECT 1 FROM campaign_channel_evidence e WHERE e.campaign_id=r.campaign_id "
+                "AND e.applicant_id=r.telegram_user AND e.channel='tumblr' AND e.subject=r.used_subject) "
+                "ORDER BY r.checked_at,r.token_digest,i.event_seq,i.link_id LIMIT 1",(now-60,now)).fetchone()
+            if not row:
+                return
+            key,campaign,user,topic,link,seq=row
+            self.db.execute("UPDATE campaign_reverse_links SET checked_at=? WHERE token_digest=?",(now,key))
+        if self._entry_status_dm(campaign,topic,link,seq,user,"both",now):
+            with self.db:
+                self.db.execute("UPDATE campaign_reverse_links SET dual_status_sent=1 WHERE token_digest=? AND used_subject IS NOT NULL",(key,))
 
     def _reconcile_reverse_link(self,now):
         """Recover one existing GATE delivery receipt, never send again."""

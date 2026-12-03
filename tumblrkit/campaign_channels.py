@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS campaign_reverse_links(
  used_subject TEXT,
  delivery_state TEXT NOT NULL CHECK(delivery_state IN ('sending','sent','needs_reconcile')),
  checked_at INTEGER NOT NULL DEFAULT 0,
+ dual_status_sent INTEGER NOT NULL DEFAULT 0 CHECK(dual_status_sent IN (0,1)),
  UNIQUE(campaign_id,telegram_user)
 );
 CREATE TABLE IF NOT EXISTS campaign_reverse_sessions(
@@ -197,16 +198,19 @@ def save_quantities(db,campaign,value):
 
 
 def migrate_reverse_readback(db):
-    """Add bounded receipt polling to the existing reverse-link ledger."""
-    def missing():
-        return not any(row[1]=="checked_at" for row in db.execute("PRAGMA table_info(campaign_reverse_links)"))
-    if not missing():
+    """Add bounded receipt polling and a durable dual-status acknowledgement."""
+    def columns():
+        return {row[1] for row in db.execute("PRAGMA table_info(campaign_reverse_links)")}
+    if {"checked_at","dual_status_sent"} <= columns():
         return
     with db:
         if not db.in_transaction:
             db.execute("BEGIN IMMEDIATE")
-        if missing():
+        names=columns()
+        if "checked_at" not in names:
             db.execute("ALTER TABLE campaign_reverse_links ADD COLUMN checked_at INTEGER NOT NULL DEFAULT 0")
+        if "dual_status_sent" not in names:
+            db.execute("ALTER TABLE campaign_reverse_links ADD COLUMN dual_status_sent INTEGER NOT NULL DEFAULT 0 CHECK(dual_status_sent IN (0,1))")
 
 def migrate_award_quantities(db):
     """Preserve frozen awards while widening only the old 1/2 quantity constraint."""
