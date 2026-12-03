@@ -81,7 +81,7 @@ class ProbeTests(unittest.TestCase):
             transport,
         )
         self.assertEqual(code, 1)
-        self.assertIn("CALL provider=gemini result=failed http=404", output)
+        self.assertIn("CALL provider=gemini result=model_forbidden http=404", output)
         self.assertNotIn("provider=groq", output)
         self.assertEqual(transport.urls, ["https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"])
 
@@ -124,6 +124,69 @@ class ProbeTests(unittest.TestCase):
             {"text": '{"reply":"ok"}'},
         ]}}]})
         self.assertEqual(text, '{"reply":"ok"}')
+
+    def test_metadata_uses_only_fixed_read_only_provider_urls(self):
+        from scripts.tumblr_ai_probe import metadata_run
+        from tumblrkit.assistant import GEMINI_MODEL_URL, GROQ_MODEL_URL
+        seen = []
+        def get(url, headers):
+            seen.append((url, headers))
+            if url == GEMINI_MODEL_URL:
+                return 200, {"name": "models/gemini-3.5-flash-lite",
+                             "supportedGenerationMethods": ["generateContent"]}
+            return 200, {"id": "openai/gpt-oss-20b", "active": True}
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            self.assertEqual(metadata_run(self.env(), get), 0)
+        self.assertEqual(seen, [
+            (GEMINI_MODEL_URL, {"x-goog-api-key": "example-gemini"}),
+            (GROQ_MODEL_URL, {"Authorization": "Bearer example-groq"}),
+        ])
+        self.assertIn("MODEL_METADATA=PASS", buffer.getvalue())
+        self.assertIn("GENERATION_CALLS=ZERO", buffer.getvalue())
+        self.assertNotIn("example-gemini", buffer.getvalue())
+        self.assertFalse(Path(self.db).exists())
+
+    def test_metadata_auth_denial_is_not_availability_or_quota_success(self):
+        from scripts.tumblr_ai_probe import metadata_run
+        buffer = io.StringIO()
+        def get(url, headers):
+            return 401, {"error": {"message": "private-fixture-data"}}
+        with redirect_stdout(buffer):
+            self.assertEqual(metadata_run(self.env(), get), 1)
+        self.assertEqual(buffer.getvalue().count("result=AUTH_FAILED"), 2)
+        self.assertNotIn("private-fixture-data", buffer.getvalue())
+
+    def test_current_groq_json_request_and_visible_gemini_parts(self):
+        from tumblrkit.assistant import providers_from_env, _provider_text, ProviderError
+        providers = providers_from_env(self.env(TUMBLR_AI_ROUTING_MODE="legacy_split"),
+                                       RecordingTransport(payload={"reply": "ok"}))
+        groq = next(p for p in providers if p.name == "groq")
+        body = groq._body("JSON object only")
+        self.assertEqual(body["model"], "openai/gpt-oss-20b")
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        self.assertIs(body["include_reasoning"], False)
+        self.assertNotIn("reasoning_format", body)
+        self.assertEqual(_provider_text("gemini", {"candidates": [{"finishReason": "STOP",
+            "content": {"parts": [{"thought": True, "text": "hidden"},
+                                  {"text": '{"reply":'}, {"text": '"ok"}'}]}}]}), '{"reply":"ok"}')
+        for payload in (
+            {"candidates": [{"content": {"parts": [{"thought": True, "text": "{}"}]}}]},
+            {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "{}"}]}}]},
+        ):
+            with self.assertRaisesRegex(ProviderError, "invalid_response"):
+                _provider_text("gemini", payload)
+
+    def test_provider_auth_model_and_access_errors_are_distinct(self):
+        from tumblrkit.assistant import _http_failure, Assistant, ScriptedProvider
+        for status, expected in [(401, "provider_auth_failed"), (403, "provider_access_denied"),
+                                 (404, "model_forbidden"), (429, "rate_limited")]:
+            self.assertEqual(_http_failure(status, {}), expected)
+            first = ScriptedProvider("groq", error=expected)
+            fallback = ScriptedProvider("openrouter", {"reply":"unused"}, paid=False)
+            response = Assistant(providers=[first, fallback]).turn("短文")
+            self.assertEqual(response["state"], expected)
+            self.assertEqual(fallback.prompts, [])
 
     def test_provider_exception_text_is_not_printed(self):
         transport = RecordingTransport(error=RuntimeError("example-openrouter leaked"))

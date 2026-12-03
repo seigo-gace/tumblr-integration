@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """One bounded live call per selected provider. Prints status codes only."""
 import os
+import json
 import re
 import stat
 import sys
 import time
 
-from tumblrkit.assistant import ProviderError, providers_from_env
+from tumblrkit.assistant import (ProviderError, providers_from_env, GEMINI_MODEL,
+                                 GROQ_MODEL, GEMINI_MODEL_URL, GROQ_MODEL_URL)
 
 PROMPT = (
     '{"action":"","target":"","reply":"ok","question":""}'
@@ -16,6 +18,8 @@ SAFE_CODES = {
     "rate_limited",
     "free_tier_exhausted",
     "model_forbidden",
+    "provider_auth_failed",
+    "provider_access_denied",
     "failed",
     "invalid_response",
     "network_unavailable",
@@ -159,7 +163,72 @@ def _detail():
     return ""
 
 
+def metadata_get(url, headers):
+    """Fixed-origin, read-only model information; no inference or quota reset."""
+    from urllib.error import HTTPError, URLError
+    from urllib.request import Request, HTTPRedirectHandler, build_opener
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+            return None
+    if url not in (GEMINI_MODEL_URL, GROQ_MODEL_URL):
+        raise ValueError("metadata_origin_invalid")
+    request = Request(url, headers={"Accept": "application/json", **headers}, method="GET")
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=15) as response:
+            raw = response.read(1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                return response.status, {}
+            return response.status, json.loads(raw.decode("utf-8"))
+    except HTTPError as exc:
+        return exc.code, {}
+    except (URLError, OSError, ValueError):
+        return 0, {}
+
+
+def metadata_run(env, get=metadata_get):
+    """Use registered project credentials only on their own official API.
+    Never display keys, provider body, arbitrary errors or account identifiers.
+    Model metadata is not generation entitlement or proof of free billing.
+    """
+    selected = (
+        ("gemini", GEMINI_MODEL, GEMINI_MODEL_URL, "TUMBLR_GEMINI_API_KEY"),
+        ("groq", GROQ_MODEL, GROQ_MODEL_URL, "TUMBLR_GROQ_API_KEY"),
+    )
+    ok = True
+    for name, model, url, key_name in selected:
+        key = env.get(key_name)
+        if not key:
+            print("METADATA provider=" + name + " result=KEY_NOT_SUPPLIED")
+            ok = False
+            continue
+        headers = {"x-goog-api-key": key} if name == "gemini" else {"Authorization": "Bearer " + key}
+        try:
+            status, data = get(url, headers)
+            data = data if isinstance(data, dict) else {}
+            if status == 200:
+                match = (data.get("name") == "models/" + model and
+                         isinstance(data.get("supportedGenerationMethods"), list) and
+                         "generateContent" in data["supportedGenerationMethods"]) if name == "gemini" else (
+                         data.get("id") == model and data.get("active", True) is True)
+                result = "MODEL_AVAILABLE" if match else "MODEL_METADATA_MISMATCH"
+            else:
+                result = {401: "AUTH_FAILED", 403: "ACCESS_DENIED", 404: "MODEL_NOT_FOUND",
+                          429: "RATE_LIMITED"}.get(status, "REQUEST_FAILED")
+        except Exception:
+            status, result = 0, "REQUEST_FAILED"
+        status = status if type(status) is int and 100 <= status <= 599 else 0
+        print(f"METADATA provider={name} model={model} http={status} result={result}")
+        ok = ok and result == "MODEL_AVAILABLE"
+    print("GENERATION_CALLS=ZERO")
+    print("MODEL_METADATA=" + ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
 def main():
+    if sys.argv[1:] == ["--metadata"]:
+        return metadata_run(os.environ)
+    if sys.argv[1:]:
+        return 2
     import tumblrkit.assistant as assistant_mod
     from tumblrkit.assistant import UrllibTransport
 

@@ -94,6 +94,14 @@ CATALOG_EXTERNAL = frozenset({"engagement.07", "campaign.08"})
 
 
 
+# Stable production model IDs verified against official provider catalogs.
+# Do not automatically substitute a preview, higher-priced or unknown model.
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GROQ_MODEL = "openai/gpt-oss-20b"
+GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODEL
+GROQ_MODEL_URL = "https://api.groq.com/openai/v1/models/" + GROQ_MODEL
+
+
 class ProviderError(Exception):
     def __init__(self, code):
         super().__init__(code)
@@ -238,10 +246,13 @@ class HttpProvider:
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"responseMimeType": "application/json"},
             }
-        model = self.model or ("openai/gpt-oss-20b" if self.name == "groq" else "openrouter/free")
+        model = self.model or (GROQ_MODEL if self.name == "groq" else "openrouter/free")
         body = {"model": model, "messages": [{"role": "user", "content": prompt}]}
         if self.name == "groq":
             body["response_format"] = {"type": "json_object"}
+            # GPT-OSS uses include_reasoning, not the older reasoning_format.
+            body["include_reasoning"] = False
+            body["stream"] = False
         return body
 
 
@@ -257,7 +268,7 @@ def providers_from_env(env, transport=None):
     if mode == "legacy_split" and env.get("TUMBLR_GEMINI_API_KEY"):
         chosen.append(HttpProvider(
             "gemini",
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            GEMINI_MODEL_URL + ":generateContent",
             {"x-goog-api-key": env["TUMBLR_GEMINI_API_KEY"]},
             True,
             transport,
@@ -310,7 +321,13 @@ def _http_failure(status, payload):
         return "model_forbidden"
     if status == 429 or (isinstance(error, dict) and error.get("status") == "RESOURCE_EXHAUSTED"):
         return "rate_limited"
-    if status in (402, 403) or error == "quota":
+    if status == 401:
+        return "provider_auth_failed"
+    if status == 404:
+        return "model_forbidden"
+    if status == 403:
+        return "provider_access_denied"
+    if status == 402 or error == "quota":
         return "free_tier_exhausted"
     if status != 200 or not isinstance(payload, dict):
         return "failed"
@@ -319,12 +336,19 @@ def _http_failure(status, payload):
 
 def _provider_text(name, payload):
     if name == "gemini":
-        parts = payload["candidates"][0]["content"]["parts"]
-        visible = [part.get("text") for part in parts if part.get("text") and not part.get("thought")]
+        candidate = payload["candidates"][0]
+        if candidate.get("finishReason", "STOP") != "STOP":
+            raise ProviderError("invalid_response")
+        parts = candidate["content"]["parts"]
+        visible = [part["text"] for part in parts
+                   if isinstance(part.get("text"), str) and not part.get("thought")]
         if not visible:
-            visible = [part.get("text") for part in parts if part.get("text")]
-        return visible[-1]
-    return payload["choices"][0]["message"]["content"]
+            raise ProviderError("invalid_response")
+        return "".join(visible)
+    choice = payload["choices"][0]
+    if choice.get("finish_reason", "stop") != "stop":
+        raise ProviderError("invalid_response")
+    return choice["message"]["content"]
 
 
 class UrllibTransport:
@@ -718,7 +742,7 @@ class Assistant:
             plan = primary.complete(prompt)
             return plan, primary.name
         except ProviderError as exc:
-            if fallback is None or exc.code in ("rate_limited", "free_tier_exhausted", "model_forbidden", "ai_disabled", "quota_exhausted", "quota_cooldown", "quota_unavailable"):
+            if fallback is None or exc.code in ("rate_limited", "free_tier_exhausted", "model_forbidden", "provider_auth_failed", "provider_access_denied", "ai_disabled", "quota_exhausted", "quota_cooldown", "quota_unavailable"):
                 raise
             try:
                 plan = fallback.complete(prompt)
@@ -1668,6 +1692,10 @@ class Assistant:
             return "AI Providerの回数制限です。実行していません。"
         if code == "model_forbidden":
             return "指定したモデルは停止済みか、このキーでは許可されていません。実行していません。"
+        if code == "provider_auth_failed":
+            return "AI APIの認証に失敗しました。登録キーの有効性を確認してください。実行していません。"
+        if code == "provider_access_denied":
+            return "AI APIの利用権限が拒否されました。無料枠・キー権限を確認してください。実行していません。"
         if code == "free_tier_exhausted":
             return "無料枠を超えたため停止しました。有料への自動切替はしていません。実行していません。"
         if code == "paid_model_forbidden":
