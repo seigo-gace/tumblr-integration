@@ -1,0 +1,370 @@
+"""Claimant-facing routes inside the existing operation app.
+Separate participant OAuth state/session; never alters the owner OAuth store.
+Only campaign-specific opaque links, authenticated consent and private claim
+capabilities are accepted. No participant token or shipping data enters AI.
+"""
+import html
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from http.cookies import CookieError, SimpleCookie
+from urllib.parse import parse_qs, urlencode
+from tumblrkit import campaign_channels as c
+from tumblrkit.account_runtime import CALLBACK
+from tumblrkit.campaign_runtime import CampaignContest
+from tumblrkit.core import connect
+
+ORIGIN=CALLBACK.removesuffix("/oauth/callback")
+COOKIE="__Host-tg_campaign"
+
+def _e(value):return html.escape(str(value),quote=True)
+def _page(handler,body,status=200,extra=None):
+    handler._send(status,'<!doctype html><html lang="ja"><meta charset="utf-8">'
+                  '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                  '<title>キャンペーン応募・結果</title><main>'+body+'</main></html>',
+                  "text/html; charset=utf-8",extra,participant_form=("<form " in body))
+def _error(handler,status=400):
+    _page(handler,"<h1>手続きを確認できません</h1><p>元の応募・受取案内からやり直してください。</p>",status)
+def _session_cookie(handler):
+    try:
+        jar=SimpleCookie()
+        jar.load(handler.headers.get("Cookie",""))
+        return c.digest(jar[COOKIE].value) if COOKIE in jar else None
+    except (CookieError,ValueError,TypeError):return None
+def _session(db,handler,now):
+    key=_session_cookie(handler)
+    if not key:return None
+    row=db.execute("SELECT campaign_id,tumblr_subject FROM campaign_participant_sessions "
+                   "WHERE session_digest=? AND expires_at>?",(key,now)).fetchone()
+    return (key,*row) if row else None
+def _public_campaign(db,link):
+    if not isinstance(link,str) or not re.fullmatch(r"[A-Za-z0-9_-]{24}",link):
+        raise ValueError("campaign_link_invalid")
+    row=db.execute("SELECT l.campaign_id,c.prize,c.deadline,c.state FROM campaign_links l "
+                   "JOIN campaign_contests c ON c.campaign_id=l.campaign_id "
+                   "WHERE l.link_id=? AND l.source_post_id='campaign-tumblr-entry'",(link,)).fetchone()
+    if not row or not c.terms(db,row[0]):raise ValueError("campaign_link_invalid")
+    return row
+def public_url(db,campaign):
+    if not c.terms(db,campaign):raise ValueError("campaign_channel_mode_required")
+    from tumblrkit.integration import CoreLinkStore
+    return ORIGIN+"/participate?"+urlencode({"link":CoreLinkStore(db).create(campaign,"campaign-tumblr-entry")})
+def _public_link(db,campaign):
+    row=db.execute("SELECT link_id FROM campaign_links WHERE campaign_id=? AND source_post_id='campaign-tumblr-entry'",(campaign,)).fetchone()
+    if not row:raise ValueError("campaign_link_invalid")
+    return row[0]
+def _query(query,keys):
+    data=parse_qs(query,keep_blank_values=True,strict_parsing=True,max_num_fields=12)
+    if set(data)!=set(keys) or any(len(v)!=1 for v in data.values()):raise ValueError("campaign_request_invalid")
+    return {k:v[0] for k,v in data.items()}
+def _form(handler,keys):
+    if handler.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/x-www-form-urlencoded":
+        raise ValueError("campaign_request_invalid")
+    return _query(handler._read_body(4096).decode("utf-8"),keys)
+def _hidden(key,value):return '<input type="hidden" name="'+_e(key)+'" value="'+_e(value)+'">'
+def _reblog_field(allocation):
+    target=allocation.get("reblog_post_id")
+    if not target:return ""
+    if target=="pending":return "<p>対象投稿の公開準備中です。</p>"
+    url="https://"+allocation["owner_blog"]+".tumblr.com/post/"+target
+    return ('<p>新規フォローと<a href="'+_e(url)+'">対象投稿のリブログ</a>の両方が必要です。</p>'
+            '<label>あなたのリブログ投稿URLまたは投稿ID <input name="reblog" maxlength="500"></label>')
+
+def _public_gate(db,campaign):
+    row=db.execute("SELECT g.public_url FROM gate_entry_links g JOIN campaign_links l ON l.link_id=g.link_id "
+                   "WHERE l.campaign_id=? AND l.source_post_id='campaign-entry'",(campaign,)).fetchone()
+    return row[0] if row and row[0] else None
+
+def _tumblr_guide(allocation):
+    url="https://"+allocation["owner_blog"]+".tumblr.com/"
+    return ('<details><summary>Tumblrを初めて利用する方はこちら</summary>'
+            '<p>1. <a href="https://www.tumblr.com/">Tumblr公式サイト</a>でアカウントを作成。'
+            '2. <a href="'+_e(url)+'">対象ブログ</a>をフォロー。'
+            +('3. 対象投稿をリブログし、投稿URLを入力。' if allocation.get("reblog_post_id") else '')+
+            ' 最後に本人認証・応募へ進んでください。登録途中で離れた場合は元の案内に戻れます。</p></details>')
+
+def _telegram_guide():
+    return ('<details><summary>Telegramを初めて利用する方はこちら</summary>'
+            '<p>1. <a href="https://telegram.org/apps">公式アプリ</a>を入手しアカウントを作成。'
+            '2. Telegramの設定でユーザーネームを設定。'
+            '3. 登録後にこの応募ページへ戻り、参加リンクを開く。'
+            '4. 既存GATEの参加資格・規約・3グループのルール・Bot対策に回答し、実際に参加。'
+            '既に成立した応募は、追加登録をしなくても有効です。</p></details>')
+
+def _telegram_only(db,campaign):
+    url=_public_gate(db,campaign)
+    if not url:return '<p>Telegram応募リンクはまだ発行されていません。</p>'
+    return ('<p>Telegram未参加の方は、Telegram単独でも応募できます。</p>'+_telegram_guide()+
+            '<p><a href="'+_e(url)+'">Telegramから応募する</a></p>')
+
+def _shipping_form(fields):
+    return ('<form method="post" action="/participate/claim">'+fields+
+            '<p>賞品発送のための情報です。運営者だけが確認します。</p>'
+            '<label>お届け先氏名 <input name="recipient" required maxlength="100" autocomplete="name"></label><p>'
+            '<label>郵便番号 <input name="postal_code" required maxlength="20" autocomplete="postal-code"></label></p>'
+            '<label>住所 <textarea name="address" required maxlength="500" autocomplete="street-address"></textarea></label>'
+            '<p><label><input name="consent" value="yes" type="checkbox" required> 賞品発送目的で情報を提供することに同意します。</label></p>'
+            '<button type="submit">受取手続きを確定</button></form>')
+def _entry(db,campaign,applicant):
+    return db.execute("SELECT e.status,e.claim_deadline,c.prize,c.state FROM campaign_entries e "
+                      "JOIN campaign_contests c ON c.campaign_id=e.campaign_id "
+                      "WHERE e.campaign_id=? AND e.applicant_id=?",(campaign,applicant)).fetchone()
+def _winner(db,campaign,applicant,now):
+    row=_entry(db,campaign,applicant)
+    if not row or row[0]!="winner" or row[1] is None or now>=row[1] or row[3]!="drawn":
+        raise ValueError("campaign_claim_not_available")
+    return row
+def _ticket_owner(db,ticket,now):
+    row=db.execute("SELECT campaign_id,applicant_id FROM campaign_claim_tickets "
+                   "WHERE ticket_digest=? AND redeemed_at IS NULL AND expires_at>?",(c.digest(ticket),now)).fetchall()
+    if len(row)!=1:raise ValueError("campaign_claim_ticket_invalid")
+    _winner(db,*row[0],now)
+    return row[0]
+
+def submit_shipping(db,campaign,applicant,fields,now,*,ticket=None):
+    if fields.get("consent")!="yes":raise ValueError("campaign_shipping_consent_required")
+    values=[]
+    for k,maximum in (("recipient",100),("postal_code",20),("address",500)):
+        v=fields.get(k)
+        if not isinstance(v,str) or not 1<=len(v.strip())<=maximum or any(ord(x)<32 and x not in "\r\n\t" for x in v):
+            raise ValueError("campaign_shipping_invalid")
+        values.append(v.strip())
+    # Schema is initialized by the existing owner; no nested commit inside transaction.
+    owner=CampaignContest(db,clock=lambda:now)
+    with db:
+        if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+        _winner(db,campaign,applicant,now)
+        if ticket is not None and _ticket_owner(db,ticket,now)!=(campaign,applicant):
+            raise ValueError("campaign_claim_ticket_invalid")
+        db.execute("INSERT INTO campaign_shipping_claims VALUES(?,?,?,?,?,?)",
+                   (campaign,applicant,*values,now))
+        changed=db.execute("UPDATE campaign_entries SET status='claimed' WHERE campaign_id=? "
+                           "AND applicant_id=? AND status='winner'",(campaign,applicant)).rowcount
+        if changed!=1:raise ValueError("campaign_claim_not_available")
+        db.execute("UPDATE campaign_claim_tickets SET redeemed_at=? WHERE campaign_id=? AND applicant_id=? AND redeemed_at IS NULL",
+                   (now,campaign,applicant))
+        owner._outcome(campaign,applicant,"claimed",now)
+
+def _view(handler,db,link,now,notice=""):
+    campaign,prize,deadline,state=_public_campaign(db,link)
+    allocation=c.terms(db,campaign)
+    title=db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()
+    page="<h1>"+_e(title[0] if title else prize)+"</h1><p>賞品："+_e(prize)+"</p>"
+    from datetime import datetime, timezone, timedelta
+    page+="<p>応募締切："+datetime.fromtimestamp(deadline-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")+"</p>"
+    if notice:page+="<p>"+_e(notice)+"</p>"
+    page+="<p>"+("Tumblrの新規フォロー＋対象投稿のリブログ" if allocation.get("reblog_post_id") else "Tumblrの新規フォロー")+"・Telegram新規参加の条件を満たした応募者が対象です。</p>"
+    labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
+    if allocation.get("draw_mode")=="channel_bonus":
+        counts=allocation["counts"];qty=allocation["quantities"]
+        page+=f"<p>Tumblr応募枠：{counts['tumblr']}名、Telegram応募枠：{counts['telegram']}名。重複当選なし。</p>"
+        page+=f"<p>当選時：Tumblr単独 {qty['tumblr']}点、Telegram単独 {qty['telegram']}点、両方応募 {qty['both']}点。</p>"
+    else:
+        page+="<p>"+"、".join(labels[k]+"："+str(allocation["counts"][k])+"名（"+str(allocation["quantities"][k])+"点）" for k in c.COHORTS if allocation["counts"][k]>0)+"</p>"
+    session=_session(db,handler,now)
+    if state=="open" and now<deadline:
+        page+=_tumblr_guide(allocation)
+    if session and session[1]==campaign and session[2]:
+        applicant=c.applicant_for_tumblr(db,campaign,session[2])
+        row=_entry(db,campaign,applicant) if applicant else None
+        if row:
+            status={"entered":"応募済み","winner":"当選","waitlisted":"補欠","claimed":"受取手続き済み","expired":"受取期限切れ"}.get(row[0],"確認中")
+            page+="<p>あなたの結果："+status+"</p>"
+            group=c.cohort(db,campaign,applicant)
+            page+="<p>応募条件："+{"tumblr":"Tumblr","telegram":"Telegram","both":"両方"}[group]+"</p>"
+            if row[0]=="winner" and row[1] and now<row[1] and row[3]=="drawn":
+                page+="<p>賞品："+str(c.award(db,campaign,applicant)["quantity"])+"点</p>"+_shipping_form(_hidden("link",link))
+            elif state=="open" and now<deadline and group=="tumblr":
+                page+="<h2>ダブルチャンス！</h2><p>Telegramも新規参加すると、当選時の賞品は"+str(allocation["quantities"]["both"])+"点です。片方だけの応募も有効です。</p>"+_telegram_guide()
+                page+=('<form method="post" action="/participate/link">'+_hidden("link",link)+
+                       '<p><label><input type="checkbox" name="consent" value="yes" required> '
+                       '両方の応募を同一応募者として扱うため、Telegramの本人確認と応募情報の照合に同意します。</label></p>'
+                       '<button>Telegram新規参加へ</button></form>')
+        else:
+            if state=="open" and now<deadline:
+                record=db.execute("SELECT reason FROM campaign_participant_status WHERE session_digest=?",(session[0],)).fetchone()
+                reason=record[0] if record else None
+                messages={"existing_follower":"いつもフォローありがとうございます。今回はTumblrの新規フォロワーが対象です。",
+                          "follow_missing":"対象ブログのフォローを確認できません。フォロー後に再確認してください。",
+                          "follow_time_unknown":"フォロー時期を確認できませんでした。時間をおいて再認証してください。",
+                          "campaign_reblog_not_verified":"対象投稿のリブログを確認できません。投稿URLと公開状態を確認してください。"}
+                page+="<p>"+_e(messages.get(reason,"応募条件を確認できませんでした。必要な操作を行って再認証してください。"))+"</p>"
+                if db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone():
+                    page+="<p>成立済みのTelegram応募は取り消されません。ダブル応募の再試行は元のDMから進めてください。リンクを紛失した場合は元のTelegram応募リンクを開き直してください。</p>"
+                else:
+                    page+=_telegram_only(db,campaign)
+            else:
+                page+="<p>この企画の応募受付は終了しています。確認済みの応募記録はありません。</p>"
+    if not session and state=="open" and now<deadline:
+        page+=_telegram_only(db,campaign)
+    page+=('<form method="post" action="/participate/start">'+_hidden("link",link)+
+           (_reblog_field(allocation) if state=="open" and now<deadline else "")+
+           '<p><label><input name="consent" value="yes" type="checkbox" required> '
+           '応募・本人確認・結果確認のためTumblr認証情報の必要最小限の利用に同意します。</label></p>'
+           '<button>Tumblr認証・結果確認</button></form>')
+    _page(handler,page)
+
+def callback_if_participant(handler,query):
+    """Existing OAuth callback dispatch; unrelated owner states remain untouched."""
+    if len(query)>4096:return False
+    try:params=parse_qs(query,keep_blank_values=True,max_num_fields=12)
+    except ValueError:return False
+    states=params.get("state",[])
+    if len(states)!=1:return False
+    try: state_key=c.digest(states[0])
+    except ValueError:return False
+    now=int(time.time())
+    with closing(connect(str(handler.server.draft_store.path))) as db:
+        row=db.execute("SELECT session_digest,expires_at FROM campaign_participant_oauth WHERE state_digest=?",(state_key,)).fetchone()
+        if row is None:return False
+        try:
+            session=_session(db,handler,now)
+            with db:
+                if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+                if not session or session[0]!=row[0] or now>=row[1]:
+                    raise ValueError("campaign_oauth_state_invalid")
+                if db.execute("DELETE FROM campaign_participant_oauth WHERE state_digest=? AND session_digest=?",(state_key,session[0])).rowcount!=1:
+                    raise ValueError("campaign_oauth_state_invalid")
+            owner=handler.server.owner_oauth
+            reader=handler.server.assistant.bridge.adapters.get("tumblr")
+            if not owner or not reader:raise ValueError("campaign_tumblr_not_connected")
+            campaign=session[1];allocation=c.terms(db,campaign)
+            if not allocation or reader.blog!=allocation["owner_blog"]:raise ValueError("campaign_tumblr_owner_changed")
+            tokens=owner._client().exchange(query,states[0])
+            # Once admission ends, existing participants only prove identity.
+            # No requalification, follow-duration dependency or extra API call
+            # for viewing a previously recorded result / claiming a prize.
+            current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+            evidence=None
+            if current and current[0]=="open" and int(time.time())<current[1]:
+                rid=db.execute("SELECT reblog_id FROM campaign_session_reblog WHERE session_digest=?",(session[0],)).fetchone()
+                evidence=c.read_tumblr_identity(reader.transport,tokens.access_token,allocation["owner_blog"],
+                    target_post_id=allocation.get("reblog_post_id"),reblog_id=rid[0] if rid else None)
+                subject=evidence["subject"]
+            else:
+                subject=c.read_tumblr_subject(reader.transport,tokens.access_token)
+            # Tokens are never persisted or copied to owner state.
+            now=int(time.time())
+            current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+            if evidence is not None and current and current[0]=="open" and now<current[1]:
+                reverse=db.execute("SELECT COALESCE(generation_digest,token_digest) FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
+                result=c.record_tumblr(db,campaign,evidence,now,reverse_key=reverse[0] if reverse else None)
+                with db:
+                    db.execute("INSERT OR REPLACE INTO campaign_participant_status VALUES(?,?)",(session[0],result["reason"]))
+            elif not c.applicant_for_tumblr(db,campaign,subject):
+                raise ValueError("campaign_entry_missing")
+            with db:
+                db.execute("UPDATE campaign_participant_sessions SET tumblr_subject=? WHERE session_digest=?",(subject,session[0]))
+            handler._send(303,"","text/plain; charset=utf-8",[("Location","/participate?"+urlencode({"link":_public_link(db,campaign)}))])
+        except (ValueError,TypeError,OSError,PermissionError,sqlite3.Error):_error(handler)
+    return True
+
+def handle_get(handler,parts):
+    if parts.path not in ("/participate","/participate/claim"):return False
+    try:
+        now=int(time.time())
+        with closing(connect(str(handler.server.draft_store.path))) as db:
+            if parts.path=="/participate":
+                if parts.query.startswith("reverse="):
+                    data=_query(parts.query,{"reverse"})
+                    campaign,_user=c.reverse_target(db,c.digest(data["reverse"]),now)
+                    _page(handler,'<h1>Tumblr応募・本人確認</h1><p>Telegramの応募にTumblrの応募条件を追加します。追加応募をしなくても、成立済みのTelegram応募は有効です。</p>'+_tumblr_guide(c.terms(db,campaign))+
+                          '<form method="post" action="/participate/start">'+_hidden("reverse",data["reverse"])+
+                          _reblog_field(c.terms(db,campaign))+
+                          '<p><label><input name="consent" value="yes" type="checkbox" required> 両アカウントの応募情報の照合に同意します。</label></p>'
+                          '<button>Tumblr認証・応募</button></form>')
+                else:
+                    data=_query(parts.query,{"link"});_view(handler,db,data["link"],now)
+            else:
+                data=_query(parts.query,{"ticket"})
+                campaign,applicant=_ticket_owner(db,data["ticket"],now)
+                row=_winner(db,campaign,applicant,now)
+                award=c.award(db,campaign,applicant)
+                if c.terms(db,campaign) and award is None:
+                    raise ValueError("campaign_claim_not_available")
+                quantity=award["quantity"] if award else 1
+                _page(handler,"<h1>"+_e(row[2])+"：受取手続き</h1><p>賞品："+str(quantity)+"点</p>"+_shipping_form(_hidden("ticket",data["ticket"])))
+    except (ValueError,TypeError,OSError,PermissionError,sqlite3.Error):_error(handler)
+    return True
+
+def handle_post(handler,parts,same_origin):
+    if parts.path not in ("/participate/start","/participate/link","/participate/claim"):return False
+    if parts.query or not same_origin(handler):
+        _error(handler,403);return True
+    try:
+        now=int(time.time())
+        with closing(connect(str(handler.server.draft_store.path))) as db:
+            if parts.path=="/participate/start":
+                if handler.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/x-www-form-urlencoded":
+                    raise ValueError("campaign_request_invalid")
+                raw=handler._read_body(4096).decode("utf-8")
+                reverse_key=None
+                fields=parse_qs(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=3)
+                if any(len(v)!=1 for v in fields.values()):raise ValueError("campaign_request_invalid")
+                extra={"reblog"} if "reblog" in fields else set()
+                if "reverse" in fields:
+                    data=_query(raw,{"reverse","consent"}|extra)
+                    reverse_key=c.digest(data["reverse"])
+                    campaign,_user=c.reverse_target(db,reverse_key,now)
+                else:
+                    data=_query(raw,{"link","consent"}|extra)
+                    campaign,*_=_public_campaign(db,data["link"])
+                if data["consent"]!="yes" or handler.server.owner_oauth is None:
+                    raise ValueError("campaign_oauth_not_connected")
+                reblog=data.get("reblog","").strip()
+                if reblog:
+                    if not c.terms(db,campaign).get("reblog_post_id"):raise ValueError("campaign_reblog_input_invalid")
+                    reblog=c.reblog_input(reblog)
+                start=handler.server.owner_oauth._client().begin(("basic",))
+                token=secrets.token_urlsafe(32);key=c.digest(token)
+                with db:
+                    if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+                    db.execute("DELETE FROM campaign_participant_sessions WHERE expires_at<=?",(now,))
+                    db.execute("DELETE FROM campaign_participant_oauth WHERE expires_at<=?",(now,))
+                    if db.execute("SELECT COUNT(*) FROM campaign_participant_oauth WHERE expires_at>?",(now,)).fetchone()[0]>=1000:
+                        raise ValueError("campaign_oauth_pending_limit")
+                    db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,NULL,?)",(key,campaign,now+1800))
+                    db.execute("INSERT INTO campaign_participant_oauth VALUES(?,?,?)",(c.digest(start.state),key,now+600))
+                    if reblog:db.execute("INSERT INTO campaign_session_reblog VALUES(?,?)",(key,reblog))
+                    if reverse_key:
+                        c.bind_reverse_session(db,key,reverse_key,now)
+                handler._send(303,"","text/plain; charset=utf-8",
+                              [("Location",start.url),("Set-Cookie",COOKIE+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800")])
+            elif parts.path=="/participate/link":
+                data=_form(handler,{"link","consent"});campaign,*_=_public_campaign(db,data["link"])
+                session=_session(db,handler,now)
+                if data["consent"]!="yes" or not session or session[1]!=campaign or not session[2]:
+                    raise ValueError("campaign_identity_consent_required")
+                subject=session[2];applicant=c.applicant_for_tumblr(db,campaign,subject)
+                if not applicant or c.cohort(db,campaign,applicant)!="tumblr":
+                    raise ValueError("campaign_identity_already_linked")
+                _,deadline=c.open_window(db,campaign,now)
+                from tumblrkit.gate_entry_runtime import GateEntry
+                telegram=handler.server.assistant.bridge.adapters.get("telegram")
+                prepared=GateEntry(db,telegram).prepare(campaign,"consent:"+secrets.token_hex(16),local_only=False)
+                if not prepared["public_url"]:raise ValueError("campaign_gate_not_connected")
+                now=int(time.time());c.bind_link(db,campaign,prepared["link_id"],subject,min(deadline,now+600),now)
+                _page(handler,'<h1>Telegram本人確認</h1><p>10分以内に本人のTelegramで開いてください。承認と実参加が必要です。既に参加済みの場合は新規参加の対象外です。</p><a href="'+_e(prepared["public_url"])+'">Telegramへ</a><p>期限切れ・登録途中の場合は<a href="/participate?'+urlencode({"link":data["link"]})+'">応募ページへ戻る</a>。成立済みのTumblr応募は有効です。</p>')
+            else:
+                if handler.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/x-www-form-urlencoded":
+                    raise ValueError("campaign_request_invalid")
+                raw=handler._read_body(4096).decode("utf-8")
+                data=parse_qs(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=5)
+                expected={"recipient","postal_code","address","consent"}
+                if set(data) not in (expected|{"ticket"},expected|{"link"}) or any(len(v)!=1 for v in data.values()):
+                    raise ValueError("campaign_request_invalid")
+                fields={k:v[0] for k,v in data.items()}
+                if "ticket" in fields:
+                    campaign,applicant=_ticket_owner(db,fields["ticket"],now)
+                    submit_shipping(db,campaign,applicant,fields,now,ticket=fields["ticket"])
+                else:
+                    campaign,*_=_public_campaign(db,fields["link"]);session=_session(db,handler,now)
+                    if not session or session[1]!=campaign or not session[2]:raise ValueError("campaign_identity_unverified")
+                    applicant=c.applicant_for_tumblr(db,campaign,session[2])
+                    if not applicant:raise ValueError("campaign_identity_unverified")
+                    submit_shipping(db,campaign,applicant,fields,now)
+                _page(handler,"<h1>受取手続きが完了しました</h1><p>賞品の発送をお待ちください。</p>")
+    except (ValueError,TypeError,OSError,PermissionError,sqlite3.Error):_error(handler)
+    return True

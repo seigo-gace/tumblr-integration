@@ -1,0 +1,309 @@
+"""Actual Chromium against an isolated built release and real local HTTP/SQLite."""
+import os
+import base64
+import tempfile
+import sqlite3
+from pathlib import Path
+from unittest.mock import patch
+from playwright.sync_api import sync_playwright, expect
+from tumblrkit.appserve import AppServer, build_release
+from tumblrkit.assistant import Assistant
+from tumblrkit.bridge import Bridge
+from tumblrkit.discovery_store import DiscoveryStore
+from tumblrkit.engagement_runtime import EngagementAdapter, RECEIPTS, UNDOS
+from tumblrkit.analytics_runtime import AnalyticsAdapter
+import csv
+
+def main():
+    with tempfile.TemporaryDirectory() as work:
+        root=Path(work)
+        home=root/"home"
+        home.mkdir()
+        (home/".config"/"tgtumbler"/"tumblr-oauth").mkdir(parents=True,mode=0o700)
+        with patch.dict(os.environ, {"HOME":str(home), "PLAYWRIGHT_BROWSERS_PATH":os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(Path.home()/".cache/ms-playwright")}):
+            release=build_release(Path("app"),root/"dist",os.environ.get("GITHUB_SHA","a"*40))
+            token="isolated-browser-test-only"
+            store=DiscoveryStore(home/".config"/"tgtumbler"/"tumblr-oauth"/"discovery.sqlite3")
+            def no_provider():
+                raise AssertionError("browser history must not call provider")
+            store.save_page("followers:followers",
+                [{"name": "candidate-"+str(i).zfill(3),
+                  "url": "https://candidate-"+str(i).zfill(3)+".tumblr.com"} for i in range(1,103)],
+                [], 102, True)
+            store.save_page("tag:browser-fixture", [],
+                [{"candidate_id":"candidate-001:1","blog":"candidate-001","post_id":"1",
+                  "url":"https://candidate-001.tumblr.com/post/1","title":"Isolated library test",
+                  "type":"image","date":"","thumbnail_url":"","text_excerpt":"",
+                  "tags":[],"note_count":0,"media_refs":[{"url":"https://64.media.tumblr.com/fixture-first.png","type":"image"},{"url":"https://64.media.tumblr.com/fixture-second.png","type":"image"}]}],1,True)
+            adapter=EngagementAdapter("owner",store,no_provider,None,None)
+            adapter.history()
+            with sqlite3.connect(store.path) as db:
+                db.executemany("INSERT INTO engagement_receipts(action,target,state,provider_post_id,updated_at) VALUES(?,?,?,?,?)",
+                    [("engagement.like","source:"+str(i),"verified",str(i),i) for i in range(1,103)])
+                db.execute("INSERT INTO engagement_undos(action,target,state,updated_at) VALUES(?,?,?,?)",
+                           ("engagement.like","source:102","sent",103))
+                db.execute("INSERT INTO engagement_undos(action,target,state,updated_at) VALUES(?,?,?,?)",
+                           ("engagement.like","source:101","reserved",103))
+            analytics=AnalyticsAdapter(store)
+            with AppServer(release,token,assistant=Assistant(bridge=Bridge({"engagement":adapter,"analytics":analytics}),providers=[])) as server:
+                base=f"http://127.0.0.1:{server.port}"
+                with sync_playwright() as pw:
+                    browser=pw.chromium.launch()
+                    page=browser.new_page(viewport={"width":1280,"height":900})
+                    errors=[]
+                    page.on("pageerror",lambda error:errors.append(str(error)))
+                    # Do not contact external sites even if future UI adds links.
+                    pixel=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=")
+                    fixture_media={"https://64.media.tumblr.com/fixture-first.png","https://64.media.tumblr.com/fixture-second.png"}
+                    def route_request(route):
+                        url=route.request.url
+                        if url.startswith(base+"/"):route.continue_()
+                        elif url in fixture_media:route.fulfill(status=200,content_type="image/png",body=pixel)
+                        else:route.abort()
+                    page.route("**/*",route_request)
+                    page.goto(base+"/login")
+                    page.locator("#token").fill(token)
+                    page.get_by_role("button",name="ログイン").click()
+                    expect(page.locator("#chat-form")).to_be_visible()
+                    expect(page.locator("#goal-grid button")).to_have_count(6)
+                    page.locator("#instruction").fill("実ブラウザの保存試験")
+                    page.locator("#save-draft").click()
+                    expect(page.locator("#draft-list")).to_contain_text("実ブラウザの保存試験")
+                    page.locator("#draft-list").get_by_role("button",name="プレビュー",exact=True).click()
+                    expect(page.locator("#messages")).to_contain_text("実ブラウザの保存試験")
+                    assert any(d["text"]=="実ブラウザの保存試験" for d in server.httpd.draft_store.list())
+                    with page.expect_response(lambda res: "/library?" in res.url) as lib:
+                        page.locator("#show-library").click()
+                    assert lib.value.status==200, f"library HTTP {lib.value.status}"
+                    assert lib.value.json()["verified"] is True
+                    expect(page.locator(".library-panel").first).to_be_visible()
+                    assert server.httpd.library.resume_item() is None
+                    page.locator("#instruction").fill("画像・動画を開く\n候補ID: candidate-001:1")
+                    with page.expect_response(lambda res:res.url==base+"/library/progress") as saved:
+                        page.locator("#send").click()
+                    assert saved.value.json()["verified"] is True
+                    viewer=page.locator(".library-viewer").last
+                    expect(viewer).to_contain_text("1 / 2")
+                    with page.expect_response(lambda res:res.url==base+"/library/progress") as saved:
+                        viewer.get_by_role("button",name="次へ",exact=True).click()
+                    assert saved.value.json()["verified"] is True
+                    expect(viewer).to_contain_text("2 / 2")
+                    assert server.httpd.library.resume_item()["last_media_index"]==1
+                    # A fresh page loses browser-side state; the DB remains authoritative.
+                    page.reload()
+                    expect(page.locator("#chat-form")).to_be_visible()
+                    page.locator("#instruction").fill("前回の続きから見る")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        page.locator("#send").click()
+                    result=reply.value.json()
+                    assert result["action"]=="library.06" and result["view"]["index"]==1
+                    viewer=page.locator(".library-viewer").last
+                    expect(viewer).to_contain_text("2 / 2")
+                    expect(viewer.locator("img")).to_have_attribute("src","https://64.media.tumblr.com/fixture-second.png")
+                    print("CHROMIUM_LIBRARY_RESUME=PASS",flush=True)
+                    # Real browser -> owner HTTP -> existing MediaSave/SQLite.
+                    # Network bytes are an isolated image fixture, not Tumblr evidence.
+                    from tumblrkit.media_save import MediaError
+                    class FixtureImage:
+                        def __init__(self):self.calls=[];self.fail=True
+                        def probe(self,url):
+                            assert url in fixture_media
+                            self.calls.append(("HEAD",url))
+                            return len(pixel)
+                        def fetch(self,url,path,size):
+                            assert size==len(pixel)
+                            self.calls.append(("GET",url))
+                            if self.fail:raise MediaError("MEDIA_SIZE_CHANGED")
+                            path.write_bytes(pixel)
+                            return size
+                    downloader=FixtureImage()
+                    server.httpd.media_save.image_downloader=downloader
+                    page.once("dialog",lambda d:d.dismiss())
+                    viewer.get_by_role("button",name="画像保存",exact=True).click()
+                    assert downloader.calls==[]
+                    page.once("dialog",lambda d:d.accept())
+                    with page.expect_response(lambda res:res.url==base+"/media/save") as failed:
+                        viewer.get_by_role("button",name="画像保存",exact=True).click()
+                    assert failed.value.status==422
+                    job=server.httpd.media_save.list()["jobs"][0]
+                    assert job["state"]=="failed" and job["media_index"]==1
+                    downloader.fail=False
+                    page.locator("#instruction").fill("保存状況を見る")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as history:
+                        page.locator("#send").click()
+                    assert history.value.json()["action"]=="media.04"
+                    retry=page.get_by_role("button",name="保存失敗を再試行",exact=True)
+                    expect(retry).to_be_visible()
+                    page.once("dialog",lambda d:d.accept())
+                    with page.expect_response(lambda res:res.url==base+"/media/save") as retried:
+                        retry.click()
+                    assert retried.value.status==200 and retried.value.json()["job_id"]==job["id"]
+                    assert retried.value.request.post_data_json["retry_job_id"]==job["id"]
+                    assert server.httpd.media_save.list()["total"]==1
+                    assert server.httpd.media_save.file(job["id"]).read_bytes()==pixel
+                    print("CHROMIUM_MEDIA_HISTORY_EXACT_RETRY=PASS",flush=True)
+                    # A generated offline video exercises the actual FFmpeg
+                    # conversion, the natural-language media.02 route, saved
+                    # ledger, and Chromium's authenticated download.
+                    import subprocess,shutil,hashlib
+                    from tumblrkit.media_save import Transcoder
+                    ffmpeg=shutil.which("ffmpeg")
+                    ffprobe=shutil.which("ffprobe")
+                    assert ffmpeg and ffprobe
+                    original=root/"fixture-video.mkv"
+                    subprocess.run([ffmpeg,"-hide_banner","-loglevel","error","-nostdin",
+                        "-f","lavfi","-i","color=c=blue:s=160x90:r=10:d=1",
+                        "-c:v","mpeg4","-pix_fmt","yuv420p",str(original)],
+                        capture_output=True,check=True,timeout=20)
+                    video_bytes=original.read_bytes()
+                    video_url="https://64.media.tumblr.com/fixture-video.mp4"
+                    store.save_page("tag:video-fixture",[],[
+                        {"candidate_id":"video-fixture:2","blog":"video-fixture","post_id":"2",
+                         "url":"https://video-fixture.tumblr.com/post/2","title":"Offline conversion",
+                         "type":"video","date":"","thumbnail_url":"","text_excerpt":"","tags":[],
+                         "note_count":0,"media_refs":[{"url":video_url,"type":"video"}]}],1,True)
+                    class FixtureVideo:
+                        def __init__(self):self.calls=[]
+                        def probe(self,url):
+                            assert url==video_url
+                            self.calls.append("HEAD")
+                            return len(video_bytes)
+                        def fetch(self,url,path,size):
+                            assert url==video_url and size==len(video_bytes)
+                            self.calls.append("GET")
+                            path.write_bytes(video_bytes)
+                            return size
+                    video_downloader=FixtureVideo()
+                    server.httpd.media_save.downloader=video_downloader
+                    converter=Transcoder(ffprobe,ffmpeg)
+                    assert converter._probe(original)["video"]=="mpeg4"
+                    server.httpd.media_save.transcoder=converter
+                    command="動画をMP4で保存\n候補ID: video-fixture:2\nメディア番号: 0\n権利: 承諾"
+                    for _ in range(2):
+                        page.locator("#instruction").fill(command)
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as saved:
+                            page.locator("#send").click()
+                        result=saved.value.json()
+                        assert result["state"]=="completed" and result["action"]=="media.02",result
+                        video_job=result["view"]["id"]
+                        assert video_job==server.httpd.media_save.list(candidate_id="video-fixture:2")["jobs"][0]["id"]
+                    assert video_downloader.calls==["HEAD","GET"]
+                    target=server.httpd.media_save.file(video_job)
+                    assert converter._probe(target)["video"]=="h264"
+                    link=page.get_by_role("link",name="保存済みファイルを取得").last
+                    expect(link).to_be_visible()
+                    with page.expect_download() as downloaded:
+                        link.click()
+                    raw=downloaded.value.path().read_bytes()
+                    assert raw==target.read_bytes() and b"ftyp" in raw[:32]
+                    with sqlite3.connect(store.path) as db:
+                        row=db.execute("SELECT state,sha256,output_bytes FROM media_save_jobs WHERE id=?",(video_job,)).fetchone()
+                    assert row==("completed",hashlib.sha256(raw).hexdigest(),len(raw))
+                    print("CHROMIUM_MEDIA_MP4_CONVERSION_DOWNLOAD=PASS",flush=True)
+                    page.locator('[data-goal="投稿"]').click()
+                    expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","true")
+                    page.locator("#clear-goals").click()
+                    expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","false")
+                    page.locator("#instruction").fill("交流履歴を見る")
+                    page.locator("#send").click()
+                    expect(page.get_by_role("heading",name="交流履歴",exact=True)).to_be_visible()
+                    expect(page.get_by_role("button",name="交流履歴の全件・操作詳細")).to_be_visible()
+                    page.get_by_role("button",name="交流履歴の全件・操作詳細").click()
+                    history=page.locator(".result-view").filter(has=page.get_by_role("heading",name="交流履歴（保存済みの操作記録）"))
+                    expect(history).to_contain_text("取消送信済み・未確認")
+                    expect(history).to_contain_text("取消結果不明・再送不可")
+                    expect(history.get_by_role("button",name="取り消し結果を確認")).to_have_count(1)
+                    expect(history.get_by_role("button",name="次へ")).to_be_enabled()
+                    history.get_by_role("button",name="次へ").click()
+                    expect(history).to_contain_text("source:52")
+                    history.get_by_role("button",name="次へ").click()
+                    expect(history).to_contain_text("source:1")
+                    expect(history.get_by_role("button",name="次へ")).to_be_disabled()
+                    page.locator("#instruction").fill("フォロー候補を見る")
+                    page.locator("#send").click()
+                    candidates=page.locator(".result-view").filter(has=page.get_by_role("heading",name="保存済みのブログ候補（フォロー未実施）"))
+                    expect(candidates).to_contain_text("全102件")
+                    expect(candidates).to_contain_text("candidate-001")
+                    expect(candidates.get_by_role("button",name="フォロー前確認")).to_have_count(50)
+                    candidates.get_by_role("button",name="次へ").click()
+                    expect(candidates).to_contain_text("candidate-051")
+                    candidates.get_by_role("button",name="次へ").click()
+                    expect(candidates).to_contain_text("candidate-102")
+                    expect(candidates.get_by_role("button",name="フォロー前確認")).to_have_count(2)
+                    expect(candidates.get_by_role("button",name="次へ")).to_be_disabled()
+                    for command, field in (("既読にする","seen"),("お気に入りに登録","favorite"),
+                                           ("あとで見るに登録","watch_later")):
+                        page.locator("#instruction").fill(command+"\n候補ID: candidate-001:1")
+                        with page.expect_response(lambda res: res.url==base+"/assistant") as reply:
+                            page.locator("#send").click()
+                        assert reply.value.json()["state"]=="completed"
+                        assert server.httpd.library.selected(["candidate-001:1"])["items"][0][field] is True
+                    page.locator("#instruction").fill("登録を解除\n候補ID: candidate-001:1")
+                    with page.expect_response(lambda res: res.url==base+"/assistant") as reply:
+                        page.locator("#send").click()
+                    assert reply.value.json()["state"]=="completed"
+                    item=server.httpd.library.selected(["candidate-001:1"])["items"][0]
+                    assert item["seen"] and not item["favorite"] and not item["watch_later"]
+                    page.locator("#instruction").fill("レポートを出す\n期間: week")
+                    page.locator("#send").click()
+                    report=page.get_by_role("link",name="CSVレポートを取得")
+                    expect(report).to_be_visible()
+                    with page.expect_download() as downloaded:
+                        report.click()
+                    with downloaded.value.path().open(encoding="utf-8-sig",newline="") as stream:
+                        actual=list(csv.reader(stream))
+                    expected=list(csv.reader(analytics.report_csv("week").lstrip("\ufeff").splitlines()))
+                    assert actual==expected and actual[0]==["metric","value","period","basis"], actual
+                    assert not errors, errors
+                    # Original design also requires smartphone operation, not
+                    # only a desktop Chromium viewport. This is mobile emulation,
+                    # with model inference and outside service traffic isolated.
+                    from tumblrkit.assistant import ScriptedProvider
+                    import time
+                    provider=ScriptedProvider("openrouter",{"action":"library.04","fields":{"candidate_id":"candidate-001:1"}},paid=False)
+                    server.assistant.providers=[provider]
+                    mobile=browser.new_page(viewport={"width":375,"height":812},
+                                            is_mobile=True,has_touch=True,device_scale_factor=2)
+                    mobile_errors=[]
+                    mobile.on("pageerror",lambda error:mobile_errors.append(str(error)))
+                    mobile.route("**/*",route_request)
+                    mobile.goto(base+"/login")
+                    mobile.locator("#token").fill(token)
+                    mobile.get_by_role("button",name="ログイン").tap()
+                    expect(mobile.locator("#chat-form")).to_be_visible()
+                    expect(mobile.locator("#goal-grid button")).to_have_count(6)
+                    assert mobile.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "mobile root overflows"
+                    mobile.locator("#instruction").fill("アプリ内の好みの印を付けてください。\n候補ID: candidate-001:1")
+                    with mobile.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        mobile.locator("#send").tap()
+                    result=reply.value.json()
+                    assert result["state"]=="completed" and result["action"]=="library.04" and result["provider"]=="openrouter",result
+                    expect(mobile.locator("#messages")).to_contain_text("閲覧状態を保存しました")
+                    expect(mobile.locator("#send")).to_be_enabled()
+                    assert server.httpd.library.selected(["candidate-001:1"])["items"][0]["favorite"] is True
+                    assert len(provider.prompts)==1
+                    draft=next(x for x in server.httpd.draft_store.list() if x["text"]=="実ブラウザの保存試験")
+                    provider.payload={"action":"publisher.08","fields":{"draft_id":draft["id"],"publish_at":int(time.time())+3600}}
+                    before=server.httpd.scheduler.list()
+                    mobile.locator("#instruction").fill("この保存済みの文章を一時間後に公開するよう設定して。")
+                    with mobile.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        mobile.locator("#send").tap()
+                    result=reply.value.json()
+                    assert result["state"]=="confirmation_required",result
+                    expect(mobile.locator("#confirm")).to_be_visible()
+                    expect(mobile.locator("#messages")).to_contain_text(draft["text"])
+                    expect(mobile.locator("#send")).to_be_enabled()
+                    assert server.httpd.scheduler.list()==before
+                    with mobile.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        mobile.locator("#abort").tap()
+                    assert reply.value.json()["state"]=="aborted"
+                    expect(mobile.locator("#confirm")).to_be_hidden()
+                    assert server.httpd.scheduler.list()==before
+                    assert mobile.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"),"mobile results overflow"
+                    assert not mobile_errors,mobile_errors
+                    mobile.close()
+                    print("CHROMIUM_MOBILE_ASSISTANT_SELECTION_CONFIRM_ABORT=PASS",flush=True)
+                    browser.close()
+    print("CHROMIUM_LOGIN_DRAFT_PREVIEW_LIBRARY_GOALS=PASS\nCHROMIUM_ENGAGEMENT_HISTORY_PAGINATION=PASS\nCHROMIUM_FOLLOW_CANDIDATES_PAGINATION=PASS\nCHROMIUM_ANALYTICS_CSV_DOWNLOAD=PASS\nCHROMIUM_LIBRARY_REGISTRATION=PASS")
+if __name__=="__main__":
+    main()

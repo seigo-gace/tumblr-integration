@@ -1,0 +1,652 @@
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from urllib.parse import urlencode,urlsplit,parse_qs
+from http.client import HTTPConnection
+from types import SimpleNamespace
+from contextlib import closing
+
+from tumblrkit import campaign_channels as c
+from tumblrkit.campaign_runtime import CampaignContest
+from tumblrkit.campaign_participant import public_url,submit_shipping
+from tumblrkit.core import connect
+from tumblrkit.gate_entry_runtime import GateEntry,deliver_notice
+from tumblrkit.telegram_bridge_client import LocalTelegramOwner
+
+UUIDS=["t:TestAccount"+str(i).zfill(10) for i in range(8)]
+ALLOC={"tumblr":1,"telegram":1,"both":1}
+
+class Provider:
+    def __init__(self,subject=UUIDS[0],followed=True,duration=2):
+        self.subject,self.followed,self.duration=subject,followed,duration
+        self.calls=[]
+    def get(self,path,bearer):
+        self.calls.append((path,bearer))
+        if path=="/v2/user/info":
+            return {"meta":{"status":200},"response":{"user":{"blogs":[
+                {"name":"example","primary":True,"uuid":self.subject}]}}}
+        if path.startswith("/v2/blog/owner.tumblr.com/info?"):
+            return {"meta":{"status":200},"response":{"blog":{
+                "name":"owner","followed":self.followed,"duration_following_blog":self.duration}}}
+        raise AssertionError(path)
+
+class IntegratedChannelTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.db=connect(str(Path(self.tmp.name)/"private.sqlite"));self.addCleanup(self.db.close)
+        self.start=int(time.time())-10
+        self.now=self.start+8
+        self.deadline=self.start+120
+        self.owner=CampaignContest(self.db,clock=lambda:self.now)
+        self.now=self.start
+        self.owner.create("multi","アロマキット",deadline=self.deadline,winners=3,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,
+                          channel_quantities={"tumblr":1,"telegram":1,"both":2})
+        self.now=self.start+8
+        key=Path(self.tmp.name)/"key";key.write_text("x"*40)
+        self.events={};self.join={};self.sent={}
+        self.tg=LocalTelegramOwner(key,transport=self.transport)
+        self.sync=GateEntry(self.db,self.tg)
+    def transport(self,p):
+        a=p["action"]
+        if a=="campaign_capabilities":return {"verified":True,"contract":"tumblr-gate-v1"}
+        if a=="entry_link":return {"verified":True,"public_url":"https://t.me/GayBBS_bot?start=tc_"+p["link_id"]}
+        if a=="entry_events":return {"verified":True,"events":[x for x in self.events.get(p["link_id"],[]) if int(x["seq"])>int(p["after"])]}
+        if a=="member":return {"verified":p["user_id"] in self.join}
+        if a=="entry_join_status":
+            joined=self.join.get(p["user_id"])
+            if joined and joined[0]==p["link_id"]:
+                return {"verified":True,"join_status":"verified","joined_at":joined[1]}
+            return {"verified":False,"join_status":"existing"}
+        if a=="winner_dm":
+            self.sent[p["operation_key"]]=p
+            return {"verified":True,"message_id":"50"}
+        if a=="winner_readback":
+            return {"verified":p["operation_key"] in self.sent,"message_id":"50"}
+        raise AssertionError(a)
+    def tumblr(self,subject,duration=2,followed=True):
+        provider=Provider(subject,followed,duration)
+        evidence=c.read_tumblr_identity(provider,"test-basic-token","owner",clock=lambda:self.now)
+        self.assertEqual(len(provider.calls),2)
+        return c.record_tumblr(self.db,"multi",evidence,self.now)
+    def telegram(self,link,user,seq):
+        self.events.setdefault(link,[]).append({"seq":str(seq),"user_id":user,"opened_at":self.now-2,"username":"TestMember"+user})
+        self.join[user]=(link,self.now-1)
+        cursor=self.db.execute("SELECT cursor FROM gate_entry_links WHERE link_id=?",(link,)).fetchone()[0]
+        self.sync._receive(link,"100",cursor)
+        self.sync._admit((link,seq,user,"100",None,"multi"),self.now)
+    def test_optional_reblog_requires_exact_authenticated_published_post_and_window(self):
+        self.owner.create("reblog","賞品",deadline=self.deadline,winners=3,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,
+                          reblog_post_id="pending")
+        public_url(self.db,"reblog")
+        self.owner.configure_entry_terms("reblog",deadline=self.deadline,winners=3,claim_seconds=60,
+            gate_topic_id="100",reblog_post_id="123")
+        self.now+=3
+        now=self.now
+        class ReblogProvider(Provider):
+            def get(inner,path,bearer):
+                if path.startswith("/v2/blog/example.tumblr.com/posts/456?"):
+                    inner.calls.append((path,bearer))
+                    if getattr(inner,"missing",False):raise ValueError("tumblr_post_unavailable")
+                    return {"meta":{"status":200},"response":inner.post}
+                response=super(ReblogProvider,inner).get(path,bearer)
+                if path.startswith("/v2/blog/owner.tumblr.com/info?"):
+                    response["response"]["blog"]["uuid"]=UUIDS[7]
+                return response
+        provider=ReblogProvider()
+        provider.post={"id_string":"456","blog":{"uuid":UUIDS[0]},"state":"published","timestamp":now-1,
+                       "trail":[{"blog":{"uuid":UUIDS[7]},"post":{"id":"123"}}]}
+        def verify():
+            return c.read_tumblr_identity(provider,"test","owner",clock=lambda:now,target_post_id="123",reblog_id="456")
+        self.assertFalse(c.record_tumblr(self.db,"reblog",c.read_tumblr_identity(provider,"test","owner",clock=lambda:now),now)["qualified"])
+        for key,bad in (("state","draft"),("blog",{"uuid":UUIDS[1]}),("trail",[{"blog":{"uuid":UUIDS[7]},"post":{"id":"124"}}]),("timestamp",self.start-1)):
+            good=provider.post[key];provider.post[key]=bad
+            self.assertFalse(c.record_tumblr(self.db,"reblog",verify(),now)["qualified"])
+            provider.post[key]=good
+        provider.missing=True
+        missing=verify()
+        self.assertEqual(missing["subject"],UUIDS[0])
+        self.assertEqual(c.record_tumblr(self.db,"reblog",missing,now)["reason"],"campaign_reblog_not_verified")
+        self.assertEqual(self.owner.entries("reblog"),[])
+        provider.missing=False
+        self.assertTrue(c.record_tumblr(self.db,"reblog",verify(),now)["qualified"])
+        self.assertEqual(self.db.execute("SELECT target_post_id,reblog_id FROM campaign_reblog_evidence WHERE campaign_id='reblog'").fetchone(),("123","456"))
+        self.assertEqual(c.reblog_input("https://example.tumblr.com/post/456/title"),"456")
+        with self.assertRaises(ValueError):c.reblog_input("https://example.com/post/456")
+        with self.assertRaises(ValueError):self.owner.configure_entry_terms("reblog",deadline=self.deadline,winners=3,claim_seconds=60,gate_topic_id="100",reblog_post_id="124")
+
+    def test_complete_channel_draw_and_claim_without_duplicate_or_old_follower(self):
+        self.assertFalse(self.tumblr(UUIDS[7],duration=100)["qualified"])
+        self.assertFalse(self.tumblr(UUIDS[6],duration=None)["qualified"])
+        self.assertFalse(self.tumblr(UUIDS[5],followed=False)["qualified"])
+        for ident in UUIDS[:4]:self.assertTrue(self.tumblr(ident)["qualified"])
+        # Two Tumblr identities consent to separate one-time GATE links.
+        for i,user in enumerate(("43","44")):
+            link=self.sync.prepare("multi","consent:"+str(i))["link_id"]
+            c.bind_link(self.db,"multi",link,UUIDS[i],self.now+60,self.now-3)
+            self.telegram(link,user,i+1)
+        general=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(general,"45",3);self.telegram(general,"46",4)
+        self.assertEqual(len(self.owner.entries("multi")),6)
+        from tumblrkit.conversation_ops import perform
+        services = {"campaign_db": self.db, "telegram": self.tg}
+        view = perform("campaign.04", {"campaign_id": "multi"}, services)["view"]
+        self.assertEqual(view["total"], 6)
+        self.assertEqual({r["cohort"] for r in view["rows"]}, {"Tumblrのみ", "Telegramのみ", "両方"})
+        self.assertEqual(sorted(r["quantity"] for r in view["rows"]), [1, 1, 1, 1, 2, 2])
+        self.assertEqual(c.applicant_for_tumblr(self.db,"multi",UUIDS[0]),"43")
+        self.assertEqual(c.cohort(self.db,"multi","43"),"both")
+        linked=next(e for e in self.owner.entries("multi") if e["applicant_id"]=="43")
+        self.assertEqual(linked["telegram_username"],"TestMember43")
+        self.assertEqual(linked["tumblr_blog"],"example")
+        linked_view=next(r for r in view["rows"] if r["name"]=="43")
+        self.assertEqual(linked_view["account_names"],"TG @TestMember43 / Tumblr example")
+        with self.assertRaises(PermissionError):self.owner.enter("multi","999")
+        self.now=self.deadline+1
+        draw=self.owner.draw("multi")
+        self.assertEqual(len(draw.winners),3)
+        self.assertEqual({c.award(self.db,"multi",u)["cohort"] for u in draw.winners},set(c.COHORTS))
+        self.assertEqual(sum(c.award(self.db,"multi",u)["quantity"] for u in draw.winners),4)
+        view = perform("campaign.07", {"campaign_id": "multi"}, services)["view"]
+        self.assertEqual({r["name"] for r in view["rows"]}, set(draw.winners))
+        self.assertEqual(sum(r["quantity"] for r in view["rows"]), 4)
+        result = perform("campaign.12", {"campaign_id": "multi"}, services)["view"]
+        self.assertEqual({r["cohort"] for r in result["rows"]}, {"Tumblrのみ", "Telegramのみ", "両方"})
+        self.assertEqual(sum(r["quantity"] for r in result["rows"]), 4)
+        self.assertEqual(result["shipping_campaign"], "multi")
+        self.assertTrue(all("address" not in r for r in result["rows"]))
+        self.assertEqual(self.owner.draw("multi"),draw)
+        both=next(u for u in draw.winners if c.award(self.db,"multi",u)["cohort"]=="both")
+        event=next(x["event_id"] for x in self.owner.pending_notifications("multi") if x["applicant_id"]==both)
+        self.assertTrue(deliver_notice(self.db,self.tg,"multi",event)["verified"])
+        self.assertEqual(len(self.sent),1)
+        message=self.sent[event]["text"]
+        self.assertIn("2点",message)
+        ticket=parse_qs(urlsplit(message.split("受取フォーム：")[1]).query)["ticket"][0]
+        fields={"recipient":"Test recipient","postal_code":"000-0000","address":"Test address","consent":"yes"}
+        with self.assertRaises(ValueError):submit_shipping(self.db,"multi","999",fields,self.now,ticket=ticket)
+        submit_shipping(self.db,"multi",both,fields,self.now,ticket=ticket)
+        with self.assertRaises(ValueError):submit_shipping(self.db,"multi",both,fields,self.now,ticket=ticket)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM campaign_shipping_claims").fetchone()[0],1)
+        self.now+=61
+        promoted=self.owner.promote_expired("multi")
+        self.assertEqual({c.award(self.db,"multi",u)["cohort"] for u in promoted},{"tumblr","telegram"})
+        self.assertEqual(self.owner.draw("multi"),draw)
+    def test_channel_bonus_matching_and_legacy_unchanged(self):
+        ranked=[("a","both"),("b","tumblr"),("c","telegram"),("d","both")]
+        self.assertEqual(c.allocate_slots(ranked,{"tumblr":1,"telegram":1}),{"a":"telegram","b":"tumblr"})
+        self.assertEqual(len(c.allocate_slots([(str(i),"both") for i in range(8)],{"tumblr":3,"telegram":3})),6)
+        self.owner.create("bonus","別の賞品",deadline=self.deadline,winners=6,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":3,"telegram":3,"both":0},
+                          channel_quantities={"tumblr":2,"telegram":2,"both":4},channel_draw_mode="channel_bonus")
+        with self.db:
+            for i in range(8):
+                user=str(100+i)
+                c._entry(self.db,"bonus",user,self.now)
+                for channel,subject in (("tumblr",UUIDS[i]),("telegram",user)):
+                    self.db.execute("INSERT INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at) VALUES(?,?,?,?,?,?)",("bonus",channel,subject,user,self.now,self.now))
+        self.assertNotIn("draw_mode",c.terms(self.db,"multi"))
+        self.assertEqual(c.terms(self.db,"bonus")["draw_mode"],"channel_bonus")
+        self.now=self.deadline+1
+        draw=self.owner.draw("bonus")
+        self.assertEqual(len(set(draw.winners)),6)
+        slots=[c.slot_for(self.db,"bonus",u) for u in draw.winners]
+        self.assertEqual((slots.count("tumblr"),slots.count("telegram")),(3,3))
+        self.assertTrue(all(c.award(self.db,"bonus",u)["quantity"]==4 for u in draw.winners))
+        self.now+=61
+        promoted=self.owner.promote_expired("bonus")
+        self.assertEqual(len(promoted),2)
+        self.assertEqual(self.owner.draw("bonus"),draw)
+
+    def test_reusable_entry_status_and_separate_notices(self):
+        from tumblrkit.catalog_operations import perform
+        from tumblrkit.drafts import DraftStore
+        from tumblrkit.campaign_participant import _view, _public_link
+        import secrets
+        self.owner.create("portable","別の景品",campaign_title="春の企画",deadline=self.deadline,winners=4,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":2,"telegram":2,"both":0},
+                          channel_quantities={"tumblr":1,"telegram":2,"both":3},channel_draw_mode="channel_bonus")
+        original=self.transport
+        sent={}
+        def transport(p):
+            if p["action"]=="campaign_capabilities":
+                return {"verified":True,"contract":"tumblr-gate-v1","account_link":True,"campaign_status":True}
+            if p["action"]=="campaign_status_dm":
+                sent[p["operation_key"]]=p
+                return {"verified":True,"message_id":"90"}
+            return original(p)
+        self.tg.transport=transport
+        drafts=DraftStore(Path(self.tmp.name)/"drafts.sqlite")
+        result=perform("campaign.02",{"campaign_id":"portable"},drafts=drafts,campaign_db=self.db,telegram=self.tg)
+        self.assertTrue(result["ready_for_release"])
+        self.assertIn("春の企画",result["text"])
+        self.assertIn("既存フォロワー",result["text"])
+        self.assertIn("既存グループ会員",result["telegram_text"])
+        self.assertIn("当選：2点",result["text"])
+        self.assertNotEqual(result["draft_id"],result["telegram_draft_id"])
+        self.assertEqual(drafts.meta_of(result["telegram_draft_id"])["destination"],"telegram")
+        member=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id='portable' AND source_post_id='campaign-member'").fetchone()[0]
+        self.assertTrue(result["telegram_buttons"][0][0]["url"].endswith("tc_"+member))
+        # Existing group member is guided to Tumblr, never granted Telegram entry.
+        self.events[member]=[{"seq":"1","user_id":"55","opened_at":self.now-2,"username":"Member55"}]
+        self.join["55"]=("unrelated",self.start-20)
+        self.sync._receive(member,"100",0)
+        self.sync._admit((member,1,"55","100",None,"portable"),self.now)
+        self.assertEqual(self.db.execute("SELECT state,reason FROM gate_entry_inbox WHERE link_id=?",(member,)).fetchone(),("rejected","campaign_existing_member"))
+        self.assertEqual(self.owner.entries("portable"),[])
+        self.assertEqual(len(sent),1)
+        self.assertIn("新規参加枠は対象外",next(iter(sent.values()))["text"])
+        # Current follow state and missing provider time are distinct, never fabricated.
+        for followed,duration,reason in ((False,2,"follow_missing"),(True,None,"follow_time_unknown"),(True,100,"existing_follower")):
+            evidence=c.read_tumblr_identity(Provider(UUIDS[7],followed,duration),"test","owner",clock=lambda:self.now)
+            self.assertEqual(c.record_tumblr(self.db,"portable",evidence,self.now)["reason"],reason)
+        # Fresh visitor gets both optional account guides and standalone route.
+        class Handler:
+            headers={}
+            def _send(inner,status,body,*args,**kwargs):inner.body=body
+        handler=Handler()
+        _view(handler,self.db,_public_link(self.db,"portable"),self.now)
+        self.assertIn("春の企画",handler.body)
+        self.assertIn("Tumblrを初めて利用する方",handler.body)
+        self.assertIn("Telegramを初めて利用する方",handler.body)
+        self.assertIn("Telegramから応募する",handler.body)
+
+    def test_generic_quantities_and_assistant_campaign_fixture(self):
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.conversation_ops import perform
+        assistant=Assistant(providers=[])
+        services={"campaign_db":self.db,"telegram":self.tg,
+                  "tumblr":SimpleNamespace(blog="owner")}
+        assistant.catalog_perform=lambda action,payload:perform(action,payload,services)
+        command=("新規企画を作る\n企画ID: aroma-test\n景品: イエローミニアロマキット"
+                 +"\n締切: "+str(self.deadline)+"\n受取秒数: 60\nGATE話題: 100"
+                 +"\n応募条件: Tumblr・Telegramの条件別\n条件別当選人数: 3,3,3"
+                 +"\n条件別賞品個数: 1,1,2")
+        # Natural-language field extraction and same existing action executor.
+        from tumblrkit.conversation import extract
+        from tumblrkit.conversation_ops import normalize
+        fields=normalize("campaign.01",extract(command))
+        self.assertEqual(fields["channel_quantities"],{"tumblr":1,"telegram":1,"both":2})
+        self.assertEqual(fields["winners"],9)
+        result=assistant.turn(command)
+        # Creating an unpublished local campaign is intentionally non-confirming.
+        self.assertEqual(result["state"],"completed")
+        self.assertEqual(c.terms(self.db,"aroma-test")["quantities"],fields["channel_quantities"])
+        # Separate campaign with different prize quantities; no aroma-specific default.
+        self.owner.create("generic","別の賞品",deadline=self.deadline,winners=3,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts=ALLOC,channel_quantities={"tumblr":4,"telegram":3,"both":5})
+        self.assertEqual(c.terms(self.db,"generic")["quantities"],{"tumblr":4,"telegram":3,"both":5})
+        c.record_tumblr(self.db,"generic",{"subject":UUIDS[0],"followed":True,
+             "earliest_follow_at":self.now,"observed_at":self.now},self.now)
+        self.now=self.deadline+1
+        draw=self.owner.draw("generic")
+        self.assertEqual(len(draw.winners),1)
+        self.assertEqual(c.award(self.db,"generic",draw.winners[0])["quantity"],4)
+        self.assertEqual(self.owner.entries("generic")[0]["quantity"],4)
+        self.assertEqual(c.terms(self.db,"aroma-test")["quantities"],{"tumblr":1,"telegram":1,"both":2})
+
+    def test_reverse_link_uncertain_delivery_recovers_receipt_without_resend(self):
+        general=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(general,"45",1)
+        sent=[]
+        self.tg.supports_account_link=lambda topic:True
+        def uncertain(topic,user,event,url):
+            sent.append((topic,user,event))
+            raise OSError("response lost")
+        self.tg.offer_account_link=uncertain
+        reads=[]
+        self.tg.winner_readback=lambda topic,user,event: reads.append((topic,user,event)) or {"verified":True,"message_id":"17"}
+        self.sync._offer_reverse_link(self.now)
+        self.assertEqual(self.db.execute("SELECT delivery_state FROM campaign_reverse_links").fetchone()[0],"needs_reconcile")
+        self.sync._reconcile_reverse_link(self.now)
+        self.assertEqual(reads,[])
+        self.sync._reconcile_reverse_link(self.now+61)
+        self.assertEqual(reads,sent)
+        self.assertEqual(self.db.execute("SELECT delivery_state FROM campaign_reverse_links").fetchone()[0],"sent")
+        self.sync._offer_reverse_link(self.now+61)
+        self.sync._reconcile_reverse_link(self.now+62)
+        self.assertEqual(len(sent),1)
+        self.assertEqual(len(reads),1)
+
+    def test_reverse_bonus_completion_delivers_dual_status_once_and_recovers(self):
+        self.owner.create("dual-status","賞品",deadline=self.deadline+120,winners=2,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":1,"telegram":1,"both":0},
+                          channel_draw_mode="channel_bonus",
+                          channel_quantities={"tumblr":1,"telegram":1,"both":2})
+        self.now+=3
+        from urllib.parse import parse_qs,urlsplit
+        link=self.sync.prepare("dual-status","campaign-entry")["link_id"]
+        self.events[link]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
+        self.join["45"]=(link,self.now-1)
+        self.sync._receive(link,"100",0)
+        self.sync._admit((link,1,"45","100",None,"dual-status"),self.now)
+        offered=[]
+        self.tg.supports_account_link=lambda topic:True
+        self.tg.offer_account_link=lambda topic,user,event,url:offered.append(url) or {"verified":True}
+        self.sync._offer_reverse_link(self.now)
+        key=c.digest(parse_qs(urlsplit(offered[0]).query)["reverse"][0])
+        status=[]
+        self.tg.supports_campaign_status=lambda topic:True
+        def send(topic,user,event,message,url):
+            status.append((topic,user,event,message,url))
+            if len(status)==1:
+                raise OSError("receipt unavailable")
+            return {"verified":True,"message_id":"50"}
+        self.tg.campaign_status_dm=send
+        self.sync._notify_reverse_completion(self.now+61)
+        self.assertEqual(status,[])
+        cutoff=self.deadline+120
+        evidence={"subject":UUIDS[0],"followed":True,"earliest_follow_at":self.now,"observed_at":cutoff-1}
+        self.assertTrue(c.record_tumblr(self.db,"dual-status",evidence,cutoff-1,reverse_key=key)["qualified"])
+        self.sync._notify_reverse_completion(cutoff-1)
+        self.assertEqual(len(status),1)
+        self.assertEqual(status[0][:2],("100","45"))
+        self.assertIn("合計2点",status[0][3])
+        self.sync._notify_reverse_completion(cutoff)
+        self.assertEqual(len(status),1)
+        # Existing qualification is frozen before the deadline; receipt recovery
+        # is still allowed after cutoff, until the draw changes the state.
+        self.sync._notify_reverse_completion(cutoff+60)
+        self.assertEqual(status[0],status[1])
+        self.assertEqual(self.db.execute("SELECT dual_status_sent FROM campaign_reverse_links WHERE token_digest=?",(key,)).fetchone(),(1,))
+        self.sync._notify_reverse_completion(cutoff+61)
+        self.assertEqual(len(status),2)
+
+    def test_forward_dual_status_recovers_after_entry_cutoff_without_new_entry(self):
+        cutoff=self.deadline
+        self.owner.create("forward-cutoff","賞品",deadline=cutoff,winners=2,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":1,"telegram":1,"both":0},channel_draw_mode="channel_bonus")
+        self.now+=3
+        self.assertTrue(c.record_tumblr(self.db,"forward-cutoff",{"subject":UUIDS[0],"followed":True,
+            "earliest_follow_at":self.now,"observed_at":self.now},self.now)["qualified"])
+        public_url(self.db,"forward-cutoff")
+        link=self.sync.prepare("forward-cutoff","consent:cutoff")["link_id"]
+        c.bind_link(self.db,"forward-cutoff",link,UUIDS[0],cutoff,self.now)
+        self.events[link]=[{"seq":"1","user_id":"45","opened_at":cutoff-2}]
+        self.join["45"]=(link,cutoff-1)
+        self.sync._receive(link,"100",0)
+        sent=[]
+        self.tg.supports_campaign_status=lambda topic:True
+        def deliver(topic,user,event,text,url):
+            sent.append((topic,user,event,text,url))
+            return {"verified":len(sent)>1}
+        self.tg.campaign_status_dm=deliver
+        pending=(link,1,"45","100",None,"forward-cutoff")
+        self.sync._admit(pending,cutoff-1)
+        self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone(),("pending",))
+        self.assertEqual(c.cohort(self.db,"forward-cutoff","45"),"both")
+        self.sync._admit(pending,cutoff+31)
+        self.assertEqual(sent[0],sent[1])
+        self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone(),("verified",))
+        self.assertEqual(len(self.owner.entries("forward-cutoff")),1)
+        # A different person opening the same link after cutoff is never admitted.
+        self.events[link].append({"seq":"2","user_id":"46","opened_at":cutoff+32})
+        self.join["46"]=(link,cutoff+33)
+        self.sync._receive(link,"100",1)
+        self.sync._admit((link,2,"46","100",None,"forward-cutoff"),cutoff+34)
+        self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=? AND user_id='46'",(link,)).fetchone(),("rejected",))
+        self.assertEqual(len(self.owner.entries("forward-cutoff")),1)
+        self.assertEqual(len(sent),2)
+
+    def test_member_route_does_not_send_stale_entry_status_after_draw(self):
+        self.owner.create("late-member","賞品",deadline=self.deadline,winners=2,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":1,"telegram":1,"both":0},
+                          channel_draw_mode="channel_bonus")
+        self.tg.supports_campaign_status=lambda topic:True
+        sent=[]
+        self.tg.campaign_status_dm=lambda *args:sent.append(args) or {"verified":True}
+        public_url(self.db,"late-member")
+        entry=self.sync.prepare("late-member","campaign-entry")["link_id"]
+        member=self.sync.prepare("late-member","campaign-member")["link_id"]
+        self.now += 3
+        self.events[entry]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
+        self.join["45"]=(entry,self.now-1)
+        self.sync._receive(entry,"100",0)
+        self.sync._admit((entry,1,"45","100",None,"late-member"),self.now)
+        self.assertEqual(c.cohort(self.db,"late-member","45"),"telegram")
+        self.now=self.deadline+1
+        self.owner.draw("late-member")
+        before=self.owner.entries("late-member")
+        self.events[member]=[{"seq":"1","user_id":"45","opened_at":self.now}]
+        self.sync._receive(member,"100",0)
+        self.sync._admit((member,1,"45","100",None,"late-member"),self.now)
+        self.assertEqual(sent,[])
+        self.assertEqual(self.owner.entries("late-member"),before)
+        self.assertEqual(self.db.execute("SELECT state,reason FROM gate_entry_inbox WHERE link_id=?",(member,)).fetchone(),
+                         ("rejected","campaign_not_accepting_entries"))
+
+    def test_authenticated_revisit_rotates_reverse_without_new_entry(self):
+        from urllib.parse import parse_qs,urlsplit
+        link=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(link,"45",1)
+        offered=[]
+        self.tg.supports_account_link=lambda topic:True
+        self.tg.offer_account_link=lambda topic,user,event,url:offered.append((user,event,url)) or {"verified":True}
+        self.sync._offer_reverse_link(self.now)
+        old=c.digest(parse_qs(urlsplit(offered[0][2]).query)["reverse"][0])
+        self.events[link].append({"seq":"2","user_id":"45","opened_at":self.now+61,"revisit":True})
+        self.sync._receive(link,"100",1)
+        self.sync._process_reverse_revisit(self.now+61)
+        self.assertEqual(len(offered),2)
+        self.assertNotEqual(offered[0][1],offered[1][1])
+        with self.assertRaises(ValueError):c.reverse_target(self.db,old,self.now+61)
+        new=c.digest(parse_qs(urlsplit(offered[1][2]).query)["reverse"][0])
+        self.assertEqual(c.reverse_target(self.db,new,self.now+61),("multi","45"))
+        self.sync._process_reverse_revisit(self.now+62)
+        self.assertEqual(len(offered),2)
+        self.assertEqual(len(self.owner.entries("multi")),1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone(),(1,))
+
+    def test_revisit_after_original_deadline_uses_extended_open_window(self):
+        from urllib.parse import parse_qs,urlsplit
+        link=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(link,"45",1)
+        offered=[]
+        self.tg.supports_account_link=lambda topic:True
+        self.tg.offer_account_link=lambda topic,user,event,url:offered.append(url) or {"verified":True}
+        self.sync._offer_reverse_link(self.now)
+        old=c.digest(parse_qs(urlsplit(offered[0]).query)["reverse"][0])
+        # Owner extends before the original deadline. The old capability is
+        # not silently extended, but the admitted user can request a new one.
+        self.owner.change_deadline("multi",self.deadline+180)
+        moment=self.deadline+1
+        with self.assertRaises(ValueError):c.reverse_target(self.db,old,moment)
+        self.events[link].append({"seq":"2","user_id":"45","opened_at":moment,"revisit":True})
+        self.sync._receive(link,"100",1)
+        self.sync._process_reverse_revisit(moment)
+        self.assertEqual(len(offered),2)
+        new=c.digest(parse_qs(urlsplit(offered[1]).query)["reverse"][0])
+        self.assertEqual(c.reverse_target(self.db,new,moment),("multi","45"))
+        self.assertEqual(self.db.execute("SELECT expires_at FROM campaign_reverse_links WHERE campaign_id='multi'").fetchone(),(self.deadline+180,))
+        with self.assertRaises(ValueError):c.reverse_target(self.db,old,moment)
+        self.assertEqual(len(self.owner.entries("multi")),1)
+
+    def test_reverse_account_link_merges_existing_entry_and_rejects_replay(self):
+        from urllib.parse import parse_qs,urlsplit
+        general=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(general,"45",1)
+        self.tumblr(UUIDS[0])
+        offered=[]
+        self.tg.supports_account_link=lambda topic:True
+        self.tg.offer_account_link=lambda topic,user,event,url:offered.append((user,url)) or {"verified":True}
+        self.sync._offer_reverse_link(self.now)
+        self.assertEqual(len(offered),1)
+        self.assertEqual(offered[0][0],"45")
+        self.sync._offer_reverse_link(self.now)
+        self.assertEqual(len(offered),1)
+        key=c.digest(parse_qs(urlsplit(offered[0][1]).query)["reverse"][0])
+        self.assertEqual(c.reverse_target(self.db,key,self.now),("multi","45"))
+        evidence={"subject":UUIDS[0],"followed":True,"earliest_follow_at":self.now,"observed_at":self.now}
+        self.assertTrue(c.record_tumblr(self.db,"multi",evidence,self.now,reverse_key=key)["qualified"])
+        self.assertEqual(c.cohort(self.db,"multi","45"),"both")
+        self.assertEqual(len(self.owner.entries("multi")),1)
+        with self.assertRaises(ValueError):
+            c.record_tumblr(self.db,"multi",dict(evidence,subject=UUIDS[1]),self.now,reverse_key=key)
+
+    def test_channel_audit_preserves_tumblr_receipts_when_gate_unavailable(self):
+        self.tumblr(UUIDS[0])
+        general=self.sync.prepare("multi","campaign-entry")["link_id"]
+        self.telegram(general,"45",1)
+        before=self.owner.entries("multi")
+        disconnected=CampaignContest(self.db,clock=lambda:self.now)
+        audit=disconnected.audit_entries("multi")
+        self.assertEqual(audit["total_entries"],2)
+        states={x["applicant_id"]:x["gate_state"] for x in audit["entries"]}
+        self.assertEqual(states,{"tumblr:"+UUIDS[0]:"tumblr_entry_receipt","45":"check_unavailable"})
+        self.assertFalse(audit["mutated"])
+        self.assertEqual(self.owner.entries("multi"),before)
+        from tumblrkit.conversation_ops import perform
+        view=perform("campaign.05",{"campaign_id":"multi"},{"campaign_db":self.db})["view"]
+        self.assertEqual({r["status"] for r in view["rows"]},{"tumblr_entry_receipt","check_unavailable"})
+
+    def test_link_only_admits_first_user_and_cannot_reassign_subject(self):
+        self.tumblr(UUIDS[0])
+        link=self.sync.prepare("multi","consent:once")["link_id"]
+        c.bind_link(self.db,"multi",link,UUIDS[0],self.now+60,self.now-3)
+        self.telegram(link,"43",1)
+        self.telegram(link,"44",2)
+        self.assertEqual([x["applicant_id"] for x in self.owner.entries("multi")],["43"])
+        self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE user_id='44'").fetchone()[0],"rejected")
+
+class ParticipantHttpTests(unittest.TestCase):
+    def test_oauth_and_shipping_use_existing_app_without_owner_credentials(self):
+        from tumblrkit.appserve import AppServer,build_release
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.bridge import Bridge
+        from tumblrkit.oauth import AuthorizationStart
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(__file__).resolve().parents[1]
+            release=build_release(root/"app",Path(folder),"a"*40)
+            provider=Provider()
+            reader=SimpleNamespace(blog="owner",transport=provider,publisher=None)
+            assistant=Assistant(bridge=Bridge({"tumblr":reader}))
+            class Client:
+                def begin(self,scopes):
+                    if scopes!=("basic",):raise AssertionError(scopes)
+                    return AuthorizationStart("https://www.tumblr.com/oauth2/authorize?state="+"s"*43,"s"*43)
+                def exchange(self,query,state):
+                    if state!="s"*43:raise AssertionError(state)
+                    return SimpleNamespace(access_token="participant-test-token")
+            class Owner:
+                def _client(self):return Client()
+                def callback(self,query):raise ValueError("owner_state_mismatch")
+            token="test-operation-access-token"
+            with AppServer(release,token,assistant=assistant) as server:
+                server.httpd.owner_oauth=Owner()
+                dbpath=str(server.httpd.draft_store.path)
+                self.assertEqual(Path(dbpath).stat().st_mode & 0o777,0o600)
+                now=int(time.time())
+                with closing(connect(dbpath)) as db:
+                    contest=CampaignContest(db,clock=lambda:now-10)
+                    contest.create("multi","賞品",deadline=now+60,winners=1,claim_seconds=60,
+                                   gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                                   channel_counts={"tumblr":1,"telegram":0,"both":0})
+                    link=parse_qs(urlsplit(public_url(db,"multi")).query)["link"][0]
+                base="http://127.0.0.1:"+str(server.port)
+                def req(method,path,data=None,cookie=None,bearer=None,origin=True):
+                    conn=HTTPConnection("127.0.0.1",server.port,timeout=6)
+                    headers={}
+                    if data is not None:headers["Content-Type"]="application/x-www-form-urlencoded"
+                    if origin:headers["Origin"]=base
+                    if cookie:headers["Cookie"]=cookie
+                    if bearer:headers["Authorization"]="Bearer "+bearer
+                    conn.request(method,path,urlencode(data).encode() if data is not None else None,headers)
+                    resp=conn.getresponse();result=(resp.status,resp.read().decode(),dict(resp.getheaders()));conn.close()
+                    return result
+                self.assertEqual(req("GET","/")[0],401)
+                status,_,page_headers=req("GET","/participate?link="+link)
+                self.assertEqual(status,200)
+                self.assertEqual(page_headers["Referrer-Policy"],"same-origin")
+                self.assertIn("form-action 'self' https://www.tumblr.com/oauth2/authorize;",page_headers["Content-Security-Policy"])
+                self.assertEqual(req("GET","/")[2]["Referrer-Policy"],"no-referrer")
+                self.assertEqual(req("POST","/participate/start",{"link":link,"consent":"yes"},origin=False)[0],403)
+                # Expired OAuth state must not accumulate or displace active sessions.
+                with closing(connect(dbpath)) as db:
+                    with db:
+                        db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,NULL,?)",("old-session","multi",now+120))
+                        db.execute("INSERT INTO campaign_participant_oauth VALUES(?,?,?)",("expired-state","old-session",now-1))
+                status,_,headers=req("POST","/participate/start",{"link":link,"consent":"yes"})
+                self.assertEqual(status,303)
+                self.assertIn("Secure",headers["Set-Cookie"])
+                self.assertTrue(headers["Location"].startswith("https://www.tumblr.com/oauth2/authorize?"))
+                self.assertIn("HttpOnly",headers["Set-Cookie"])
+                with closing(connect(dbpath)) as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM campaign_participant_oauth WHERE state_digest='expired-state'").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM campaign_participant_sessions WHERE session_digest='old-session'").fetchone()[0],1)
+                cookie=headers["Set-Cookie"].split(";",1)[0]
+                query="/oauth/callback?state="+"s"*43+"&code=ci-test"
+                self.assertEqual(req("GET",query,cookie=cookie)[0],303)
+                self.assertEqual(req("GET",query,cookie=cookie)[0],400)
+                self.assertTrue(all(b=="participant-test-token" for _,b in provider.calls))
+                self.assertIn("応募済み",req("GET","/participate?link="+link,cookie=cookie)[1])
+                with closing(connect(dbpath)) as db:
+                    contest=CampaignContest(db,clock=lambda:now+61)
+                    self.assertEqual(len(contest.draw("multi").winners),1)
+                self.assertIn("当選",req("GET","/participate?link="+link,cookie=cookie)[1])
+                # The returning winner may no longer follow the blog. After
+                # the draw, authenticate the same saved identity without
+                # querying the follow-duration endpoint or granting a new entry.
+                provider.followed=False
+                provider.duration=None
+                provider.calls.clear()
+                status,_,headers=req("POST","/participate/start",{"link":link,"consent":"yes"})
+                self.assertEqual(status,303)
+                cookie=headers["Set-Cookie"].split(";",1)[0]
+                self.assertEqual(req("GET",query,cookie=cookie)[0],303)
+                self.assertEqual(provider.calls,[("/v2/user/info","participant-test-token")])
+                self.assertIn("当選",req("GET","/participate?link="+link,cookie=cookie)[1])
+                provider.followed=True
+                provider.duration=2
+                fields={"link":link,"recipient":"Test Recipient","postal_code":"000-0000","address":"Example","consent":"yes"}
+                self.assertEqual(req("POST","/participate/claim",fields)[0],400)
+                self.assertEqual(req("POST","/participate/claim",fields,cookie=cookie)[0],200)
+                self.assertEqual(req("POST","/participate/claim",fields,cookie=cookie)[0],400)
+                self.assertEqual(req("GET","/campaigns/shipping?campaign=multi",cookie=cookie)[0],401)
+                self.assertIn("Test Recipient",req("GET","/campaigns/shipping?campaign=multi",bearer=token)[1])
+                self.assertEqual(req("GET","/",cookie=cookie)[0],401)
+                # A second campaign exercises the actual Telegram-first browser
+                # route, OAuth state/cookie, consent and one-time merge.
+                import secrets
+                reverse=secrets.token_urlsafe(32)
+                key=c.digest(reverse)
+                with closing(connect(dbpath)) as db:
+                    contest=CampaignContest(db,clock=lambda:now-10)
+                    contest.create("reverse","別の賞品",deadline=now+120,winners=1,claim_seconds=60,
+                                   gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                                   channel_counts={"tumblr":0,"telegram":0,"both":1},
+                                   channel_quantities={"tumblr":1,"telegram":1,"both":4})
+                    public_url(db,"reverse")
+                    with db:
+                        db.execute("INSERT INTO campaign_entries(campaign_id,applicant_id,entered_at,status) VALUES(?,?,?,'entered')",("reverse","45",now))
+                        db.execute("INSERT INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at) VALUES(?,'telegram',?,?,?,?)",("reverse","45","45",now,now))
+                        db.execute("INSERT INTO campaign_reverse_links(token_digest,campaign_id,telegram_user,expires_at,used_subject,delivery_state) VALUES(?,?,?,?,NULL,'sent')",(key,"reverse","45",now+120))
+                self.assertIn("Tumblr認証・応募",req("GET","/participate?reverse="+reverse)[1])
+                self.assertEqual(req("POST","/participate/start",{"consent":"no","reverse":reverse})[0],400)
+                status,_,headers=req("POST","/participate/start",{"consent":"yes","reverse":reverse})
+                self.assertEqual(status,303)
+                cookie=headers["Set-Cookie"].split(";",1)[0]
+                status,_,headers=req("GET",query,cookie=cookie)
+                self.assertEqual(status,303)
+                self.assertIn("応募条件：両方",req("GET",headers["Location"],cookie=cookie)[1])
+                self.assertEqual(req("GET","/participate?reverse="+reverse)[0],400)
+                self.assertEqual(req("GET",query,cookie=cookie)[0],400)
+                with closing(connect(dbpath)) as db:
+                    rows=CampaignContest(db).entries("reverse")
+                    self.assertEqual([(e["applicant_id"],e["cohort"],e["quantity"]) for e in rows],[("45","both",4)])
+                    contest=CampaignContest(db,clock=lambda:now+121)
+                    self.assertEqual(list(contest.draw("reverse").winners), ["45"])
+                    ticket=contest.issue_claim_ticket("reverse","45")["claim_ticket"]
+                status,body,_=req("GET","/participate/claim?ticket="+ticket)
+                self.assertEqual(status,200)
+                self.assertIn("賞品：4点",body)
+                self.assertNotIn("participant-test-token",body)
+

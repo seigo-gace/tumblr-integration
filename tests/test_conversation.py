@@ -1,0 +1,653 @@
+"""The 79 catalog operations are selected inside the assistant conversation."""
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from tumblrkit.action_catalog import BRIDGE_ROUTES, BY_ID, CATALOG
+from tumblrkit.assistant import Assistant, ScriptedProvider
+from tumblrkit.bridge import CONFIRM, Bridge
+from tumblrkit.conversation import FIELDS, LOCAL_CONFIRM, blank_dialog, find_actions
+from tumblrkit.conversation_ops import HANDLERS, perform
+from tumblrkit.drafts import DraftStore
+from tumblrkit.discovery_store import DiscoveryStore
+
+
+SAMPLES = {
+    "text": "本文: あいさつ",
+    "expected_text": "現在の本文: 元の文",
+    "draft_id": "下書きID: " + ("ab" * 16),
+    "target": "対象: demo",
+    "query": "検索語: cat",
+    "candidate_id": "候補ID: blog:1",
+    "comment": "コメント: 見た",
+    "engagement_action": "取消操作: like",
+    "campaign_id": "企画ID: launch",
+    "prize": "景品: 本",
+    "deadline": "締切: 2000000000",
+    "winners": "当選人数: 1",
+    "claim_seconds": "受取秒数: 86400",
+    "gate_topic_id": "GATE話題: なし",
+    "entry_mode": "応募条件: 既存会員も対象",
+    "channel_counts": "条件別当選人数: なし",
+    "channel_quantities": "条件別賞品個数: なし",
+    "reblog_post_id": "リブログ対象投稿ID: なし",
+    "channel_draw_mode": "抽選方式: なし",
+    "campaign_title": "企画名: なし",
+    "event_id": "通知ID: event-1",
+    "referrer_id": "紹介者: user-1",
+    "source_post_id": "投稿ID: post-1",
+    "destination": "共有先: なし",
+    "name": "名前: 紹介企画",
+    "member_id": "メンバー: member-1",
+    "threshold": "段階人数: 3",
+    "reward": "特典: 壁紙",
+    "period": "期間: week",
+    "publish_at": "予約時刻: 2000000000",
+    "schedule_id": "予約ID: sched-1",
+    "media_index": "メディア番号: 0",
+    "rights": "権利: 承諾",
+    "mode": "登録解除: 登録",
+    "attachment_ids": "添付ID: なし",
+    "media_job_ids": "動画ジョブ: なし",
+    "apply": "適用タグ: なし",
+}
+
+
+def utterance(action_id):
+    return "\n".join([BY_ID[action_id].name, *(SAMPLES[field] for field in FIELDS[action_id])])
+
+
+class Probe:
+    def __init__(self):
+        self.seen = []
+        self.publisher = SimpleNamespace(
+            drafts=SimpleNamespace(get=lambda target: {"text": "固定本文"}),
+            lifecycle=SimpleNamespace(preview=lambda action, target: {
+                "approval": "ab" * 32, "post_id": "post-1",
+                "current_text": "now", "new_text": "next",
+            }),
+        )
+
+    def perform(self, action, target, payload):
+        self.seen.append((action, target))
+        return {"verified": True, "rows": []}
+
+    def preview(self, action, target):
+        return {"blog": "demo", "title": "item"}
+
+
+class ConversationTests(unittest.TestCase):
+    def test_discovery_checkpoint_uses_canonical_saved_source_without_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = DiscoveryStore(Path(directory) / "discovery.sqlite3")
+            store.save_page("tag:cats", [], [], 10, False, "123")
+            store.save_page("followers:followers", [], [], 0, True)
+            for target in ("cats", "tag:cats", "タグ cats"):
+                with self.subTest(target=target):
+                    result = perform("discovery.07", {"target": target}, {"discovery": store})
+                    self.assertTrue(result["verified"])
+                    self.assertTrue(result["has_checkpoint"])
+                    self.assertEqual(result["source"], "tag:cats")
+                    self.assertEqual(result["cursor"], 10)
+                    self.assertEqual(result["watermark"], "123")
+                    self.assertFalse(result["complete"])
+                    self.assertIn("未取得", result["summary"])
+            result = perform("discovery.07", {"target": "フォロワー"}, {"discovery": store})
+            self.assertTrue(result["has_checkpoint"])
+            self.assertTrue(result["complete"])
+            self.assertEqual(result["source"], "followers:followers")
+            self.assertEqual(result["stored_total"], 0)
+            result = perform("discovery.07", {"target": "unknown"}, {"discovery": store})
+            self.assertFalse(result["has_checkpoint"])
+            self.assertNotIn("cursor", result)
+            self.assertIn("ありません", result["summary"])
+
+    def test_new_arrivals_refreshes_a_saved_source_instead_of_claiming_cached_results(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DiscoveryStore(Path(folder) / "discovery.sqlite3")
+            store.save_page("tag:cats", [], [], 0, True)
+            probe = Probe()
+            result = perform("discovery.01", {"target":"cats"}, {"discovery":store,"tumblr":probe})
+            self.assertTrue(result["verified"])
+            self.assertEqual(probe.seen,[("tumblr.discover","refresh:tag:cats")])
+
+    def test_natural_language_explicit_tag_source_is_not_prefixed_twice(self):
+        probe=Probe()
+        assistant=Assistant(bridge=Bridge({"tumblr":probe}),providers=[])
+        result=assistant.turn("タグから探す\n対象: tag:cats")
+        self.assertEqual(result["state"],"completed")
+        self.assertEqual(probe.seen,[("tumblr.discover","tag:cats")])
+
+    def test_every_official_name_selects_its_own_operation(self):
+        self.assertEqual(len(FIELDS), 79)
+        self.assertEqual(set(FIELDS), {item.action_id for item in CATALOG})
+        for item in CATALOG:
+            with self.subTest(action=item.action_id):
+                self.assertEqual(find_actions(item.name), [item.action_id])
+
+    def test_every_operation_can_be_used_from_one_conversation(self):
+        owner = []
+
+        def catalog_perform(action, payload):
+            if action=="publisher.schedule_preview":
+                return {"verified":True,"text":"保存済み本文","expected_digest":"a"*64,
+                        "expected_at":1999999999 if payload["action"]=="publisher.09" else None}
+            owner.append(action)
+            return {"verified": True, "summary": action}
+
+        probe = Probe()
+        assistant = Assistant(
+            bridge=Bridge({name: probe for name in ("tumblr", "engagement", "analytics", "telegram")}),
+            providers=[], catalog_perform=catalog_perform)
+        for item in CATALOG:
+            with self.subTest(action=item.action_id):
+                owner.clear()
+                probe.seen.clear()
+                assistant.dialog = blank_dialog()
+                assistant.pending.clear()
+                result = assistant.turn(utterance(item.action_id))
+                bridged = BRIDGE_ROUTES.get(item.action_id)
+                needs_confirm = item.action_id in LOCAL_CONFIRM or (bridged and bridged[0] in CONFIRM)
+                if needs_confirm:
+                    self.assertEqual(result["state"], "confirmation_required", result["text"])
+                    self.assertNotIn(item.action_id, owner)
+                    self.assertEqual(probe.seen, [])
+                    result = assistant.turn(confirm=True, request_id=result["request_id"])
+                self.assertEqual(result["state"], "completed", result["text"])
+                if bridged:
+                    self.assertTrue(probe.seen, item.action_id)
+                    self.assertNotIn(item.action_id, owner)
+                else:
+                    self.assertEqual(owner, [item.action_id])
+                    self.assertEqual(probe.seen, [])
+
+    def test_missing_field_is_asked_then_the_next_sentence_executes(self):
+        seen = []
+
+        def catalog_perform(action, payload):
+            seen.append(payload["text"])
+            return {"verified": True, "summary": payload["text"], "published": False}
+
+        assistant = Assistant(providers=[], catalog_perform=catalog_perform)
+        asked = assistant.turn("投稿文をゼロから作る")
+        self.assertEqual(asked["state"], "guidance")
+        self.assertIn("本文", asked["text"])
+        self.assertEqual(seen, [])
+        done = assistant.turn("こんにちは")
+        self.assertEqual(done["state"], "completed")
+        self.assertIn("こんにちは", done["text"])
+        self.assertEqual(seen, ["こんにちは"])
+        self.assertFalse(done["executed"])
+
+    def test_multi_field_followup_preserves_all_owner_answers(self):
+        seen = []
+        def owner(action, payload):
+            seen.append((action, payload))
+            return {"verified": True, "summary": "保存"}
+        assistant = Assistant(providers=[], catalog_perform=owner)
+        asked = assistant.turn(BY_ID["publisher.02"].name)
+        self.assertEqual(asked["state"], "guidance")
+        done = assistant.turn("下書きID: " + "ab" * 16 + "\n本文: 新しい文\n現在の本文: 元の文")
+        if done["state"] == "confirmation_required":
+            self.assertEqual(seen, [])
+            done = assistant.turn(confirm=True, request_id=done["request_id"])
+        self.assertEqual(done["state"], "completed", done)
+        self.assertEqual(seen, [("publisher.02", {"draft_id": "ab" * 16, "text": "新しい文", "expected_text": "元の文"})])
+
+    def test_unrelated_label_is_not_used_as_current_required_field(self):
+        seen = []
+        assistant = Assistant(providers=[], catalog_perform=lambda action,payload:
+                              seen.append((action,payload)) or {"verified":True,"summary":"done"})
+        self.assertEqual(assistant.turn(BY_ID["publisher.01"].name)["state"],"guidance")
+        answer=assistant.turn("企画ID: another-campaign")
+        self.assertEqual(answer["state"],"guidance")
+        self.assertEqual(seen,[])
+        done=assistant.turn("本文: 本来の投稿文")
+        self.assertEqual(done["state"],"completed")
+        self.assertEqual(seen,[("publisher.01",{"text":"本来の投稿文"})])
+
+    def test_invalid_time_asks_again_without_losing_other_fields(self):
+        from tumblrkit.conversation import ingest, step, operation_timestamp
+        dialog = blank_dialog()
+        ingest(dialog, BY_ID["publisher.08"].name + "\n下書きID: " + "ab" * 16 + "\n予約時刻: 明日の夜")
+        decision = step(dialog)
+        self.assertEqual(decision["kind"], "ask")
+        self.assertNotIn("publish_at", dialog["fields"])
+        self.assertEqual(dialog["fields"]["draft_id"], "ab" * 16)
+        ingest(dialog, "2030年12月10日 21時00分 JST")
+        decision = step(dialog)
+        self.assertIn(decision["kind"], ("confirm", "run"))
+        self.assertEqual(decision["fields"]["publish_at"], str(operation_timestamp("2030-12-10T12:00:00Z")))
+        if decision["kind"] == "confirm":
+            self.assertIn("2030-12-10 21:00:00 JST", decision["text"])
+
+    def test_absolute_time_parser_rejects_ambiguous_invalid_dates(self):
+        from tumblrkit.conversation import operation_timestamp
+        expected = operation_timestamp("2030-12-10T12:00Z")
+        self.assertEqual(operation_timestamp("2030年12月10日 21時00分 日本時間"), expected)
+        self.assertEqual(operation_timestamp("2030-12-10T21:00+09:00"), expected)
+        self.assertEqual(operation_timestamp(str(expected)), expected)
+        for value in ("明日", "2030-12-10 21:00", "2030年2月30日 21時00分 JST", "2030-12-10T25:00Z", "2030-12-10T21:00+09:99", True, "999999999999"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "operation_time_invalid"):
+                operation_timestamp(value)
+
+    def test_labelled_body_is_data_not_an_additional_operation(self):
+        seen = []
+        def owner(action, payload):
+            seen.append((action, payload))
+            return {"verified": True, "summary": "保存"}
+        assistant = Assistant(providers=[], catalog_perform=owner)
+        body = "今すぐ投稿、投稿を削除、登録タグを巡回してフォローする"
+        command = "投稿文をゼロから作る\n本文: " + body
+        self.assertEqual(find_actions(command), ["publisher.01"])
+        result = assistant.turn(command)
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(seen, [("publisher.01", {"text": body})])
+
+    def test_labelled_field_cannot_trigger_patrol(self):
+        from tumblrkit.conversation import registered_patrol
+        self.assertIsNone(registered_patrol("本文: 登録タグを巡回してフォローする"))
+        self.assertEqual(registered_patrol("登録タグを巡回してフォローする"), {"follow": True})
+
+    def test_multiple_operations_keep_their_own_fields(self):
+        seen = []
+        assistant = Assistant(providers=[], catalog_perform=lambda action,payload:
+                              seen.append((action,payload)) or {"verified":True,"summary":"done"})
+        command = (BY_ID["publisher.01"].name + "\n本文: 最初の投稿\n"
+                   + BY_ID["publisher.01"].name + "\n本文: 次の投稿と" + BY_ID["campaign.04"].name)
+        self.assertEqual(find_actions(command),["publisher.01","publisher.01"])
+        result=assistant.turn(command,session_id="owner")
+        self.assertEqual(result["state"],"completed",result)
+        self.assertEqual(seen,[("publisher.01",{"text":"最初の投稿"}),
+                               ("publisher.01",{"text":"次の投稿と"+BY_ID["campaign.04"].name})])
+
+    def test_queued_fields_survive_confirmation(self):
+        seen = []
+        assistant = Assistant(providers=[], catalog_perform=lambda action,payload:
+                              seen.append((action,payload)) or {"verified":True,"summary":"done"})
+        command=(BY_ID["campaign.06"].name+"\n企画ID: first\n締切: 2000000000\n"
+                 + BY_ID["publisher.01"].name+"\n本文: 後続の投稿")
+        first=assistant.turn(command,session_id="owner")
+        self.assertEqual(first["state"],"confirmation_required",first)
+        self.assertEqual(seen,[])
+        done=assistant.turn(confirm=True,request_id=first["request_id"],session_id="owner")
+        self.assertEqual(done["state"],"completed",done)
+        self.assertEqual(seen,[("campaign.06",{"campaign_id":"first","deadline":"2000000000"}),
+                               ("publisher.01",{"text":"後続の投稿"})])
+
+    def test_bounded_batch_preserves_remaining_operation(self):
+        seen=[]
+        assistant=Assistant(providers=[],catalog_perform=lambda action,payload:
+                            seen.append(action) or {"verified":True,"summary":"done"})
+        result=assistant.turn("。".join([BY_ID["analytics.10"].name]*9),session_id="owner")
+        self.assertEqual(result["state"],"input_required",result)
+        self.assertEqual(len(seen),8)
+        done=assistant.turn("続ける",session_id="owner",request_id=result["request_id"])
+        self.assertEqual(done["state"],"completed",done)
+        self.assertEqual(seen,["analytics.10"]*9)
+
+    def test_two_named_operations_run_in_one_reply(self):
+        owner = []
+
+        def catalog_perform(action, payload):
+            owner.append(action)
+            return {"verified": True, "summary": "流入を確認しました。"}
+
+        probe = Probe()
+        assistant = Assistant(
+            bridge=Bridge({"analytics": probe}), providers=[], catalog_perform=catalog_perform)
+        result = assistant.turn("今日の集計。未分類流入を見る")
+        self.assertEqual(result["state"], "completed")
+        self.assertIn("analytics.get_summary", [action for action, _ in probe.seen])
+        self.assertEqual(probe.seen[0][1], "today")
+        self.assertEqual(owner, ["analytics.10"])
+        self.assertIn("流入を確認しました", result["text"])
+
+    def test_plain_patrol_request_asks_what_to_scan_then_runs_it(self):
+        probe = Probe()
+        assistant = Assistant(bridge=Bridge({"tumblr": probe}), providers=[])
+        asked = assistant.turn("巡回をしろ", goals=["巡回"])
+        self.assertEqual(asked["state"], "guidance")
+        self.assertIn("フォロワー", asked["text"])
+        self.assertIn("新着", asked["text"])
+        self.assertNotIn("操作名", asked["text"])
+        self.assertEqual(probe.seen, [])
+        done = assistant.turn("フォロワー")
+        self.assertEqual(done["state"], "completed")
+        self.assertEqual(probe.seen, [("tumblr.discover", "followers")])
+        self.assertTrue(done["executed"])
+
+    def test_summary_request_runs_today_without_an_official_name(self):
+        probe = Probe()
+        assistant = Assistant(bridge=Bridge({"analytics": probe}), providers=[])
+        result = assistant.turn("集計して", goals=["集計"])
+        self.assertEqual(result["state"], "completed")
+        self.assertEqual(probe.seen, [("analytics.get_summary", "today")])
+
+    def test_new_posts_request_asks_for_a_tag_then_scans_it(self):
+        probe = Probe()
+
+        def catalog_perform(action, payload):
+            return perform(action, payload, {"tumblr": probe})
+
+        assistant = Assistant(bridge=Bridge({"tumblr": probe}), providers=[],
+                              catalog_perform=catalog_perform)
+        asked = assistant.turn("巡回をしろ")
+        self.assertIn("新着", asked["text"])
+        narrowed = assistant.turn("新着")
+        self.assertIn("タグ", narrowed["text"])
+        self.assertEqual(probe.seen, [])
+        done = assistant.turn("cats")
+        self.assertEqual(done["state"], "completed")
+        self.assertEqual(probe.seen, [("tumblr.discover", "tag:cats")])
+
+    def test_registered_hashtag_patrol_checks_the_store_before_any_follow(self):
+        def catalog_perform(action, payload):
+            self.assertEqual(action, "discovery.registered_tags")
+            return {"verified": True, "tags": [], "summary": "なし"}
+
+        assistant = Assistant(providers=[], catalog_perform=catalog_perform)
+        result = assistant.turn("登録されている#を巡回してフォロしてこい", goals=["巡回", "メディア"])
+        self.assertFalse(result["executed"])
+        self.assertIn("0件", result["text"])
+        self.assertNotIn("操作名", result["text"])
+        self.assertIn("タグ", result["text"])
+
+    def test_registered_hashtag_patrol_continues_across_authenticated_turns(self):
+        probe = Probe()
+
+        def catalog_perform(action, payload):
+            if action == "discovery.registered_tags":
+                return {"verified": True, "tags": [], "summary": "なし"}
+            return perform(action, payload, {"tumblr": probe})
+
+        assistant = Assistant(bridge=Bridge({"tumblr": probe}), providers=[],
+                              catalog_perform=catalog_perform)
+        first = assistant.turn(
+            "登録されている#を巡回してフォロしてこい", goals=["巡回", "メディア"],
+            session_id="owner-a")
+        self.assertEqual(first["state"], "input_required")
+        self.assertIn("0件", first["text"])
+        self.assertNotIn("操作名", first["text"])
+        self.assertTrue(first.get("request_id"))
+        self.assertEqual(probe.seen, [])
+        second = assistant.turn(
+            "cats", goals=["巡回", "メディア"], session_id="owner-a",
+            request_id=first["request_id"])
+        self.assertEqual(probe.seen, [("tumblr.discover", "tag:cats")])
+        self.assertIn("フォロー", second["text"])
+        self.assertNotIn(("engagement.follow", "demo"), probe.seen)
+
+    def test_registered_hashtag_with_a_saved_tag_scans_then_asks_before_follow(self):
+        probe = Probe()
+
+        def catalog_perform(action, payload):
+            if action == "discovery.registered_tags":
+                return {"verified": True, "tags": ["cats"], "summary": "登録済みタグ: cats。"}
+            raise AssertionError(action)
+
+        def perform(self, action, target, payload):
+            self.seen.append((action, target))
+            return {"verified": True, "fresh_blogs":["demo"], "rows": [{
+                "blog": "demo", "title": "demo", "type": "blog", "date": "",
+                "thumbnail_url": "", "url": "https://demo.tumblr.com",
+            }]}
+
+        probe.perform = perform.__get__(probe, Probe)
+        assistant = Assistant(
+            bridge=Bridge({"tumblr": probe, "engagement": probe}),
+            providers=[], catalog_perform=catalog_perform)
+        result = assistant.turn("登録されている#を巡回してフォロしてこい")
+        self.assertEqual(probe.seen, [("tumblr.discover", "refresh:tag:cats")])
+        self.assertEqual(result["state"], "confirmation_required")
+        self.assertIn("フォロー", result["text"])
+        self.assertFalse(result["executed"])
+
+    def test_registered_patrol_continues_all_tags_and_reports_individual_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store=DiscoveryStore(Path(folder)/"discovery.sqlite3")
+            tags=["tag"+str(i) for i in range(12)]
+            for tag in tags:
+                store.save_page("tag:"+tag,[],[],0,True)
+            self.assertEqual(set(store.registered_tags()),set(tags))
+            probe=Probe()
+            def scan(action,target,payload):
+                probe.seen.append((action,target))
+                if target=="refresh:tag:tag1":
+                    raise ValueError("discovery_page_post_unverified")
+                return {"verified":True,"rows":[],"fresh_blogs":[]}
+            probe.perform=scan
+            assistant=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+                catalog_perform=lambda action,payload:perform(action,payload,{"discovery":store}))
+            result=assistant.turn("登録タグを巡回して",session_id="owner")
+            self.assertEqual(result["state"],"input_required")
+            self.assertEqual(len(probe.seen),5)
+            self.assertTrue(result["continue_patrol"])
+            while result["state"]=="input_required":
+                result=assistant.turn("続ける",session_id="owner",request_id=result["request_id"])
+            self.assertEqual(result["state"],"failed")
+            self.assertIn("取得確認 11件、失敗 1件、未巡回 0件",result["text"])
+            self.assertEqual(len(probe.seen),12)
+            self.assertEqual(set(target for _,target in probe.seen),{"refresh:tag:"+tag for tag in tags})
+
+    def test_registered_patrol_budget_preflight_preserves_unprocessed_tag(self):
+        probe=Probe()
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            raise ValueError("tumblr_budget_exhausted")
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["a","b","c"]})
+        result=assistant.turn("登録タグを巡回して",session_id="owner")
+        self.assertEqual(len(probe.seen),1)
+        self.assertIn("失敗 0件、未巡回 3件",result["text"])
+        self.assertFalse(result["continue_patrol"])
+
+    def test_selected_discovery_error_reports_only_known_code(self):
+        probe=Probe()
+        def scan(action,target,payload):
+            raise ValueError("discovery_page_post_unverified")
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe}),providers=[])
+        result=assistant.turn(selected_action="tumblr.discover",selected_target="blog:demo")
+        self.assertEqual(result["error_code"],"discovery_page_post_unverified")
+        self.assertFalse(result["executed"])
+        def unknown(action,target,payload):
+            raise ValueError("secret remote text")
+        probe.perform=unknown
+        result=assistant.turn(selected_action="tumblr.discover",selected_target="blog:demo")
+        self.assertNotIn("error_code",result)
+        self.assertNotIn("secret remote text",result["text"])
+
+    def test_registered_patrol_rate_limit_stops_current_batch(self):
+        probe=Probe()
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            raise ValueError("tumblr_rate_limited")
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["a","b","c"]})
+        result=assistant.turn("登録タグを巡回して",session_id="owner")
+        self.assertEqual(result["state"],"input_required")
+        self.assertEqual(len(probe.seen),1)
+        self.assertIn("未巡回 2件",result["text"])
+        self.assertFalse(result["continue_patrol"])
+
+    def test_delete_by_its_official_name_asks_instead_of_refusing(self):
+        result = Assistant(providers=[]).turn("投稿を削除")
+        self.assertEqual(result["state"], "guidance")
+        self.assertIn("対象", result["text"])
+        refused = Assistant(providers=[]).turn("ブログを削除して")
+        self.assertEqual(refused["state"], "refused_unlisted")
+
+    def test_local_handlers_cover_every_non_bridge_operation(self):
+        local = {item.action_id for item in CATALOG if item.action_id not in BRIDGE_ROUTES}
+        self.assertEqual(set(HANDLERS), local)
+        self.assertEqual(len(local), 65)
+        for action in sorted(local):
+            with self.subTest(action=action):
+                with self.assertRaises(ValueError):
+                    perform(action, {}, {})
+
+    def test_ai_composition_saves_generated_body_not_instruction(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DraftStore(Path(folder) / "drafts.sqlite3")
+            provider = ScriptedProvider("openrouter", {"action": "publisher.01",
+                "fields": {"text": "猫の写真をお届けします。"}}, paid=False)
+            assistant = Assistant(providers=[provider], catalog_perform=lambda action, payload:
+                                  perform(action, payload, {"drafts": store}))
+            result = assistant.turn("猫の写真を紹介する投稿文を書いて", goals=["投稿"])
+            self.assertEqual(result["state"], "completed")
+            self.assertFalse(result["executed"])
+            self.assertEqual(store.list()[0]["text"], "猫の写真をお届けします。")
+            self.assertIn("文章生成だけ", provider.prompts[0])
+
+    def test_ai_composition_questions_keep_brief_without_saving_it(self):
+        seen = []
+        provider = ScriptedProvider("openrouter", {"action": "publisher.01",
+            "question": "どんな写真ですか？"}, paid=False)
+        assistant = Assistant(providers=[provider], catalog_perform=lambda action, payload:
+                              seen.append(payload) or {"verified": True, "summary": payload["text"]})
+        first = assistant.turn("投稿文を書いて", session_id="owner")
+        self.assertEqual(first["state"], "input_required")
+        self.assertEqual(seen, [])
+        provider.payload = {"action": "publisher.01", "fields": {"text": "猫の写真です。"}}
+        done = assistant.turn("猫です", request_id=first["request_id"], session_id="owner")
+        self.assertEqual(done["state"], "completed")
+        self.assertEqual(seen, [{"text": "猫の写真です。"}])
+        self.assertIn("投稿文を書いて", provider.prompts[-1])
+        self.assertIn("猫です", provider.prompts[-1])
+
+    def test_ai_composition_without_provider_does_not_save_instruction(self):
+        seen = []
+        assistant = Assistant(providers=[], catalog_perform=lambda action, payload: seen.append(payload))
+        result = assistant.turn("猫の投稿文を書いて")
+        self.assertEqual(result["state"], "not_connected")
+        self.assertEqual(seen, [])
+
+    def test_media_save_requires_confirmed_completed_file_and_handles_cache(self):
+        ident = "a" * 32
+        checked = []
+        options = []
+        def save(*args, **kwargs):
+            options.append(kwargs)
+            suffix = ".png" if kwargs.get("expected_kind") == "image" else ".mp4"
+            return {"verified": True, "job": {"id": ident, "state": "completed", "output_name": ident + suffix}}
+        media = SimpleNamespace(save=save, file=lambda value: checked.append(value))
+        payload = {"candidate_id": "alpha:100", "media_index": 0, "rights": "承諾"}
+        result = perform("media.02", payload, {"media": media})
+        self.assertEqual(result["view"]["id"], ident)
+        self.assertEqual(checked, [ident])
+        self.assertEqual(options[-1], {"rights_confirmed": True, "expected_kind": "video"})
+        result = perform("media.03", payload, {"media": media})
+        self.assertEqual(options[-1], {"rights_confirmed": True, "expected_kind": "image"})
+        self.assertTrue(result["view"]["output_name"].endswith(".png"))
+        result = perform("media.05", payload, {"media": media})
+        self.assertEqual(options[-1], {"rights_confirmed": True, "retry_only": True})
+        self.assertEqual(checked, [ident, ident, ident])
+        media.save = lambda *args, **kwargs: {"verified": False, "state": "completed", "job_id": ident}
+        with self.assertRaises(ValueError):
+            perform("media.02", payload, {"media": media})
+        self.assertEqual(checked, [ident, ident, ident])
+
+    def test_conversation_compare_preserves_values_and_multiple_views(self):
+        metrics = {"verified": True, "current": {"new_candidates": 7, "verified_engagements": 2},
+                   "previous": {"new_candidates": 3, "verified_engagements": 1},
+                   "not_measured": ["表示回数"]}
+        result = perform("analytics.04", {"period": "week"},
+                         {"analytics": SimpleNamespace(compare=lambda period: metrics)})
+        self.assertEqual([row["value"] for row in result["view"]["rows"]], [7, 2, 3, 1])
+        self.assertIn("表示回数", result["summary"])
+        assistant = Assistant(providers=[], catalog_perform=lambda action, payload: result)
+        turn = assistant.turn(BY_ID["analytics.04"].name + "\n期間: week")
+        self.assertEqual(turn["views"][0]["rows"], result["view"]["rows"])
+
+    def test_campaign_reports_use_the_existing_gate_and_ledger(self):
+        from tumblrkit.core import connect
+        from tumblrkit.campaign_runtime import CampaignContest
+        from contextlib import closing
+        import time
+        with tempfile.TemporaryDirectory() as folder, closing(connect(str(Path(folder) / "core.sqlite3"))) as db:
+            contest = CampaignContest(db, eligibility=lambda *_: True)
+            contest.create("launch", "賞品", deadline=int(time.time())+600, winners=1,
+                           claim_seconds=60, gate_topic_id="100")
+            contest.enter("launch", "123")
+            calls = []
+            telegram = SimpleNamespace(perform=lambda action, target, payload:
+                                       calls.append((action, target)) or {"verified": True})
+            services = {"campaign_db": db, "telegram": telegram}
+            result = perform("campaign.04", {"campaign_id": "launch"}, services)
+            self.assertEqual(result["view"]["rows"][0]["name"], "123")
+            result = perform("campaign.05", {"campaign_id": "launch"}, services)
+            self.assertEqual(result["view"]["rows"][0]["status"], "verified")
+            self.assertEqual(calls, [("telegram.check_membership", "100:123")])
+            self.assertEqual(contest.entries("launch")[0]["applicant_id"], "123")
+            with self.assertRaises(ValueError):
+                perform("campaign.04", {"campaign_id": "unknown"}, services)
+
+    def test_conversation_preview_keeps_entire_saved_text_and_authoring(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DraftStore(Path(folder) / "drafts.sqlite3")
+            body = "本文" * 990 + "末尾確認"
+            saved = store.save(body)
+            ident = saved["id"]
+            store.set_meta(ident, body, {"attachment_ids": ["image-1"],
+                                        "media_job_ids": ["video-2"], "tags": ["猫", "写真"]})
+            assistant = Assistant(providers=[], catalog_perform=lambda action, payload:
+                                  perform(action, payload, {"drafts": store}))
+            result = assistant.turn(BY_ID["publisher.06"].name + "\n下書きID: " + ident)
+            self.assertEqual(result["state"], "completed")
+            self.assertIn(body, result["text"])
+            self.assertIn("画像添付: image-1", result["text"])
+            self.assertIn("動画添付: video-2", result["text"])
+            self.assertIn("タグ: 猫、写真", result["text"])
+            self.assertEqual(result["view"]["kind"], "draft_preview")
+            self.assertEqual(result["view"]["attachment_ids"], ["image-1"])
+            self.assertEqual(result["view"]["media_job_ids"], ["video-2"])
+            self.assertFalse(result["executed"])
+            self.assertEqual(store.get(ident)["text"], body)
+
+    def test_tag_suggestions_visible_in_both_assistant_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DraftStore(Path(folder) / "drafts.sqlite3")
+            discovery = SimpleNamespace(suggest_tags=lambda text: ["art", "night"])
+            services = {"drafts": store, "discovery": discovery}
+            draft = store.save("art night")["id"]
+            assistant = Assistant(providers=[], catalog_perform=lambda action, payload: perform(action, payload, services))
+            first = assistant.turn(catalog_action="publisher.05", catalog_payload={"draft_id": draft})
+            self.assertEqual(first["state"], "completed")
+            self.assertEqual(first["catalog_result"]["suggestions"], ["art", "night"])
+            self.assertIn("タグ候補: art、night", first["text"])
+            second = assistant.turn(BY_ID["publisher.05"].name + "\n下書きID: " + draft + "\n適用タグ: art")
+            if second["state"] == "confirmation_required":
+                second = assistant.turn(confirm=True, request_id=second["request_id"])
+            self.assertEqual(second["state"], "completed")
+            self.assertIn("今回適用したタグ: art", second["text"])
+            self.assertEqual(store.preview(draft)["tags"], ["art"])
+            self.assertFalse(second["executed"])
+
+    def test_reused_draft_id_is_visible_for_next_conversation_operation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DraftStore(Path(folder) / "drafts.sqlite3")
+            first = perform("publisher.01", {"text": "再利用する文"}, {"drafts": store})
+            copied = perform("publisher.03", {"draft_id": first["draft_id"]}, {"drafts": store})
+            self.assertEqual(copied["draft_id"], copied["id"])
+            self.assertNotEqual(copied["draft_id"], first["draft_id"])
+            self.assertIn("下書きID: " + copied["draft_id"], copied["summary"])
+            preview = perform("publisher.06", {"draft_id": copied["draft_id"]}, {"drafts": store})
+            self.assertEqual(preview["draft_id"], copied["draft_id"])
+            self.assertFalse(preview["published"])
+
+    def test_new_draft_text_is_saved_by_the_existing_store(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = DraftStore(Path(folder) / "drafts.sqlite3")
+            result = perform("publisher.01", {"text": "保存する文"}, {"drafts": store})
+            self.assertTrue(result["verified"])
+            self.assertFalse(result["published"])
+            self.assertIn("保存する文", store.preview(result["draft_id"])["text"])
+            self.assertIn("下書きID", result["summary"])
+
+
+if __name__ == "__main__":
+    unittest.main()
