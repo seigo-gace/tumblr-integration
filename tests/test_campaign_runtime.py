@@ -292,6 +292,25 @@ class CampaignRuntimeTests(unittest.TestCase):
                 "launch",draw.winners[0],ticket["claim_ticket"])
         self.assertEqual([r["state"] for r in self.owner.outcomes("launch")].count("claimed"),1)
 
+    def test_closed_contest_rejects_claim_ticket_and_pending_winner_notice(self):
+        self.owner.enter("launch","alice")
+        self.now=1100
+        winner=self.owner.draw("launch").winners[0]
+        ticket=self.owner.issue_claim_ticket("launch",winner)
+        event=self.owner.pending_notifications("launch")[0]["event_id"]
+        self.assertEqual(self.owner.close("launch"),"closed")
+        for method,args in ((self.owner.claim,("launch",winner)),
+                            (self.owner.issue_claim_ticket,("launch",winner)),
+                            (self.owner.redeem_claim_ticket,("launch",winner,ticket["claim_ticket"]))):
+            with self.assertRaisesRegex(ValueError,"campaign_claim_not_available"):
+                method(*args)
+        class NeverSend:
+            def publish(self,*args):raise AssertionError("must not send")
+        with self.assertRaisesRegex(ValueError,"campaign_notification_not_pending"):
+            self.owner.dispatch_notification(event,NeverSend())
+        self.assertEqual(self.owner.entries("launch")[0]["status"],"winner")
+        self.assertEqual(self.owner.notification_history("launch")[0]["state"],"pending")
+
     def test_expired_claim_ticket_never_converts_to_claimed(self):
         self.owner.enter("launch","alice")
         self.now=1100

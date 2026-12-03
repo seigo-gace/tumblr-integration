@@ -524,15 +524,17 @@ class CampaignContest:
         self._ident(applicant_id)
         now=int(self.clock())
         with self.db:
+            if not self.db.in_transaction:self.db.execute("BEGIN IMMEDIATE")
             row=self.db.execute(
-                "SELECT status,claim_deadline FROM campaign_entries "
-                "WHERE campaign_id=? AND applicant_id=?",
+                "SELECT e.status,e.claim_deadline,c.state FROM campaign_entries e "
+                "JOIN campaign_contests c ON c.campaign_id=e.campaign_id "
+                "WHERE e.campaign_id=? AND e.applicant_id=?",
                 (campaign_id,applicant_id)).fetchone()
             if not row:
                 raise ValueError("campaign_entry_missing")
             if row[0]=="claimed":
                 return "already_claimed"
-            if row[0]!="winner" or row[1] is None or now >= row[1]:
+            if row[0]!="winner" or row[1] is None or now >= row[1] or row[2]!="drawn":
                 raise ValueError("campaign_claim_not_available")
             self.db.execute(
                 "UPDATE campaign_entries SET status='claimed' "
@@ -547,11 +549,13 @@ class CampaignContest:
         self._ident(applicant_id)
         now=int(self.clock())
         with self.db:
+            if not self.db.in_transaction:self.db.execute("BEGIN IMMEDIATE")
             row=self.db.execute(
-                "SELECT status,claim_deadline FROM campaign_entries "
-                "WHERE campaign_id=? AND applicant_id=?",
+                "SELECT e.status,e.claim_deadline,c.state FROM campaign_entries e "
+                "JOIN campaign_contests c ON c.campaign_id=e.campaign_id "
+                "WHERE e.campaign_id=? AND e.applicant_id=?",
                 (campaign_id,applicant_id)).fetchone()
-            if not row or row[0]!="winner" or row[1] is None or now>=row[1]:
+            if not row or row[0]!="winner" or row[1] is None or now>=row[1] or row[2]!="drawn":
                 raise ValueError("campaign_claim_not_available")
             present=self.db.execute(
                 "SELECT 1 FROM campaign_claim_tickets "
@@ -577,17 +581,19 @@ class CampaignContest:
         now=int(self.clock())
         digest=hashlib.sha256(ticket.encode("ascii")).hexdigest()
         with self.db:
+            if not self.db.in_transaction:self.db.execute("BEGIN IMMEDIATE")
             row=self.db.execute(
-                "SELECT t.ticket_digest,t.expires_at,t.redeemed_at,e.status "
+                "SELECT t.ticket_digest,t.expires_at,t.redeemed_at,e.status,c.state "
                 "FROM campaign_claim_tickets t JOIN campaign_entries e "
                 "ON e.campaign_id=t.campaign_id AND e.applicant_id=t.applicant_id "
+                "JOIN campaign_contests c ON c.campaign_id=e.campaign_id "
                 "WHERE t.campaign_id=? AND t.applicant_id=?",
                 (campaign_id,applicant_id)).fetchone()
             if not row or not hmac.compare_digest(row[0],digest):
                 raise ValueError("campaign_claim_ticket_invalid")
             if row[2] is not None:
                 raise ValueError("campaign_claim_ticket_consumed")
-            if now>=row[1] or row[3]!="winner":
+            if now>=row[1] or row[3]!="winner" or row[4]!="drawn":
                 raise ValueError("campaign_claim_not_available")
             changed=self.db.execute(
                 "UPDATE campaign_entries SET status='claimed' "
@@ -814,11 +820,15 @@ class CampaignContest:
             raise ValueError("campaign_messenger_not_connected")
         now=int(self.clock())
         with self.db:
+            if not self.db.in_transaction:self.db.execute("BEGIN IMMEDIATE")
             selected=self.db.execute(
                 "SELECT o.campaign_id,o.applicant_id,o.state "
-                "FROM campaign_notifications n JOIN campaign_outcomes o "
-                "ON o.event_id=n.event_id WHERE n.event_id=? AND n.state='pending'",
-                (event_id,)).fetchone()
+                "FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id "
+                "JOIN campaign_entries e ON e.campaign_id=o.campaign_id AND e.applicant_id=o.applicant_id "
+                "JOIN campaign_contests c ON c.campaign_id=o.campaign_id "
+                "WHERE n.event_id=? AND n.state='pending' AND "
+                "(o.state!='winner' OR (c.state='drawn' AND e.status='winner' AND e.claim_deadline>?))",
+                (event_id,now)).fetchone()
             if not selected:
                 raise ValueError("campaign_notification_not_pending")
             changed=self.db.execute(

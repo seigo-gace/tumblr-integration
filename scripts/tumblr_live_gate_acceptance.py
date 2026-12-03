@@ -103,7 +103,25 @@ def run(gate_root, gate_topic, referrer_id=None):
                 result=contest.draw(campaign)
                 assert list(result.winners)==[user] and result.participants==1
                 event=contest.pending_notifications(campaign)[0]["event_id"]
-                notice=deliver_notice(db,bridge,campaign,event)
+                # The real notification owner issues the one-time capability.
+                # Retain it only in this test process for isolated ledger proof;
+                # never issue a second ticket or print the capability.
+                from urllib.parse import urlsplit,parse_qs
+                issued=[]
+                send=bridge.winner_dm
+                def capture_test_ticket(destination,recipient,operation,text):
+                    if (destination,recipient,operation)!=(topic,user,event):
+                        raise ValueError("TEST_NOTICE_BINDING_INVALID")
+                    url=text.split("受取フォーム：",1)[1]
+                    ticket=parse_qs(urlsplit(url).query).get("ticket",[])
+                    if len(ticket)!=1:raise ValueError("TEST_CLAIM_LINK_INVALID")
+                    issued.append(ticket[0])
+                    return send(destination,recipient,operation,text)
+                bridge.winner_dm=capture_test_ticket
+                try:
+                    notice=deliver_notice(db,bridge,campaign,event)
+                finally:
+                    bridge.winner_dm=send
                 assert notice["verified"] is True
                 message=notice["message_ref"]
                 assert isinstance(message,str) and re.fullmatch(r"[1-9][0-9]{0,9}",message)
@@ -115,8 +133,8 @@ def run(gate_root, gate_topic, referrer_id=None):
                 repeat=deliver_notice(db,bridge,campaign,event)
                 assert repeat["verified"] is True and repeat["message_ref"]==message
                 assert contest.notification_history(campaign)[0]["state"]=="verified"
-                ticket=contest.issue_claim_ticket(campaign,user)
-                assert contest.redeem_claim_ticket(campaign,user,ticket["claim_ticket"])["status"]=="claimed"
+                assert len(issued)==1
+                assert contest.redeem_claim_ticket(campaign,user,issued.pop())["status"]=="claimed"
                 print("ISOLATED_CLAIM_LEDGER=PASS; CLAIMANT_SIDE_FORM=NOT_VERIFIED",flush=True)
                 print("BOUNDED_EXISTING_MEMBER_GATE_AND_DM=PASS",flush=True)
             finally:

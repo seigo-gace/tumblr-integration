@@ -101,6 +101,44 @@ def main():
                     expect(viewer).to_contain_text("2 / 2")
                     expect(viewer.locator("img")).to_have_attribute("src","https://64.media.tumblr.com/fixture-second.png")
                     print("CHROMIUM_LIBRARY_RESUME=PASS",flush=True)
+                    # Real browser -> owner HTTP -> existing MediaSave/SQLite.
+                    # Network bytes are an isolated image fixture, not Tumblr evidence.
+                    from tumblrkit.media_save import MediaError
+                    class FixtureImage:
+                        def __init__(self):self.calls=[];self.fail=True
+                        def probe(self,url):
+                            assert url in fixture_media
+                            self.calls.append(("HEAD",url))
+                            return len(pixel)
+                        def fetch(self,url,path,size):
+                            assert size==len(pixel)
+                            self.calls.append(("GET",url))
+                            if self.fail:raise MediaError("MEDIA_SIZE_CHANGED")
+                            path.write_bytes(pixel)
+                            return size
+                    downloader=FixtureImage()
+                    server.httpd.media_save.image_downloader=downloader
+                    page.once("dialog",lambda d:d.dismiss())
+                    viewer.get_by_role("button",name="画像保存",exact=True).click()
+                    assert downloader.calls==[]
+                    page.once("dialog",lambda d:d.accept())
+                    with page.expect_response(lambda res:res.url==base+"/media/save") as failed:
+                        viewer.get_by_role("button",name="画像保存",exact=True).click()
+                    assert failed.value.status==422
+                    job=server.httpd.media_save.list()["jobs"][0]
+                    assert job["state"]=="failed" and job["media_index"]==1
+                    downloader.fail=False
+                    viewer.get_by_role("button",name="メディア保存履歴",exact=True).click()
+                    retry=page.get_by_role("button",name="保存失敗を再試行",exact=True)
+                    expect(retry).to_be_visible()
+                    page.once("dialog",lambda d:d.accept())
+                    with page.expect_response(lambda res:res.url==base+"/media/save") as retried:
+                        retry.click()
+                    assert retried.value.status==200 and retried.value.json()["job_id"]==job["id"]
+                    assert retried.value.request.post_data_json["retry_job_id"]==job["id"]
+                    assert server.httpd.media_save.list()["total"]==1
+                    assert server.httpd.media_save.file(job["id"]).read_bytes()==pixel
+                    print("CHROMIUM_MEDIA_HISTORY_EXACT_RETRY=PASS",flush=True)
                     page.locator('[data-goal="投稿"]').click()
                     expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","true")
                     page.locator("#clear-goals").click()
