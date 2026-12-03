@@ -163,6 +163,29 @@ def _detail():
     return ""
 
 
+GROQ_LIST_URL = "https://api.groq.com/openai/v1/models"
+# Only documented fixed codes may leave this diagnostic. Never log raw messages,
+# headers, request IDs, account details, or arbitrary provider-controlled strings.
+GROQ_ERROR_CODES = {
+    "model_permission_blocked_org", "model_permission_blocked_project",
+    "model_terms_required", "model_not_found", "model_decommissioned",
+    "invalid_api_key", "blocked_api_access", "rate_limit_exceeded",
+    "organization_restricted", "project_restricted",
+}
+
+
+def groq_error_class(payload):
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if not isinstance(error, dict):
+        return "NO_STRUCTURED_ERROR"
+    code = error.get("code")
+    if isinstance(code, str) and code in GROQ_ERROR_CODES:
+        return code
+    if error.get("type") == "permissions_error":
+        return "PERMISSIONS_ERROR"
+    return "UNCLASSIFIED_STRUCTURED_ERROR"
+
+
 def metadata_get(url, headers):
     """Fixed-origin, read-only model information; no inference or quota reset."""
     from urllib.error import HTTPError, URLError
@@ -170,7 +193,7 @@ def metadata_get(url, headers):
     class NoRedirect(HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, hdrs, newurl):
             return None
-    if url not in (GEMINI_MODEL_URL, GROQ_MODEL_URL):
+    if url not in (GEMINI_MODEL_URL, GROQ_MODEL_URL, GROQ_LIST_URL):
         raise ValueError("metadata_origin_invalid")
     request = Request(url, headers={"Accept": "application/json", **headers}, method="GET")
     try:
@@ -180,7 +203,14 @@ def metadata_get(url, headers):
                 return response.status, {}
             return response.status, json.loads(raw.decode("utf-8"))
     except HTTPError as exc:
-        return exc.code, {}
+        # Keep only a fixed classification, even if a server reflects a secret.
+        with exc:
+            try:
+                raw = exc.read(1024 * 1024 + 1)
+                payload = json.loads(raw.decode("utf-8")) if len(raw) <= 1024 * 1024 else {}
+            except (ValueError, OSError):
+                payload = {}
+        return exc.code, {"diagnostic": groq_error_class(payload)}
     except (URLError, OSError, ValueError):
         return 0, {}
 
@@ -224,7 +254,49 @@ def metadata_run(env, get=metadata_get):
     return 0 if ok else 1
 
 
+def groq_diagnose(env, get=metadata_get):
+    key = env.get("TUMBLR_GROQ_API_KEY")
+    if not key:
+        print("GROQ_DIAGNOSTIC=KEY_NOT_SUPPLIED")
+        return 1
+    headers = {"Authorization": "Bearer " + key}
+    def inspect(label, url):
+        try:
+            status, data = get(url, headers)
+            data = data if isinstance(data, dict) else {}
+        except Exception:
+            status, data = 0, {}
+        if type(status) is not int or not 100 <= status <= 599:
+            status = 0
+        if status != 200:
+            detail = data.get("diagnostic")
+            if not isinstance(detail, str) or detail not in GROQ_ERROR_CODES | {
+                    "NO_STRUCTURED_ERROR", "PERMISSIONS_ERROR", "UNCLASSIFIED_STRUCTURED_ERROR"}:
+                detail = groq_error_class(data)
+            print(f"GROQ_{label} http={status} detail={detail}")
+        return status, data
+    status, data = inspect("CATALOG", GROQ_LIST_URL)
+    if status != 200:
+        print("GROQ_DIAGNOSTIC=CATALOG_DENIED_OR_UNAVAILABLE")
+        print("GENERATION_CALLS=ZERO")
+        return 1
+    models = data.get("data")
+    if not isinstance(models, list):
+        print("GROQ_DIAGNOSTIC=CATALOG_INVALID")
+        return 1
+    present = any(isinstance(m, dict) and m.get("id") == GROQ_MODEL and
+                  m.get("active", True) is True for m in models)
+    print("GROQ_CATALOG http=200 selected_model_present=" + str(present))
+    status, data = inspect("MODEL", GROQ_MODEL_URL)
+    ok = status == 200 and data.get("id") == GROQ_MODEL and data.get("active", True) is True
+    print("GROQ_DIAGNOSTIC=" + ("MODEL_METADATA_AVAILABLE" if ok else "MODEL_DENIED_OR_UNAVAILABLE"))
+    print("GENERATION_CALLS=ZERO")
+    return 0 if ok else 1
+
+
 def main():
+    if sys.argv[1:] == ["--groq-diagnose"]:
+        return groq_diagnose(os.environ)
     if sys.argv[1:] == ["--metadata"]:
         return metadata_run(os.environ)
     if sys.argv[1:]:

@@ -188,6 +188,38 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(response["state"], expected)
             self.assertEqual(fallback.prompts, [])
 
+    def test_groq_diagnostic_distinguishes_catalog_and_model_permissions(self):
+        from scripts.tumblr_ai_probe import groq_diagnose, GROQ_LIST_URL
+        from tumblrkit.assistant import GROQ_MODEL_URL
+        seen = []
+        def get(url, headers):
+            seen.append(url)
+            if url == GROQ_LIST_URL:
+                return 200, {"data": [{"id": "openai/gpt-oss-20b", "active": True}]}
+            return 403, {"error": {"code": "model_permission_blocked_project",
+                                  "message": "secret-fixture"}}
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            self.assertEqual(groq_diagnose(self.env(), get), 1)
+        self.assertEqual(seen, [GROQ_LIST_URL, GROQ_MODEL_URL])
+        self.assertIn("selected_model_present=True", buffer.getvalue())
+        self.assertIn("model_permission_blocked_project", buffer.getvalue())
+        self.assertNotIn("secret-fixture", buffer.getvalue())
+
+    def test_groq_diagnostic_stops_on_catalog_denial(self):
+        from scripts.tumblr_ai_probe import groq_diagnose, GROQ_LIST_URL
+        seen = []
+        def get(url, headers):
+            seen.append(url)
+            return 403, {"error": {"code": "arbitrary-secret-value"}}
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            self.assertEqual(groq_diagnose(self.env(), get), 1)
+        self.assertEqual(seen, [GROQ_LIST_URL])
+        self.assertIn("UNCLASSIFIED_STRUCTURED_ERROR", buffer.getvalue())
+        self.assertNotIn("arbitrary-secret-value", buffer.getvalue())
+        self.assertFalse(Path(self.db).exists())
+
     def test_provider_exception_text_is_not_printed(self):
         transport = RecordingTransport(error=RuntimeError("example-openrouter leaked"))
         code, output = self.capture(self.env(), transport)
