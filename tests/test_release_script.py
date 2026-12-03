@@ -37,7 +37,8 @@ class ReleaseScriptContract(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("TUMBLR_APP_ACCESS_TOKEN", text)
         self.assertIn('env["TUMBLR_AI_LIVE_ENABLED"] = "1" if live_ai else "0"', text)
-        self.assertIn('staged = start(STAGING_PORT, stage_release, token, root, live_ai=False)', text)
+        self.assertIn('staged = start(STAGING_PORT, stage_release, stage_token, root, live_ai=False,', text)
+        self.assertIn('isolated_home=isolated_home)', text)
         self.assertIn('active = start(PRODUCTION_PORT, release, token, root, live_ai=ai_live)', text)
         self.assertIn('"127.0.0.1"', text)
         self.assertIn('TARGET_BRANCH = "feat/initial-modular-core"', text)
@@ -153,6 +154,60 @@ class ReleaseScriptContract(unittest.TestCase):
             Entry("202",Path("/tmp/tumblr-checkout"),base+["--port","8082"]),
         ]):
             self.assertEqual(release.find_old(Path("/tmp/tumblr-checkout")),101)
+
+    def test_staging_process_isolated_from_production_credentials_and_store(self):
+        import os
+        import socket
+        import tempfile
+        from unittest.mock import patch
+        from scripts import tumblr_release as release
+        from tumblrkit.appserve import build_release
+
+        repo = SCRIPT.parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            live_home = root / "live-home"
+            live_home.mkdir(mode=0o700)
+            isolated_home = root / "stage-home"
+            isolated_home.mkdir(mode=0o700)
+            production_store = live_home / ".config" / "tgtumbler" / "tumblr-oauth"
+            production_store.mkdir(parents=True)
+            sentinel = production_store / "discovery.sqlite3"
+            sentinel.write_bytes(b"untouched-production-marker")
+            commit = "a" * 40
+            stage = build_release(repo / "app", root / "stage", commit)
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            poisoned = {"HOME": str(live_home), "TUMBLR_OWNER_BLOG": "production-owner",
+                        "TUMBLR_OPENROUTER_API_KEY": "not-a-real-secret",
+                        "TUMBLR_AI_LIVE_ENABLED": "1",
+                        "TUMBLR_AI_ROUTING_MODE": "invalid-production-config"}
+            with patch.dict(os.environ, poisoned), patch.object(release, "STAGING_PORT", port):
+                with self.assertRaisesRegex(release.ReleaseError, "STAGING_ISOLATION_REQUIRED"):
+                    release.start(port, stage, "isolated-probe-token", repo)
+                with self.assertRaisesRegex(release.ReleaseError, "STAGING_AI_FORBIDDEN"):
+                    release.start(port, stage, "isolated-probe-token", repo, live_ai=True,
+                                  isolated_home=isolated_home)
+                # The source checkout is used solely as the Python import root.
+                with patch.object(release.subprocess, "Popen", wraps=release.subprocess.Popen) as spawn:
+                    child = release.start(port, stage, "isolated-probe-token", repo,
+                                          isolated_home=isolated_home)
+                    try:
+                        self.assertTrue(release.wait_port(port, True, 15))
+                        release.verify(port, commit, "isolated-probe-token")
+                        child_env = spawn.call_args.kwargs["env"]
+                        self.assertEqual(child_env["HOME"], str(isolated_home.resolve()))
+                        self.assertEqual(child_env["TUMBLR_AI_LIVE_ENABLED"], "0")
+                        for key in ("TUMBLR_OWNER_BLOG", "TUMBLR_OPENROUTER_API_KEY",
+                                    "TUMBLR_AI_ROUTING_MODE"):
+                            self.assertNotIn(key, child_env)
+                    finally:
+                        child.terminate()
+                        child.wait(timeout=10)
+            self.assertEqual(sentinel.read_bytes(), b"untouched-production-marker")
+            self.assertTrue((isolated_home / ".config" / "tgtumbler" /
+                             "tumblr-oauth" / "discovery.sqlite3").is_file())
 
     def test_clean_pinned_source_update_precedes_process_selection(self):
         code = SCRIPT.read_text(encoding="utf-8")
