@@ -128,7 +128,10 @@ def main():
                     job=server.httpd.media_save.list()["jobs"][0]
                     assert job["state"]=="failed" and job["media_index"]==1
                     downloader.fail=False
-                    viewer.get_by_role("button",name="メディア保存履歴",exact=True).click()
+                    page.locator("#instruction").fill("保存状況を見る")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as history:
+                        page.locator("#send").click()
+                    assert history.value.json()["action"]=="media.04"
                     retry=page.get_by_role("button",name="保存失敗を再試行",exact=True)
                     expect(retry).to_be_visible()
                     page.once("dialog",lambda d:d.accept())
