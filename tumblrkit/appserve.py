@@ -400,6 +400,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(403, "forbidden\n", "text/plain; charset=utf-8")
             return
         parts = urlsplit(self.path)
+        from tumblrkit.privacy_requests import handle_get as privacy_get
+        if privacy_get(self, parts, _authorized):
+            return
         from tumblrkit.campaign_participant import handle_get
         if handle_get(self,parts):
             return
@@ -857,6 +860,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(403, "forbidden\n", "text/plain; charset=utf-8")
             return
         parts = urlsplit(self.path)
+        from tumblrkit.privacy_requests import handle_post as privacy_post
+        if privacy_post(self, parts, _authorized, _same_origin):
+            return
         from tumblrkit.campaign_participant import handle_post
         if handle_post(self,parts,_same_origin):
             return
