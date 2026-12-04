@@ -91,6 +91,10 @@ def normalize(action, payload):
         elif key == "rights":
             if value != "承諾":
                 raise ValueError("media_rights_required")
+        elif (action=="discovery.06" and key=="target" and isinstance(value,str)
+              and value.startswith(("#","tag:"))):
+            if len(value)>16000:
+                raise ValueError("operation_input_invalid")
         elif not isinstance(value, str) or not value or len(value) > 2000:
             raise ValueError("operation_input_invalid")
         clean[key] = value
@@ -272,7 +276,10 @@ def _discovery_membership(services, payload):
         tags=[part[4:].strip() if part.startswith("tag:") else part[1:].strip() if part.startswith("#") else part for part in parts]
         registered=store.set_registered_tags(tags,mode in ("登録","登録する"))
         return _done("巡回タグの登録を更新しました。現在 "+str(len(registered))+"件。Tumblr側の登録は変更していません。",
-                     tags=registered)
+                     tags=registered,view={"kind":"records","status":"connected",
+                       "title":"登録タグ一覧（先頭100件。全件は「登録タグ一覧」）",
+                       "columns":["name"],"rows":[{"name":"#"+tag} for tag in registered[:100]],
+                       "total":len(registered),"truncated":len(registered)>100})
     if mode in ("解除","解除する"):
         result = store.include_blog(payload["target"])
         return _done("対象の登録を解除しました。再取得するまで古い投稿は戻しません。", **result)

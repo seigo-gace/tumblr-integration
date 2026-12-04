@@ -455,6 +455,40 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(shown["state"],"completed")
             self.assertEqual({r["name"] for v in shown["views"] for r in v["rows"]},{"#old","#new","#日本語"})
 
+    def test_full_pasted_tag_list_and_long_answer_are_not_truncated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store=DiscoveryStore(Path(folder)/"discovery.sqlite3")
+            store.save_page("tag:legacy",[],[],0,True)
+            assistant=Assistant(providers=[],catalog_perform=lambda action,payload:perform(action,payload,{"discovery":store}))
+            tags=["tag"+str(i)+"-"+"x"*40 for i in range(120)]+["two words","投稿を削除","日本語"]
+            first=assistant.turn("登録タグを追加",session_id="owner")
+            self.assertEqual(first["state"],"input_required")
+            imported=assistant.turn("\n".join(tags),request_id=first["request_id"],session_id="owner")
+            self.assertEqual(imported["state"],"completed",imported)
+            self.assertEqual(set(store.registered_tags()),set(tags+["legacy"]))
+            self.assertEqual(len(imported["view"]["rows"]),100)
+            shown=assistant.turn("登録タグ一覧",session_id="owner")
+            self.assertEqual({r["name"] for v in shown["views"] for r in v["rows"]},{"#"+t for t in tags+["legacy"]})
+            invalid=assistant.turn("登録タグを追加\n#valid\n#bad/tag",session_id="owner")
+            self.assertEqual(invalid["state"],"input_required")
+            self.assertNotIn("valid",store.registered_tags())
+            self.assertEqual(set(store.registered_tags()),set(tags+["legacy"]))
+            labelled=assistant.turn("対象を登録・解除\n対象: #first\n#second\n登録解除: 登録")
+            self.assertEqual(labelled["state"],"completed",labelled)
+            self.assertIn("first",store.registered_tags())
+            self.assertIn("second",store.registered_tags())
+        from tumblrkit.conversation import ingest,step
+        dialog=blank_dialog()
+        dialog["current"]="publisher.01"
+        long="x"*2001+"投稿を削除"
+        ingest(dialog,"本文: "+long)
+        self.assertEqual(dialog["fields"]["text"],long)
+        self.assertEqual(step(dialog)["kind"],"ask")
+        self.assertNotIn("text",dialog["fields"])
+        ingest(dialog,"x"*2001)
+        self.assertEqual(len(dialog["fields"]["text"]),2001)
+        self.assertEqual(step(dialog)["kind"],"ask")
+
     def test_registered_patrol_existing_observation_and_failed_follow_keeps_queue(self):
         probe=Probe()
         probe.preview=lambda action,target:{"blog":target,"title":target,"url":"https://"+target+".tumblr.com"}

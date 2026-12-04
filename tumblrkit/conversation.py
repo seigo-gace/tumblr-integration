@@ -169,7 +169,11 @@ def _extract_fields(text):
     masked = text
     found = {}
     for label, key in LABELS:
-        matches = list(re.finditer(re.escape(label) + r"[ \t]*[:：][ \t]*([^\n\r]{1,2000})", masked))
+        pattern = r"[^\n\r]+"
+        if key == "target":
+            # Explicitly prefixed multiline tag lists remain one data field.
+            pattern = r"(?:(?:#|tag:)[^\n\r]*(?:\r?\n[ \t]*(?:#|tag:)[^\n\r]*)*|[^\n\r]+)"
+        matches = list(re.finditer(re.escape(label) + r"[ \t]*[:：][ \t]*(" + pattern + ")", masked))
         for match in matches:
             found.setdefault(key, match.group(1).strip())
             masked = masked[:match.start()] + (" " * (match.end() - match.start())) + masked[match.end():]
@@ -252,7 +256,7 @@ def ingest(dialog, text):
         if missing and text.strip():
             value = text.strip()
             if value:
-                dialog["fields"][missing[0]] = value[:2000]
+                dialog["fields"][missing[0]] = value
         return "active"
     if not found:
         return "passthrough"
@@ -320,6 +324,12 @@ def step(dialog):
         return {"kind": "ask", "action": action,
                 "text": question + "実行はまだしていません。"}
     fields = dict(dialog["fields"])
+    for key,value in fields.items():
+        limit=16000 if action=="discovery.06" and key=="target" and isinstance(value,str) and value.startswith(("#","tag:")) else 2000
+        if isinstance(value,str) and len(value)>limit:
+            dialog["fields"].pop(key,None)
+            return {"kind":"ask","action":action,
+                    "text":"入力が長すぎます。内容を切り捨てず、実行を停止しました。"+QUESTIONS[key]}
     details = []
     for field in _TIME_FIELDS:
         if field not in fields:
@@ -468,6 +478,17 @@ def pick_waiting(dialog, text):
     dialog["current"] = action
     dialog["fields"] = _fields_for(action, text)
     return True
+
+
+def tag_registration_request(text):
+    """Explicit owner import is local data, never another action or an AI prompt."""
+    if not isinstance(text,str):
+        return None
+    first,sep,rest=text.strip().partition("\n")
+    heads={"登録タグを追加":"登録","登録タグを登録":"登録",
+           "Tumblrのフォロー中タグを登録":"登録","登録タグを解除":"解除"}
+    mode=heads.get(first.strip())
+    return (mode,rest.strip()) if mode else None
 
 
 def registered_patrol(text):

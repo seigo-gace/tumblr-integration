@@ -21,7 +21,7 @@ from tumblrkit.bridge import ALLOWED, CONFIRM, Bridge, ActionRequest
 from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
     everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting, consultation_request,
-    registered_patrol, step, unlisted_management_request,
+    registered_patrol, step, tag_registration_request, unlisted_management_request,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
 
@@ -570,6 +570,11 @@ class Assistant:
             return self._turn(message="",goals=goals,
                              selected_action=action,selected_target=target)
         uttered = redact((message or "").strip())
+        if selected_action is None and not self.dialog.get("paused"):
+            registration=tag_registration_request(message)
+            if registration is not None or self.dialog.get("tag_import_mode"):
+                mode,data=registration if registration is not None else (self.dialog["tag_import_mode"],(message or "").strip())
+                return self._import_registered_tags(mode,data)
         consultation=(selected_action is None and not self.dialog.get("current")
                       and not self.dialog.get("queue") and not self.dialog.get("paused")
                       and not self.dialog.get("registered_active") and consultation_request(uttered))
@@ -1204,6 +1209,29 @@ class Assistant:
             blog = row.get("blog") if isinstance(row, dict) else None
             if isinstance(blog, str) and blog and blog not in found and len(found) < 5:
                 found.append(blog)
+
+    def _import_registered_tags(self,mode,data):
+        # Reuse discovery.06 and its atomic validation, with no provider call.
+        # Never reinterpret a pasted tag name as an operation or truncate it.
+        self.dialog=blank_dialog()
+        self.dialog["current"]="discovery.06"
+        self.dialog["tag_import_mode"]=mode
+        if not data:
+            return self._pack("guidance",
+                "Tumblrの「Your Tags → Manage」に表示されるタグ一覧を貼り付けてください。1行1タグ（#は省略可）。既存の登録は維持し、指定したタグだけを"+mode+"します。",
+                False,recovery=True,provider="conversation")
+        parts=[p.strip() for p in re.split(r"[,、\n]",data) if p.strip()]
+        target="\n".join(p if p.startswith(("#","tag:")) else "#"+p for p in parts)
+        if not parts or len(target)>16000:
+            return self._pack("guidance","タグ一覧の入力が長すぎるか空です。切り捨てず、登録していません。分けて入力してください。",
+                              False,recovery=True,provider="conversation")
+        response=self._execute_owner("discovery.06",{"target":target,"mode":mode})
+        if response.get("state")=="completed":
+            self.dialog=blank_dialog()
+            return response
+        response["state"]="guidance"
+        response["text"]+="\n一覧を修正して再入力してください。"
+        return response
 
     def _start_registered_patrol(self, follow, goals):
         self.dialog = blank_dialog()
