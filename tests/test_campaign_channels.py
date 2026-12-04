@@ -122,6 +122,8 @@ class IntegratedChannelTests(unittest.TestCase):
         self.owner.create("current","賞品",deadline=self.deadline,winners=3,gate_topic_id="100",
                           entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,reblog_post_id="123")
         self.assertEqual(c.terms(self.db,"current")["tumblr_follow_policy"],"current")
+        # The reblog must occur after this campaign was created, not before.
+        self.now+=2
         evidence={"subject":UUIDS[0],"followed":True,"earliest_follow_at":self.start-100,
                   "observed_at":self.now,"reblog_target":"123","reblog_id":"456","reblog_at":self.now-1}
         for change,reason in (
