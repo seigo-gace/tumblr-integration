@@ -310,6 +310,19 @@ class ReleaseScriptContract(unittest.TestCase):
             self.assertTrue((isolated_home / ".config" / "tgtumbler" /
                              "tumblr-oauth" / "discovery.sqlite3").is_file())
 
+    def test_explicit_source_branch_preserves_checkout_and_sha_guard(self):
+        from scripts.tumblr_release import source_ref,ReleaseError
+        from unittest.mock import patch
+        with patch("scripts.tumblr_release.git") as git:
+            self.assertEqual(source_ref("feat/campaign-local-mail-20261204"),"refs/heads/feat/campaign-local-mail-20261204")
+            git.assert_called_once_with("check-ref-format","refs/heads/feat/campaign-local-mail-20261204")
+            for ref in ("--upload-pack=evil","refs/tags/x","../main","feat/x y"):
+                with self.assertRaises(ReleaseError):source_ref(ref)
+        code=SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('git("branch", "--show-current") != TARGET_BRANCH',code)
+        self.assertIn('git("rev-parse", "FETCH_HEAD") != args.target_sha',code)
+        self.assertIn('git("fetch", "--no-tags", "origin", source_ref(args.source_branch))',code)
+
     def test_clean_pinned_source_update_precedes_process_selection(self):
         code = SCRIPT.read_text(encoding="utf-8")
         self.assertLess(
