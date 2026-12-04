@@ -199,7 +199,7 @@ def main():
                     browser=pw.chromium.launch(args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
                     def context():
                         # Only this ephemeral loopback fixture uses a self-signed cert.
-                        ctx=browser.new_context(ignore_https_errors=True)
+                        ctx=browser.new_context(ignore_https_errors=True,viewport={"width":390,"height":844})
                         def route(req):
                             url=req.request.url
                             if url.startswith(base+"/"):
@@ -211,6 +211,8 @@ def main():
                     ctx=context()
                     page=ctx.new_page()
                     page.goto(forward)
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    assert page.locator("button").first.bounding_box()["height"]>=44
                     expect(page.get_by_role("link",name="対象投稿のリブログ")).to_be_visible()
                     provider.missing_reblog=True
                     page.locator('input[name="reblog"]').fill("https://fixture.tumblr.com/post/456")
@@ -311,6 +313,7 @@ def main():
                     recipient=context()
                     p3=recipient.new_page()
                     p3.goto(claim)
+                    assert p3.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     p3.get_by_label("お届け先氏名").fill("Fixture recipient")
                     p3.get_by_label("郵便番号").fill("000-0000")
                     p3.get_by_label("住所").fill("Fixture address")
@@ -343,7 +346,9 @@ def main():
                         for item in preview["items"]:
                             assert deliver_notice(db,gate,"self-check",item["event_id"])["verified"]
                             from tumblrkit.campaign_runtime import result_token
-                            links[item["applicant_id"]]=base+"/participate/result?result="+result_token(db,"self-check",item["applicant_id"])
+                            links[item["applicant_id"]]=local_url(base,gate.notices[item["event_id"]].split("本人専用リンク（共有しないでください）：")[1])
+                            assert "当選" not in gate.notices[item["event_id"]] and "はずれ" not in gate.notices[item["event_id"]]
+                            assert links[item["applicant_id"]].endswith(result_token(db,"self-check",item["applicant_id"]))
                     for user,link in links.items():
                         mobile=context()
                         mobile_page=mobile.new_page()
@@ -366,6 +371,42 @@ def main():
                         assert mobile_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                         mobile.close()
                     print("CHROMIUM_MOBILE_SELF_CHECK=PASS",flush=True)
+                    # An isolated Tumblr-only entrant uses OAuth identity, not a Telegram ticket.
+                    provider.subject="t:BrowserFixture004"
+                    with closing(connect(dbpath)) as db:
+                        moment=int(time.time())
+                        owner=CampaignContest(db,clock=lambda:moment-10)
+                        owner.create("self-tumblr","検証専用",deadline=moment+180,winners=1,claim_seconds=180,gate_topic_id="100",
+                            entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":0,"both":0},result_mode="self_check")
+                        tumblr_result=local_url(base,public_url(db,"self-tumblr"))
+                        evidence={"subject":provider.subject,"blog_name":"fixture","followed":True,"earliest_follow_at":moment,"observed_at":moment}
+                        assert channels.record_tumblr(db,"self-tumblr",evidence,moment)["qualified"]
+                        db.execute("UPDATE campaign_contests SET deadline=? WHERE campaign_id='self-tumblr'",(moment-1,));db.commit()
+                        assert len(CampaignContest(db).draw("self-tumblr").winners)==1
+                    tumblr_mobile=context()
+                    tpage=tumblr_mobile.new_page()
+                    tpage.goto(tumblr_result)
+                    expect(tpage.get_by_role("button",name="抽選結果を確認する")).to_have_count(0)
+                    assert tpage.request.post(base+"/participate/result",form={"link":parse_qs(urlsplit(tumblr_result).query)["link"][0]},headers={"Origin":base}).status==400
+                    tpage.get_by_role("checkbox").check()
+                    tpage.get_by_role("button",name="Tumblr認証・結果確認").click()
+                    expect(tpage.get_by_role("button",name="抽選結果を確認する")).to_be_visible()
+                    expect(tpage.get_by_text("当選です",exact=False)).to_have_count(0)
+                    tpage.get_by_role("button",name="抽選結果を確認する").click()
+                    expect(tpage.get_by_text("当選です",exact=False)).to_be_visible()
+                    assert tpage.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    tpage.get_by_label("お届け先氏名").fill("Fixture Tumblr recipient")
+                    tpage.get_by_label("郵便番号").fill("000-0000")
+                    tpage.get_by_label("住所").fill("Fixture address")
+                    tpage.get_by_role("checkbox").first.check()
+                    tpage.get_by_role("button",name="受取手続きを確定").click()
+                    expect(tpage.get_by_text("受取手続きが完了しました")).to_be_visible()
+                    tpage.goto(tumblr_result)
+                    expect(tpage.get_by_text("受取手続き済みです。")).to_be_visible()
+                    expect(tpage.get_by_label("住所")).to_have_count(0)
+                    assert provider.calls==13
+                    tumblr_mobile.close()
+                    print("CHROMIUM_MOBILE_TUMBLR_SELF_CHECK=PASS",flush=True)
                     browser.close()
                 tls.close()
 if __name__=="__main__":

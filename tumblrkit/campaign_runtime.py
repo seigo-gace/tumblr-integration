@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS campaign_contests(
 );
 CREATE TABLE IF NOT EXISTS campaign_result_modes(
  campaign_id TEXT PRIMARY KEY REFERENCES campaign_contests(campaign_id),
- mode TEXT NOT NULL CHECK(mode IN ('notify','self_check'))
+ mode TEXT NOT NULL CHECK(mode IN ('notify','self_check')),
+ result_secret TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS campaign_result_access(
  campaign_id TEXT NOT NULL, applicant_id TEXT NOT NULL,
@@ -98,12 +99,12 @@ def result_mode(db,campaign):
     return row[0] if row else "notify"
 
 
-def _result_token(seed,campaign,applicant):
-    return hmac.new(bytes.fromhex(seed),json.dumps(["campaign-result-v1",campaign,applicant],ensure_ascii=False).encode(),hashlib.sha256).hexdigest()
+def _result_token(secret,campaign,applicant):
+    return hmac.new(bytes.fromhex(secret),json.dumps(["campaign-result-v1",campaign,applicant],ensure_ascii=False).encode(),hashlib.sha256).hexdigest()
 
 
 def result_token(db,campaign,applicant):
-    row=db.execute("SELECT seed FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+    row=db.execute("SELECT result_secret FROM campaign_result_modes WHERE campaign_id=?",(campaign,)).fetchone()
     if not row or result_mode(db,campaign)!="self_check":raise ValueError("campaign_result_unavailable")
     token=_result_token(row[0],campaign,applicant)
     if not db.execute("SELECT 1 FROM campaign_result_access WHERE campaign_id=? AND applicant_id=? AND token_digest=?",(campaign,applicant,channels.digest(token))).fetchone():
@@ -246,7 +247,7 @@ class CampaignContest:
                 (campaign_id,prize.strip(),deadline,winners,claim_seconds,
                  seed,commitment,"open",None))
             if result_mode is not None:
-                self.db.execute("INSERT INTO campaign_result_modes VALUES(?,?)",(campaign_id,result_mode))
+                self.db.execute("INSERT INTO campaign_result_modes VALUES(?,?,?)",(campaign_id,result_mode,secrets.token_hex(32)))
             self.db.execute("INSERT INTO campaign_entry_modes VALUES(?,?,?)",
                             (campaign_id,entry_mode,now))
             if allocation is not None:
@@ -343,7 +344,7 @@ class CampaignContest:
                 raise ValueError("campaign_terms_locked")
             if result_mode is not None:
                 if result_mode not in ("notify","self_check"):raise ValueError("campaign_result_mode_invalid")
-                self.db.execute("INSERT INTO campaign_result_modes VALUES(?,?) ON CONFLICT(campaign_id) DO UPDATE SET mode=excluded.mode",(campaign_id,result_mode))
+                self.db.execute("INSERT INTO campaign_result_modes VALUES(?,?,?) ON CONFLICT(campaign_id) DO UPDATE SET mode=excluded.mode",(campaign_id,result_mode,secrets.token_hex(32)))
             if campaign_title is not None:
                 self.db.execute("UPDATE campaigns SET name=? WHERE id=?",(campaign_title.strip(),campaign_id))
             self.db.execute(
@@ -397,6 +398,7 @@ class CampaignContest:
                 access=self.db.execute("SELECT revealed_at FROM campaign_result_access WHERE campaign_id=? AND applicant_id=?",(campaign_id,item["applicant_id"])).fetchone()
                 item["result_checked"]=bool(access and access[0] is not None)
                 if item["status"]=="waitlisted":item["status"]="not_selected"
+                if item["status"]=="winner" and item["claim_deadline"] is not None and item["claim_deadline"]<=int(self.clock()):item["status"]="expired"
         allocation=channels.terms(self.db,campaign_id)
         if allocation:
             for item in result:
@@ -515,6 +517,7 @@ class CampaignContest:
                 slots=None
                 if allocation and allocation.get("draw_mode")=="channel_bonus":
                     slots=channels.allocate_slots(((a,channels.cohort(self.db,campaign_id,a)) for a in ranked),remaining)
+                access_secret=self.db.execute("SELECT result_secret FROM campaign_result_modes WHERE campaign_id=? AND mode=\'self_check\'",(campaign_id,)).fetchone()
                 for rank,applicant in enumerate(ranked):
                     winner = rank < count
                     if remaining is not None:
@@ -534,8 +537,8 @@ class CampaignContest:
                          now+claim_seconds if winner else None,campaign_id,applicant))
                     if winner:
                         self._outcome(campaign_id,applicant,"winner",now)
-                    if result_mode(self.db,campaign_id)=="self_check":
-                        token=None if applicant.startswith("tumblr:") else channels.digest(_result_token(seed,campaign_id,applicant))
+                    if access_secret:
+                        token=None if applicant.startswith("tumblr:") else channels.digest(_result_token(access_secret[0],campaign_id,applicant))
                         self.db.execute("INSERT INTO campaign_result_access VALUES(?,?,?,NULL)",(campaign_id,applicant,token))
                         self._outcome(campaign_id,applicant,"result",now)
                 self.db.execute(
