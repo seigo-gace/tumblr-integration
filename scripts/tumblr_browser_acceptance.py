@@ -1,5 +1,6 @@
 """Actual Chromium against an isolated built release and real local HTTP/SQLite."""
 import os
+import faulthandler
 import base64
 import tempfile
 import sqlite3
@@ -15,6 +16,8 @@ from tumblrkit.analytics_runtime import AnalyticsAdapter
 import csv
 
 def main():
+    faulthandler.dump_traceback_later(45, repeat=True)
+    print("CHROMIUM_ADMIN_START", flush=True)
     with tempfile.TemporaryDirectory() as work:
         root=Path(work)
         home=root/"home"
@@ -61,10 +64,12 @@ def main():
                         elif url in fixture_media:route.fulfill(status=200,content_type="image/png",body=pixel)
                         else:route.abort()
                     page.route("**/*",route_request)
+                    print("CHROMIUM_ADMIN_LOGIN_START",flush=True)
                     page.goto(base+"/login")
                     page.locator("#token").fill(token)
                     page.get_by_role("button",name="ログイン").click()
                     expect(page.locator("#chat-form")).to_be_visible()
+                    print("CHROMIUM_ADMIN_LOGIN_READY",flush=True)
                     expect(page.locator("#goal-grid button")).to_have_count(5)
                     page.locator("#instruction").fill("実ブラウザの保存試験")
                     page.locator("#save-draft").click()
@@ -73,17 +78,21 @@ def main():
                     expect(page.locator("#messages")).to_contain_text("実ブラウザの保存試験")
                     assert any(d["text"]=="実ブラウザの保存試験" for d in server.httpd.draft_store.list())
                     # The actual assistant result includes the complete persisted body and editing controls.
+                    print("CHROMIUM_ADMIN_LONG_DRAFT_START",flush=True)
                     body="長文表示の検証"+"あ"*1700+"末尾確認"
                     page.locator("#instruction").fill("投稿文をゼロから作る\n本文: "+body)
                     with page.expect_response(lambda res:res.url==base+"/assistant") as authored:
                         page.locator("#send").click()
+                    print("CHROMIUM_ADMIN_LONG_DRAFT_RESPONSE",flush=True)
                     data=authored.value.json()
                     assert data["state"]=="completed",data
                     expect(page.locator(".draft-result").last.locator(".draft-result-text")).to_have_text(body)
+                    print("CHROMIUM_ADMIN_DRAFT_EDIT_START",flush=True)
                     page.locator(".draft-result").last.get_by_role("button",name="編集する").click()
                     expect(page.locator("#instruction")).to_have_value(body)
                     # Cancel editing via original reset path before the existing browser checks.
                     page.locator("#instruction").fill("")
+                    print("CHROMIUM_ADMIN_RELOAD_START",flush=True)
                     page.reload()
                     expect(page.locator("#chat-form")).to_be_visible()
                     print("CHROMIUM_COMPLETE_DRAFT_RESULT=PASS",flush=True)
