@@ -439,6 +439,49 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(len(probe.seen),12)
             self.assertEqual(set(target for _,target in probe.seen),{"refresh:tag:"+tag for tag in tags})
 
+    def test_tag_registration_without_scan_and_removal_of_legacy_checkpoint(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store=DiscoveryStore(Path(folder)/"discovery.sqlite3")
+            store.save_page("tag:old",[],[],0,True)
+            store.save_page("tag:remove",[],[],0,True)
+            perform("discovery.06",{"target":"#new, #日本語","mode":"登録"},{"discovery":store})
+            perform("discovery.06",{"target":"#remove","mode":"解除"},{"discovery":store})
+            self.assertEqual(set(store.registered_tags()),{"old","new","日本語"})
+            self.assertIsNone(store.saved_checkpoint("tag:new"))
+            store.save_page("tag:remove",[],[],0,True)
+            self.assertNotIn("remove",store.registered_tags())
+            assistant=Assistant(providers=[],catalog_perform=lambda action,payload:perform(action,payload,{"discovery":store}))
+            shown=assistant.turn("登録タグ一覧",session_id="owner")
+            self.assertEqual(shown["state"],"completed")
+            self.assertEqual({r["name"] for v in shown["views"] for r in v["rows"]},{"#old","#new","#日本語"})
+
+    def test_registered_patrol_existing_observation_and_failed_follow_keeps_queue(self):
+        probe=Probe()
+        probe.preview=lambda action,target:{"blog":target,"title":target,"url":"https://"+target+".tumblr.com"}
+        calls=[]
+        def scan(action,target,payload):
+            calls.append((action,target))
+            if action=="tumblr.discover":
+                return {"verified":True,"rows":[],"page_blogs":["first","second"],"fresh_blogs":[]}
+            if target=="first":
+                raise ValueError("engagement_provider_refused")
+            return {"verified":True,"rows":[]}
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["a"]})
+        first=assistant.turn("登録タグを巡回してフォローして",session_id="owner")
+        self.assertEqual(first["state"],"confirmation_required")
+        self.assertEqual(calls,[("tumblr.discover","refresh:tag:a")])
+        failed=assistant.turn(confirm=True,request_id=first["request_id"],session_id="owner")
+        self.assertEqual(failed["state"],"input_required")
+        self.assertEqual(failed["error_code"],"engagement_provider_refused")
+        next_one=assistant.turn("続ける",request_id=failed["request_id"],session_id="owner")
+        self.assertEqual(next_one["state"],"confirmation_required")
+        self.assertIn("second",next_one["text"])
+        done=assistant.turn(confirm=True,request_id=next_one["request_id"],session_id="owner")
+        self.assertEqual(done["state"],"completed")
+        self.assertEqual(calls,[("tumblr.discover","refresh:tag:a"),("engagement.follow","first"),("engagement.follow","second")])
+
     def test_registered_patrol_budget_preflight_preserves_unprocessed_tag(self):
         probe=Probe()
         def scan(action,target,payload):

@@ -882,6 +882,24 @@ class Assistant:
         if (self.dialog.get("queue") and not self.dialog.get("current")
                 and text.strip() in ("続ける", "続けて", "続行")):
             return self._drain(goals)
+        if self.dialog.get("registered_follow_active") and text.strip() in ("続ける","続けて","続行","次の候補"):
+            return self._next_registered_follow(goals)
+        if not self.dialog.get("paused") and text.strip() in ("登録タグ一覧","登録タグを表示","登録したタグを確認","登録済みタグ一覧"):
+            if self.catalog_perform is None:
+                return self._pack("not_connected","登録タグの保存先が未接続です。",False,recovery=True,provider="conversation")
+            try:
+                listed=self.catalog_perform("discovery.registered_tags",{})
+            except (ValueError,OSError,sqlite3.Error):
+                return self._pack("failed","登録タグの取得に失敗しました。",False,recovery=True,provider="conversation")
+            tags=listed.get("tags") if isinstance(listed,dict) and listed.get("verified") is True else None
+            if not isinstance(tags,list) or any(not isinstance(t,str) for t in tags):
+                return self._pack("failed","登録タグの取得結果を確認できません。",False,recovery=True,provider="conversation")
+            # Use the existing result renderer; do not truncate the registry.
+            response=self._pack("completed","TGtumblerの登録タグ "+str(len(tags))+"件。Tumblr本体のフォロー中タグ一覧ではありません。",False,provider="conversation")
+            response["views"]=[{"kind":"records","status":"connected","title":"登録タグ "+str(i+1)+"〜"+str(min(i+100,len(tags))),
+                                "columns":["name"],"rows":[{"name":"#"+tag} for tag in tags[i:i+100]],"total":len(tags[i:i+100])}
+                               for i in range(0,len(tags),100)]
+            return response
         patrol = registered_patrol(text)
         if patrol and not self.dialog.get("paused"):
             return self._start_registered_patrol(patrol["follow"], goals)
@@ -1240,8 +1258,9 @@ class Assistant:
                 view["title"] = "#"+tag+" の巡回結果"
                 views.append(view)
                 if self.dialog.get("follow_after"):
-                    # Do not select follow candidates from the accumulated old cache.
-                    fresh = result.detail.get("fresh_blogs", [])
+                    # Use this verified page, not old cache and not only newly
+                    # saved records. Previously observed does not mean followed.
+                    fresh = result.detail.get("page_blogs", result.detail.get("fresh_blogs", []))
                     if isinstance(fresh, list):
                         found = self.dialog["follow_blogs"]
                         for blog in fresh:
@@ -1283,25 +1302,54 @@ class Assistant:
             self.dialog["follow_after"] = False
             blogs = self.dialog.get("follow_blogs", [])
             if follow and blogs:
-                self.dialog["follow_queue"] = blogs[1:]
-                self.dialog["current"] = "engagement.05"
-                self.dialog["fields"] = {"target":blogs[0]}
-                response = self._drain(goals)
-                summary += "\n新規記録から選んだフォロー候補 "+str(len(blogs))+"件。1件ずつ確認します。"
+                self.dialog["follow_queue"] = list(blogs)
+                self.dialog["registered_follow_active"] = True
+                response = self._next_registered_follow(goals)
+                summary += "\n今回取得した投稿からのフォロー候補 "+str(len(blogs))+"件。1件ずつ確認します。"
                 response["text"] = summary+"\n"+response["text"]
             else:
                 if follow:
-                    summary += "\n新規記録にフォロー候補はありません。"
+                    summary += "\n今回取得した投稿にフォロー候補はありません。"
                 response = self._pack("failed" if failed else "completed",summary,
                                       bool(ok) and not failed,recovery=bool(failed),provider="conversation")
         if views:
             response["views"] = views + response.get("views", [])
         return response
 
+    def _next_registered_follow(self, goals):
+        """Advance only local previews; provider writes still require one confirmation."""
+        skipped=[]
+        while self.dialog.get("follow_queue"):
+            blog=self.dialog["follow_queue"].pop(0)
+            self.dialog["current"]="engagement.05"
+            self.dialog["fields"]={"target":blog}
+            response=self._drain(goals)
+            if response.get("state")=="confirmation_required":
+                response["text"]=("\n".join(skipped)+"\n" if skipped else "")+response["text"]+"\n残りの候補 "+str(len(self.dialog["follow_queue"]))+"件。"
+                return response
+            if response.get("state")=="not_connected":
+                self.dialog["follow_queue"].insert(0,blog)
+                return self._pack("guidance",response["text"]+"\n残りの候補を保持しました。接続回復後に「続ける」。",False,recovery=True,provider="conversation")
+            skipped.append(blog+"："+response["text"])
+        self.dialog["registered_follow_active"]=False
+        self.dialog["current"]=None
+        self.dialog["fields"]={}
+        return self._pack("failed" if skipped else "completed",
+                          "\n".join(skipped+["残りのフォロー候補はありません。"]),False,recovery=bool(skipped),provider="conversation")
+
     def _after_dialog(self, response, goals):
         if not self.dialog.get("paused"):
             return response
         self.dialog["paused"] = False
+        if self.dialog.get("registered_follow_active") and response.get("state")!="completed":
+            self.dialog["current"]=None
+            self.dialog["fields"]={}
+            if self.dialog.get("follow_queue"):
+                response["state"]="guidance"
+                response["text"]+="\n残りの候補 "+str(len(self.dialog["follow_queue"]))+"件を保持しました。失敗した操作は再送しません。「続ける」で次の候補を確認できます。"
+            else:
+                self.dialog["registered_follow_active"]=False
+            return response
         if response.get("state") != "completed":
             self.dialog["current"] = None
             self.dialog["fields"] = {}
@@ -1312,14 +1360,20 @@ class Assistant:
             return response
         self.dialog["current"] = None
         self.dialog["fields"] = {}
-        if self.dialog.get("follow_queue"):
-            self.dialog["current"] = "engagement.05"
-            self.dialog["fields"] = {"target": self.dialog["follow_queue"].pop(0)}
-        elif self.dialog.get("queue"):
-            advance_dialog(self.dialog)
+        if self.dialog.get("registered_follow_active"):
+            if not self.dialog.get("follow_queue"):
+                self.dialog["registered_follow_active"]=False
+                return response
+            extra=self._next_registered_follow(goals)
         else:
-            return response
-        extra = self._drain(goals)
+            if self.dialog.get("follow_queue"):
+                self.dialog["current"] = "engagement.05"
+                self.dialog["fields"] = {"target": self.dialog["follow_queue"].pop(0)}
+            elif self.dialog.get("queue"):
+                advance_dialog(self.dialog)
+            else:
+                return response
+            extra = self._drain(goals)
         if extra and extra.get("text"):
             response["text"] += "\n" + extra["text"]
             views = response.get("views") or ([response["view"]] if response.get("view") else [])
