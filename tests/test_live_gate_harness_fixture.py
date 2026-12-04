@@ -3,6 +3,7 @@
 This is not a real Telegram login, recipient readback or provider acceptance.
 The harness's live labels are captured inside the test, never emitted as evidence.
 """
+import hashlib
 import io
 import json
 import tempfile
@@ -67,6 +68,7 @@ class LiveGateHarnessFixtureTests(unittest.TestCase):
                         text=next(iter(notices.values()))["text"]
                         self.assertIn("企画「"+item["campaign"]+"」の結果：当選",text)
                         self.assertIn("検証専用・賞品なし",text)
+                        self.assertEqual(item["receipt_digest"],hashlib.sha256(text.encode("utf-8")).hexdigest())
                         self.assertEqual(len(parse_qs(urlsplit(text.split("受取フォーム：",1)[1]).query)["ticket"]),1)
                     else:
                         raise AssertionError(action)

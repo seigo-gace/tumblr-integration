@@ -114,6 +114,7 @@ def run(gate_root, gate_topic, referrer_id=None, *, notification_only=False):
                 # never issue a second ticket or print the capability.
                 from urllib.parse import urlsplit,parse_qs
                 issued=[]
+                receipt_digests=[]
                 send=bridge.winner_dm
                 def capture_test_ticket(destination,recipient,operation,text):
                     if (destination,recipient,operation)!=(topic,user,event):
@@ -122,6 +123,7 @@ def run(gate_root, gate_topic, referrer_id=None, *, notification_only=False):
                     ticket=parse_qs(urlsplit(url).query).get("ticket",[])
                     if len(ticket)!=1:raise ValueError("TEST_CLAIM_LINK_INVALID")
                     issued.append(ticket[0])
+                    receipt_digests.append(hashlib.sha256(text.encode("utf-8")).hexdigest())
                     return send(destination,recipient,operation,text)
                 bridge.winner_dm=capture_test_ticket
                 try:
@@ -132,6 +134,8 @@ def run(gate_root, gate_topic, referrer_id=None, *, notification_only=False):
                 message=notice["message_ref"]
                 assert isinstance(message,str) and re.fullmatch(r"[1-9][0-9]{0,9}",message)
                 item["message_id"]=int(message)
+                assert len(receipt_digests)==1
+                item["receipt_digest"]=receipt_digests[0]
                 with manifest.open("w") as stream:
                     json.dump(item,stream)
                 invoke("tumblr_winner_dm_smoke")
