@@ -426,7 +426,7 @@ class ContactTests(unittest.TestCase):
         winner=result.winners[0]
         _reveal(self.db,"test",winner,base)
         submit_shipping(self.db,"test",winner,{"consent":"yes","recipient":"Fixture name","postal_code":"1234567","address":"Fixture address"},base)
-        self.owner.create("other","別企画",deadline=base+100,winners=1,entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":0,"both":0},result_mode="self_check")
+        self.owner.create("other","別企画",deadline=base+100,winners=1,gate_topic_id="101",entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":0,"both":0},result_mode="self_check")
         c.record_tumblr(self.db,"other",{"subject":self.subjects[0],"blog_name":"other","followed":True,"earliest_follow_at":base+1,"observed_at":base+1},base+1)
         self.assertEqual(retention.complete_manually(self.db,"test",base)["expires_at"],base+retention.DAYS)
         self.assertFalse(retention.tick(self.db,base+retention.DAYS-1))
