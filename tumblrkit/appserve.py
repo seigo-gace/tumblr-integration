@@ -1355,6 +1355,7 @@ class _Handler(BaseHTTPRequestHandler):
                         attachments=self.server.attachment_store,
                         media=self.server.media_save,
                         telegram=adapters.get("telegram"),
+                        tumblr=adapters.get("tumblr"),
                         analytics=adapters.get("analytics"), author=self.server.assistant.author_copy)
             except ValueError as exc:
                 code=str(exc)
@@ -1755,9 +1756,10 @@ class AppServer:
                     from contextlib import closing
                     from tumblrkit.core import connect
                     telegram=self.httpd.assistant.bridge.adapters.get("telegram")
-                    if callable(getattr(telegram,"winner_dm",None)):
+                    tumblr=self.httpd.assistant.bridge.adapters.get("tumblr")
+                    if callable(getattr(telegram,"winner_dm",None)) or callable(getattr(tumblr,"result_dm",None)):
                         with closing(connect(str(self.httpd.draft_store.path))) as db:
-                            deliver_authorized_notice(db,telegram)
+                            deliver_authorized_notice(db,telegram,tumblr=tumblr)
                 except (sqlite3.Error,OSError,ValueError):
                     pass
         self.scheduler_thread=threading.Thread(target=process_schedules,daemon=True)

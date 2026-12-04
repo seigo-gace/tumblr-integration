@@ -27,7 +27,7 @@ def _ids(value, limit=5):
 
 def perform(action, payload, *, drafts, discovery=None, engagement=None,
             campaign_db=None, attachments=None, media=None, telegram=None,
-            analytics=None, author=None):
+            analytics=None, author=None, tumblr=None):
     if not isinstance(action, str) or not isinstance(payload, dict):
         raise ValueError("catalog_operation_invalid")
     keys = set(payload)
@@ -61,7 +61,7 @@ def perform(action, payload, *, drafts, discovery=None, engagement=None,
     if action == "campaign.02" and keys == {"campaign_id"}:
         return _campaign_copy(campaign_db, drafts, payload["campaign_id"], author=author, telegram=telegram)
     if action == "campaign.08" and keys == {"campaign_id", "event_id"}:
-        return _notify(campaign_db, telegram, payload["campaign_id"], payload["event_id"])
+        return _notify(campaign_db, telegram, payload["campaign_id"], payload["event_id"],tumblr=tumblr)
     if action == "referral.02" and keys == {"campaign_id", "referrer_id"}:
         return _share_text(campaign_db, drafts, payload["campaign_id"], payload["referrer_id"], author=author, telegram=telegram)
     if action == "referral.03" and keys == {"campaign_id", "source_post_id"}:
@@ -261,9 +261,9 @@ def _channel_campaign_copy(db,drafts,row,intro,authoring,telegram):
             "published":False,"notified":False,"public_url":gate,
             "ready_for_release":bool(gate and member and (not target or post_url))}
 
-def _notify(db, telegram, campaign_id, event_id):
+def _notify(db, telegram, campaign_id, event_id,*,tumblr=None):
     from tumblrkit.gate_entry_runtime import deliver_notice
-    return deliver_notice(db,telegram,campaign_id,event_id)
+    return deliver_notice(db,telegram,campaign_id,event_id,tumblr=tumblr)
 
 
 def _share_text(db, drafts, campaign_id, referrer_id, *, author=None, telegram=None):

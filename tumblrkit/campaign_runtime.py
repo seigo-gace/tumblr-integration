@@ -780,8 +780,8 @@ class CampaignContest:
                 (campaign_id,)).fetchall()
         ]
 
-    def winner_notice_preview(self,campaign_id):
-        """Actual current winners and delivery state, without sending anything."""
+    def winner_notice_preview(self,campaign_id,*,tumblr=None):
+        """Actual result recipients and delivery state; never sends anything."""
         self._ident(campaign_id)
         if not self.db.execute("SELECT 1 FROM campaign_contests WHERE campaign_id=?",
                                (campaign_id,)).fetchone():
@@ -800,9 +800,16 @@ class CampaignContest:
         progress=[]
         for event,user,state,approved,checked,status,deadline,contest_state in rows:
             if channels.terms(self.db,campaign_id) and user.startswith("tumblr:"):
-                progress.append({"event_id":event,"applicant_id":user,"state":state,
-                    "label":"Tumblr認証で結果確認・DM未接続","selectable":False})
-                continue
+                from tumblrkit.gate_entry_runtime import tumblr_notice_context,tumblr_notice_ready
+                try:
+                    recipient=tumblr_notice_context(self.db,campaign_id,user)
+                except ValueError:
+                    recipient=None
+                ready=recipient is not None and tumblr_notice_ready(tumblr,recipient["owner"])
+                if not ready and state!="verified":
+                    progress.append({"event_id":event,"applicant_id":user,"state":state,
+                        "label":"Tumblr認証で結果確認・DM未接続","selectable":False})
+                    continue
             active=(contest_state=="drawn" if result_mode(self.db,campaign_id)=="self_check" else
                     status=="winner" and deadline is not None and deadline>now and contest_state=="drawn")
             select=active and state!="verified" and (
@@ -819,7 +826,7 @@ class CampaignContest:
                 "queued":sum(x["label"]=="送信待ち" for x in progress),
                 "verified":sum(x["state"]=="verified" for x in progress)}
 
-    def authorize_winner_notices(self,campaign_id,notice_ids):
+    def authorize_winner_notices(self,campaign_id,notice_ids,*,tumblr=None):
         """Persist only the owner-confirmed exact snapshot."""
         if (not isinstance(notice_ids,list) or not notice_ids or len(notice_ids)>10000
                 or any(not isinstance(x,str) or len(x)!=64
@@ -829,7 +836,7 @@ class CampaignContest:
         with self.db:
             if not self.db.in_transaction:
                 self.db.execute("BEGIN IMMEDIATE")
-            if self.winner_notice_preview(campaign_id)["notice_ids"]!=notice_ids:
+            if self.winner_notice_preview(campaign_id,tumblr=tumblr)["notice_ids"]!=notice_ids:
                 raise ValueError("campaign_notice_selection_changed")
             now=int(self.clock())
             self.db.executemany(
@@ -838,7 +845,7 @@ class CampaignContest:
                 [(event,now) for event in notice_ids])
         return len(notice_ids)
 
-    def next_authorized_notice(self):
+    def next_authorized_notice(self,*,telegram_enabled=True,tumblr_enabled=False):
         """One bounded attempt, with durable authorization and no blind replay."""
         now=int(self.clock())
         with self.db:
@@ -851,9 +858,10 @@ class CampaignContest:
                 "JOIN campaign_entries e ON e.campaign_id=o.campaign_id AND e.applicant_id=o.applicant_id "
                 "JOIN campaign_contests c ON c.campaign_id=o.campaign_id "
                 "WHERE c.state='drawn' AND (o.state='result' OR (o.state='winner' AND e.status='winner' AND e.claim_deadline>?)) "
+                "AND ((substr(o.applicant_id,1,7)=\'tumblr:\' AND ?) OR (substr(o.applicant_id,1,7)!=\'tumblr:\' AND ?)) "
                 "AND (a.checked_at=0 OR a.checked_at<=?) "
                 "AND (n.state IN ('pending','sending') OR (n.state='needs_reconcile' AND a.checked_at=0)) "
-                "ORDER BY a.checked_at,a.authorized_at,n.event_id LIMIT 1",(now,now-60)).fetchone()
+                "ORDER BY a.checked_at,a.authorized_at,n.event_id LIMIT 1",(now,tumblr_enabled,telegram_enabled,now-60)).fetchone()
             if row:
                 self.db.execute("UPDATE campaign_notification_authorizations SET checked_at=? WHERE event_id=?",
                                 (now,row[0]))

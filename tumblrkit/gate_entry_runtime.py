@@ -436,17 +436,66 @@ class WinnerNotice:
     def lookup(self,event):
         return self._reference(self.telegram.winner_readback(self.topic,self.user,event))
 
-def deliver_notice(db,telegram,campaign,event):
+def tumblr_notice_context(db,campaign,applicant):
+    """Resolve the actual qualified Tumblr account and existing OAuth-gated URL.
+    Never create a bearer result link or use an unverified username as identity.
+    """
+    from tumblrkit import campaign_channels as c
+    from tumblrkit.campaign_runtime import result_mode
+    from tumblrkit.campaign_participant import ORIGIN,_public_link
+    from tumblrkit.tumblr_read import normalize_blog
+    from urllib.parse import urlencode
+    if result_mode(db,campaign)!="self_check" or not applicant.startswith("tumblr:"):
+        raise ValueError("campaign_tumblr_dm_not_connected")
+    terms=c.terms(db,campaign)
+    row=db.execute("SELECT subject,blog_name FROM campaign_channel_evidence WHERE campaign_id=? AND applicant_id=? AND channel='tumblr'",(campaign,applicant)).fetchone()
+    if not terms or not row or applicant!="tumblr:"+row[0] or not c.UUID.fullmatch(row[0]) or not row[1]:
+        raise ValueError("campaign_tumblr_recipient_unverified")
+    title=db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()
+    if not title:raise ValueError("campaign_missing")
+    link=ORIGIN+"/participate?"+urlencode({"link":_public_link(db,campaign)})
+    return {"owner":normalize_blog(terms["owner_blog"]),"subject":row[0],"blog":normalize_blog(row[1]),
+            "message":"企画「"+title[0]+"」の抽選結果を確認できます。\nTumblrで本人認証して結果をご確認ください。\n"+link}
+
+def tumblr_notice_ready(tumblr,owner):
+    # Internal adapter contract only; no undocumented API or credential scraping.
+    if not all(callable(getattr(tumblr,name,None)) for name in ("result_dm_ready","result_dm","result_dm_readback")):
+        return False
+    try:return tumblr.result_dm_ready(owner) is True
+    except (OSError,ValueError,TypeError):return False
+
+class TumblrResultNotice:
+    """Reuse the existing notification outbox and independent readback contract."""
+    def __init__(self,tumblr,context,applicant):
+        self.tumblr,self.context,self.applicant=tumblr,context,applicant
+    def _reference(self,reply):
+        if not isinstance(reply,dict) or reply.get("verified") is not True or reply.get("subject")!=self.context["subject"]:
+            return None
+        ref=reply.get("message_id")
+        return ref if isinstance(ref,str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}",ref) else None
+    def publish(self,event,campaign,user,outcome):
+        if user!=self.applicant or outcome!="result":raise ValueError("campaign_recipient_mismatch")
+        return {"message_ref":self._reference(self.tumblr.result_dm(self.context["owner"],self.context["subject"],self.context["blog"],event,self.context["message"]))}
+    def lookup(self,event):
+        return self._reference(self.tumblr.result_dm_readback(self.context["owner"],self.context["subject"],event))
+    def readback(self,event,reference):
+        return self._reference(self.tumblr.result_dm_readback(self.context["owner"],self.context["subject"],event,reference))==reference
+
+def deliver_notice(db,telegram,campaign,event,*,tumblr=None):
     owner=CampaignContest(db)
     item=next((i for i in owner.notification_history(campaign) if i["event_id"]==event),None)
     if item is None:raise ValueError("campaign_notification_not_pending")
     if item["state"]=="verified":
         return {"verified":True,"state":"verified","event_id":event,"message_ref":item["message_ref"]}
-    topic=campaign_topic(db,campaign)
-    if not capable(telegram,topic):raise ValueError("campaign_messenger_not_connected")
     if item["applicant_id"].startswith("tumblr:"):
-        raise ValueError("campaign_tumblr_dm_not_connected")
-    messenger=WinnerNotice(telegram,topic,item["applicant_id"],db)
+        context=tumblr_notice_context(db,campaign,item["applicant_id"])
+        if not tumblr_notice_ready(tumblr,context["owner"]):
+            raise ValueError("campaign_tumblr_dm_not_connected")
+        messenger=TumblrResultNotice(tumblr,context,item["applicant_id"])
+    else:
+        topic=campaign_topic(db,campaign)
+        if not capable(telegram,topic):raise ValueError("campaign_messenger_not_connected")
+        messenger=WinnerNotice(telegram,topic,item["applicant_id"],db)
     if item["state"]=="pending":
         result=owner.dispatch_notification(event,messenger)
     else:
@@ -454,9 +503,9 @@ def deliver_notice(db,telegram,campaign,event):
     return {**result,"verified":result["state"]=="verified"}
 
 
-def deliver_authorized_notice(db,telegram):
+def deliver_authorized_notice(db,telegram,*,tumblr=None):
     """Use the existing owner timer and recipient-bound delivery receipt."""
-    task=CampaignContest(db).next_authorized_notice()
+    task=CampaignContest(db).next_authorized_notice(telegram_enabled=callable(getattr(telegram,"winner_dm",None)),tumblr_enabled=all(callable(getattr(tumblr,name,None)) for name in ("result_dm_ready","result_dm","result_dm_readback")))
     if task is None:
         return None
-    return deliver_notice(db,telegram,task["campaign_id"],task["event_id"])
+    return deliver_notice(db,telegram,task["campaign_id"],task["event_id"],tumblr=tumblr)

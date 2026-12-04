@@ -141,6 +141,7 @@ def _catalog(services, action, payload):
         attachments=services.get("attachments"),
         media=services.get("media"),
         telegram=services.get("telegram"),
+        tumblr=services.get("tumblr"),
         analytics=services.get("analytics"), author=services.get("author"))
     if not isinstance(result, dict):
         raise ValueError("catalog_operation_invalid")
@@ -765,7 +766,7 @@ def _campaign_outcome(services, payload):
         raise ValueError("campaign_missing")
     rows = contest.outcomes(payload["campaign_id"])
     notices={item["event_id"]:item["label"] for item in
-             contest.winner_notice_preview(payload["campaign_id"])["items"]}
+             contest.winner_notice_preview(payload["campaign_id"],tumblr=services.get("tumblr"))["items"]}
     entries = {entry["applicant_id"]: entry for entry in contest.entries(payload["campaign_id"])}
     grouped = any("cohort" in entry for entry in entries.values())
     columns = ["name", "status", "label", "value"]
@@ -866,7 +867,7 @@ def perform(action, payload, services):
     if action == "campaign.winner_notice_preview":
         if not isinstance(payload,dict) or set(payload)!={"campaign_id"}:
             raise ValueError("campaign_notice_selection_invalid")
-        preview=_contest(services).winner_notice_preview(payload["campaign_id"])
+        preview=_contest(services).winner_notice_preview(payload["campaign_id"],tumblr=services.get("tumblr"))
         return _done("現在の結果案内を確認しました。", notice_ids=preview["notice_ids"],
                      queued_count=preview["queued"], verified_count=preview["verified"],
                      view=_records_view("結果案内",["name","status"],[
@@ -874,7 +875,7 @@ def perform(action, payload, services):
     if action == "campaign.08" and isinstance(payload,dict) and "notice_ids" in payload:
         if set(payload)!={"campaign_id","notice_ids"}:
             raise ValueError("campaign_notice_selection_invalid")
-        count=_contest(services).authorize_winner_notices(payload["campaign_id"],payload["notice_ids"])
+        count=_contest(services).authorize_winner_notices(payload["campaign_id"],payload["notice_ids"],tumblr=services.get("tumblr"))
         return _done(str(count)+"件の結果確認DMを送信待ちに登録しました。到達確認は企画結果で確認できます。まだ送信完了ではありません。",
                      queued=True,queued_count=count)
     if action == "discovery.registered_tags":

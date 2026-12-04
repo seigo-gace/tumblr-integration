@@ -77,6 +77,50 @@ class IntegratedChannelTests(unittest.TestCase):
         cursor=self.db.execute("SELECT cursor FROM gate_entry_links WHERE link_id=?",(link,)).fetchone()[0]
         self.sync._receive(link,"100",cursor)
         self.sync._admit((link,seq,user,"100",None,"multi"),self.now)
+    def test_tumblr_result_notice_reuses_outbox_with_verified_recipient_and_no_fake_delivery(self):
+        from tumblrkit.gate_entry_runtime import deliver_authorized_notice,tumblr_notice_context
+        self.owner.create("self-tumblr","検証賞品",deadline=self.deadline,winners=1,claim_seconds=60,
+                          entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":0,"both":0},
+                          result_mode="self_check")
+        link=public_url(self.db,"self-tumblr")
+        for subject,blog in zip(UUIDS[:2],("example-one","example-two")):
+            self.assertTrue(c.record_tumblr(self.db,"self-tumblr",{"subject":subject,"blog_name":blog,"followed":True,"earliest_follow_at":self.now-1,"observed_at":self.now},self.now)["qualified"])
+        self.now=self.deadline+1
+        winners=self.owner.draw("self-tumblr").winners
+        self.assertEqual(len(winners),1)
+        self.assertEqual(len(self.owner.pending_notifications("self-tumblr")),2)
+        self.assertEqual(self.owner.winner_notice_preview("self-tumblr")["notice_ids"],[])
+        events=self.owner.pending_notifications("self-tumblr")
+        with self.assertRaisesRegex(ValueError,"campaign_tumblr_dm_not_connected"):
+            deliver_notice(self.db,None,"self-tumblr",events[0]["event_id"])
+        class FixtureSender:
+            def __init__(inner):inner.sent={};inner.reads=0
+            def result_dm_ready(inner,owner):return owner=="owner"
+            def result_dm(inner,owner,subject,blog,event,text):
+                self.assertNotIn(event,inner.sent)
+                self.assertIn(link,text)
+                self.assertNotIn("当選",text)
+                self.assertNotIn("はずれ",text)
+                self.assertEqual(blog,{UUIDS[0]:"example-one",UUIDS[1]:"example-two"}[subject])
+                inner.sent[event]=(subject,text)
+                return {"verified":True,"subject":subject,"message_id":event}
+            def result_dm_readback(inner,owner,subject,event,reference=None):
+                inner.reads+=1
+                return {"verified":inner.sent.get(event,(None,))[0]==subject,"subject":subject,"message_id":event}
+        sender=FixtureSender()
+        preview=self.owner.winner_notice_preview("self-tumblr",tumblr=sender)
+        self.assertEqual(len(preview["notice_ids"]),2)
+        self.owner.authorize_winner_notices("self-tumblr",preview["notice_ids"],tumblr=sender)
+        self.assertIsNone(deliver_authorized_notice(self.db,None))
+        for _ in range(2):
+            self.assertTrue(deliver_authorized_notice(self.db,None,tumblr=sender)["verified"])
+        self.assertEqual(len(sender.sent),2)
+        self.assertEqual(sender.reads,2)
+        self.assertEqual(self.owner.winner_notice_preview("self-tumblr")["verified"],2)
+        self.assertIsNone(deliver_authorized_notice(self.db,None,tumblr=sender))
+        self.assertEqual(len(set(text for subject,text in sender.sent.values())),1)
+        self.assertEqual(self.owner.draw("self-tumblr").winners,winners)
+
     def test_optional_reblog_requires_exact_authenticated_published_post_and_window(self):
         self.owner.create("reblog","賞品",deadline=self.deadline,winners=3,claim_seconds=60,
                           gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,
