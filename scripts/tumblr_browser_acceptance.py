@@ -200,6 +200,28 @@ def main():
                         row=db.execute("SELECT state,sha256,output_bytes FROM media_save_jobs WHERE id=?",(video_job,)).fetchone()
                     assert row==("completed",hashlib.sha256(raw).hexdigest(),len(raw))
                     print("CHROMIUM_MEDIA_MP4_CONVERSION_DOWNLOAD=PASS",flush=True)
+                    # Actual contextual link -> existing assistant, no new model invocation.
+                    follow=page.locator(".next-actions")
+                    expect(follow.get_by_role("link",name="保存状況を見る")).to_be_visible()
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as next_result:
+                        follow.get_by_role("link",name="保存状況を見る").click()
+                    assert next_result.value.json()["action"]=="media.04"
+                    # Search scope is exact and includes already saved files; cache must not redownload.
+                    page.locator("#instruction").fill("検索する\n検索語: candidate-001")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as found:
+                        page.locator("#send").click()
+                    assert found.value.json()["action"]=="library.07"
+                    panel=page.locator(".library-panel").last
+                    expect(panel.get_by_role("button",name="画像保存 1",exact=True)).to_be_visible()
+                    expect(panel.get_by_role("button",name="画像保存 2",exact=True)).to_be_visible()
+                    page.once("dialog",lambda d:d.dismiss())
+                    panel.get_by_role("button",name="検索・絞り込み全件を一括保存").click()
+                    page.once("dialog",lambda d:d.accept())
+                    panel.get_by_role("button",name="検索・絞り込み全件を一括保存").click()
+                    expect(page.locator(".media-batch").last).to_contain_text("全2件：保存確認 2件／失敗 0件／結果未確認 0件／未実行 0件")
+                    assert server.httpd.media_save.list(candidate_id="candidate-001:1")["total"]==2
+                    assert downloader.calls.count(("GET","https://64.media.tumblr.com/fixture-second.png"))==2
+                    print("CHROMIUM_CONTEXTUAL_LINK_AND_ALL_MEDIA_SAVE=PASS",flush=True)
                     page.locator('[data-goal="投稿"]').click()
                     expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","true")
                     page.locator("#clear-goals").click()

@@ -259,15 +259,122 @@
       display("メディア保存履歴を取得できませんでした。表示中の履歴は保持しています。","system");
     }
   }
+  // Reuse authenticated, single-job MediaSave. Never retry an uncertain result.
+  let mediaSaving=false;
+  function mediaTargets(items){
+    const out=[],seen=new Set();
+    for(const item of items){
+      if(!item||item.state!=="visible"||typeof item.candidate_id!=="string")continue;
+      const media=Array.isArray(item.media)?item.media:[];
+      const entries=media.map((m,index)=>({item,index,type:m.type}))
+        .filter(ref=>["video","image"].includes(ref.type)&&libraryMedia(media[ref.index].url));
+      if(!media.length&&["video","video/mp4"].includes(item.type)&&libraryLink(item.url))
+        entries.push({item,index:0,type:"video"});
+      for(const ref of entries){
+        const key=item.candidate_id+":"+ref.index;
+        if(!seen.has(key)){seen.add(key);out.push(ref);}
+      }
+    }
+    return out;
+  }
+  function appendSaveButtons(parent,item){
+    const targets=mediaTargets([item]);
+    for(const ref of targets){
+      const save=document.createElement("button");save.type="button";
+      save.textContent=(ref.type==="image"?"画像保存":"MP4保存")+(targets.length>1?" "+(ref.index+1):"");
+      save.addEventListener("click",()=>mediaSave(item,ref.index,save));parent.appendChild(save);
+    }
+    if(targets.length>1)appendBatchButton(parent,"投稿内すべて保存",async()=>targets);
+  }
+  async function selectedMediaItems(ids){
+    const unique=Array.from(new Set(ids)),out=[];
+    for(let i=0;i<unique.length;i+=50){
+      const chunk=unique.slice(i,i+50);
+      const data=await libraryRequest("/library/selected",{candidate_ids:chunk});
+      if(data.verified!==true||!Array.isArray(data.items)||data.items.length!==chunk.length||
+         data.items.some((item,j)=>item.candidate_id!==chunk[j]))throw new Error("selection_unverified");
+      out.push(...data.items);
+    }
+    return out;
+  }
+  async function allFilteredItems(filter,query){
+    let out=[],total=null;const ids=new Set();
+    for(let offset=0;;offset+=100){
+      const data=await libraryRequest("/library?filter="+encodeURIComponent(filter)+"&query="+encodeURIComponent(query)+"&offset="+offset+"&limit=100");
+      if(data.verified!==true||!Array.isArray(data.items)||!Number.isInteger(data.total)||
+         data.offset!==offset||(total!==null&&total!==data.total)||
+         data.items.length!==Math.min(100,Math.max(0,data.total-offset)))throw new Error("library_changed");
+      total=data.total;
+      for(const item of data.items){
+        if(ids.has(item.candidate_id))throw new Error("library_changed");
+        ids.add(item.candidate_id);out.push(item);
+      }
+      if(out.length===total)return out;
+    }
+  }
+  function appendBatchButton(parent,label,load){
+    const button=document.createElement("button");button.type="button";button.textContent=label;
+    button.addEventListener("click",async()=>{
+      if(mediaSaving)return;
+      mediaSaving=true;button.disabled=true;
+      try{await saveMediaBatch(await load());}
+      catch(error){display("保存対象を確認できません。結果は保存履歴で確認してください。","system");}
+      finally{mediaSaving=false;button.disabled=false;}
+    });
+    parent.appendChild(button);
+  }
+  async function saveMediaBatch(refs){
+    if(!refs.length){display("保存可能な画像・動画がありません。","system");return;}
+    const videos=refs.filter(x=>x.type==="video").length;
+    if(!window.confirm("一括保存対象 "+refs.length+"件（動画 "+videos+"／画像 "+(refs.length-videos)+"）。すべてについて保存の権利・利用規約上の許可を確認済みですか？ 既存の容量・処理制限を守り、順次保存します。画面を開いたままにしてください。"))return;
+    const section=document.createElement("section");section.className="result-view media-batch";
+    const title=document.createElement("h3");title.textContent="一括保存";
+    const progress=document.createElement("p");progress.setAttribute("role","status");
+    const results=document.createElement("div");results.className="media-batch-results";
+    section.append(title,progress,results);messages.appendChild(section);
+    let done=0,failed=0,unknown=0,attempted=0;
+    for(const ref of refs){
+      progress.textContent="処理中 "+(attempted+1)+" / "+refs.length+"件";
+      const line=document.createElement("div");
+      line.textContent=(ref.item.title||ref.item.candidate_id)+" / "+(ref.index+1)+"：";
+      results.appendChild(line);attempted++;
+      try{
+        const response=await fetch("/media/save",{method:"POST",credentials:"same-origin",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({candidate_id:ref.item.candidate_id,media_index:ref.index,rights_confirmed:true})});
+        const data=await response.json();
+        if(!response.ok){
+          const reason=typeof data.error==="string"&&/^[A-Z_]{1,80}$/.test(data.error)?data.error:"";
+          if([400,409,422].includes(response.status)&&reason&&!["MEDIA_BUSY","MEDIA_JOB_IN_PROGRESS"].includes(reason)){
+            failed++;line.append("保存失敗（"+reason+"）");
+          }else{unknown++;line.append("結果未確認");}
+          break;
+        }
+        const job=data.job||data;
+        if(data.verified!==true||job.state!=="completed"||!(/^[0-9a-f]{32}$/.test(job.id||"")))throw new Error("unverified");
+        const link=document.createElement("a");link.href="/media/file/"+job.id;
+        link.textContent=data.from_cache===true?"保存済みファイルを取得":"保存完了・ファイルを取得";
+        line.appendChild(link);done++;
+      }catch(error){unknown++;line.append("結果未確認・自動再送なし");break;}
+    }
+    progress.textContent="全"+refs.length+"件：保存確認 "+done+"件／失敗 "+failed+"件／結果未確認 "+unknown+"件／未実行 "+(refs.length-attempted)+"件";
+    const history=document.createElement("button");history.type="button";history.textContent="保存履歴を確認";
+    history.addEventListener("click",()=>mediaHistory(0));section.appendChild(history);
+    if(attempted<refs.length){
+      const rest=refs.slice(attempted);
+      appendBatchButton(section,"未実行 "+rest.length+"件を保存",async()=>rest);
+    }
+    messages.scrollTop=messages.scrollHeight;
+  }
   async function mediaSave(item,index,button){
     const selected=(item.media||[])[index];
     const direct=selected&&selected.type==="video"&&libraryMedia(selected.url);
     const directImage=selected&&selected.type==="image"&&libraryMedia(selected.url);
-    const postFallback=index===0&&item.type==="video"&&libraryLink(item.url);
-    if(!direct&&!postFallback&&!directImage)return;
+    const postFallback=index===0&&["video","video/mp4"].includes(item.type)&&!(item.media||[]).length&&libraryLink(item.url);
+    if(mediaSaving||(!direct&&!postFallback&&!directImage))return;
     const kind=directImage?"画像":"MP4";
     if(!window.confirm("この"+kind+"の保存について、あなたが権利を持つか、権利者の許諾と利用規約上の保存許可を確認済みですか？ 未確認ならキャンセルしてください。Tumblr本番の投稿操作はしません。"))return;
-    button.disabled=true;
+    mediaSaving=true;button.disabled=true;
     const old=button.textContent;
     button.textContent="確認・変換中";
     try{
@@ -279,7 +386,7 @@
         "。メディア保存履歴から確認してください。","system");
     }catch(error){
       display(kind+"保存できませんでした。権限・動画形式・空き容量・処理上限を確認してください。保存履歴に成否を記録しています。","system");
-    }finally{button.disabled=false;button.textContent=old;}
+    }finally{mediaSaving=false;button.disabled=false;button.textContent=old;}
   }
   async function libraryView(item,index){
     if(!item||!Array.isArray(item.media)||!item.media.length)return;
@@ -324,7 +431,9 @@
     close.addEventListener("click",function(){section.remove();});
     const save=document.createElement("button");save.type="button";save.textContent="MP4保存";
     save.addEventListener("click",function(){mediaSave(item,media[cursor].originalIndex,save);});
-    toolbar.append(prev,position,next,save,close);section.append(heading,body,toolbar);
+    toolbar.append(prev,position,next,save,close);
+    if(mediaTargets([item]).length>1)appendBatchButton(toolbar,"投稿内すべて保存",async()=>mediaTargets([item]));
+    section.append(heading,body,toolbar);
     messages.appendChild(section);messages.scrollTop=messages.scrollHeight;
     await render();
   }
@@ -526,6 +635,8 @@
             note.textContent="動画参照（直接再生は未取得）";
             card.appendChild(note);
           }
+          const save=document.createElement("button");save.type="button";save.textContent=ref.type==="image"?"画像保存":"MP4保存";
+          save.addEventListener("click",()=>mediaSave(ref.item,ref.index,save));card.appendChild(save);
           grid.appendChild(card);
         });
         previous.disabled=offset===0;
@@ -545,9 +656,13 @@
       close.addEventListener("click",function(){panel.remove();});
       renderMediaPage();
       panel.append(grid,pager,close);
+      appendBatchButton(panel,"選択したメディアをすべて保存",async()=>mediaTargets(selected));
       messages.appendChild(panel);messages.scrollTop=messages.scrollHeight;
     });
     bulk.appendChild(viewSelected);
+    appendBatchButton(bulk,"選択した投稿を一括保存",async()=>mediaTargets(await selectedMediaItems(Array.from(librarySelection))));
+    appendBatchButton(bulk,"表示中の投稿を一括保存",async()=>mediaTargets(data.items));
+    appendBatchButton(bulk,"検索・絞り込み全件を一括保存",async()=>mediaTargets(await allFilteredItems(data.filter||"all",data.query||"")));
     const history=document.createElement("button");history.type="button";
     history.textContent="メディア保存履歴";history.addEventListener("click",function(){mediaHistory(0);});
     bulk.appendChild(history);
@@ -588,13 +703,7 @@
       open.disabled=!(item.media||[]).length||item.state!=="visible";
       open.addEventListener("click",function(){libraryView(item,item.last_media_index);});
       actions.appendChild(open);
-      if(item.state==="visible"&&item.type==="video"&&!((item.media||[]).some(function(m){return m.type==="video"&&libraryMedia(m.url);}))){
-        const fallback=document.createElement("button");
-        fallback.type="button";fallback.textContent="MP4保存";
-        fallback.title="直接動画URLがない投稿から許可済み取得経路を確認";
-        fallback.addEventListener("click",function(){mediaSave(item,0,fallback);});
-        actions.appendChild(fallback);
-      }
+      appendSaveButtons(actions,item);
       const source=libraryLink(item.url);
       if(source){const a=document.createElement("a");a.href=source;a.target="_blank";a.rel="noopener noreferrer";a.textContent="出典";actions.appendChild(a);}
       card.appendChild(actions);
@@ -1016,6 +1125,7 @@
                     }finally{reblogDraft.disabled=false;}
                   });
                   td.appendChild(reblogDraft);
+                  appendBatchButton(td,"画像・動画保存",async()=>mediaTargets(await selectedMediaItems([record.candidate_id])));
                 }
               }
             }catch(error){td.textContent="リンク無効";}
@@ -1118,6 +1228,10 @@
           pager.appendChild(button);
         });
       if(pager.children.length)section.appendChild(pager);
+    }
+    if(view.action==="tumblr.discover"){
+      const ids=rows.map(r=>r.candidate_id).filter(id=>typeof id==="string"&&/^[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}$/.test(id));
+      if(ids.length)appendBatchButton(section,"表示中の投稿を一括保存",async()=>mediaTargets(await selectedMediaItems(ids)));
     }
     if(view.action==="engagement.06"){
       const history=document.createElement("button");
@@ -1274,6 +1388,68 @@
     assist.hidden=!open;
     confirm.hidden=!(turn&&turn.state==="confirmation_required"&&turn.request_id);
   }
+  // Bounded, task-specific predictions from the existing 79-operation vocabulary.
+  // Link clicks enter the same conversation parser; no speculative AI request or mutation.
+  const followNames={
+    account:["接続状態を見る","接続を開始","再認証する","操作権限を見る","設定を確認する","接続を解除する"],
+    discovery:["新着を巡回","フォロワーを確認","フォロー先を巡回","新しいブログを探す","タグから探す","対象を登録・解除","差分を見る"],
+    library:["投稿一覧を見る","画像・動画を開く","既読にする","お気に入りに登録","あとで見るに登録","前回の続きから見る","検索する","登録を解除"],
+    media:["保存候補を見る","動画をMP4で保存","画像を保存","保存状況を見る","保存失敗を再試行","保存済みを探す","容量を確認"],
+    engagement:["スキを付ける","リブログ下書きを作る","リブログする","フォロー候補を見る","フォローする","交流履歴を見る","操作を取り消す"],
+    publisher:["投稿文をゼロから作る","元文を手直しする","過去文から作り直す","画像・動画を添付","タグを提案","プレビューする","今すぐ投稿","予約投稿","予約を変更","投稿を編集","投稿を削除","投稿結果を見る"],
+    campaign:["新規企画を作る","企画文を作る","応募条件を設定","応募状況を見る","重複・無効候補を見る","応募締切を変更","抽選を実行","当選者へ通知","期限切れを確認","繰り上げを行う","企画を終了","企画結果を見る"],
+    referral:["紹介リンクを発行","ワンタッチ共有文を作る","リンクを共有","紹介キャンペーンを設定","紹介成立を確認","段階特典を設定","特典達成を確認","付与履歴を見る","紹介リンクを停止"],
+    analytics:["今日の集計","今週の集計","今月の集計","期間比較","フォロワー推移","投稿別反応","キャンペーン成果","紹介成果","Telegram流入経路","未分類流入を見る","レポートを出す"]
+  };
+  const followOrder={
+    account:[[4,5],[1,4],[1,4],[1,5],[1,3],[1,2]],
+    discovery:[[7,"library.01","engagement.04"],[3,"engagement.04"],[7,"library.01"],[5,"engagement.04"],[7,"library.01"],[1,7],[1,"library.01"]],
+    library:[[7,6,"media.01"],[4,5,"media.04"],[1,6],[1,7],[1,6],[4,5,"media.04"],[1,6,"media.01"],[1,7]],
+    media:[[4,7,"library.01"],[4,7],[4,7],[6,7],[4,7],[4,7],[4,1]],
+    engagement:[[6,4],[ "publisher.06","publisher.07",6],[6,"publisher.12"],[5,6],[6,4],[7,4],[6,4]],
+    publisher:[[6,4,5],[6,5],[6,4],[6,5],[6,4],[7,8,2],[12,10],[9,12],[12,6],[12,6],[12,1],[10,1]],
+    campaign:[[3,2,4],[4,3],[2,4],[5,12,7],[4,12],[4,2],[8,12],[12,9],[10,12],[8,12],[12,"analytics.07"],["analytics.07",4]],
+    referral:[[2,3,7],[3,7],[5,7],[6,1],[7,8],[1,7],[8,"analytics.08"],[7,"analytics.08"],[8,7]],
+    analytics:[[2,4,11],[3,4,11],[4,5,11],[5,11],[4,6,11],[4,11],[9,11],[9,11],[10,8,11],[9,11],[1,4]]
+  };
+  const followAliases={"tumblr.discover":"discovery.05","tumblr.list_posts":"publisher.12","tumblr.publish_draft":"publisher.07",
+    "tumblr.edit_post":"publisher.10","tumblr.delete_post":"publisher.11","tumblr.reconcile_post":"publisher.12",
+    "telegram.publish_announcement":"campaign.02","telegram.check_membership":"referral.05",
+    "analytics.get_summary":"analytics.01","engagement.like":"engagement.01","engagement.reblog":"engagement.03","engagement.follow":"engagement.05"};
+  function renderFollowups(turn){
+    for(const old of messages.querySelectorAll(".next-actions"))old.remove();
+    if(!turn||turn.state!=="completed")return;
+    const action=followAliases[turn.action]||turn.action||"";
+    const [domain,num]=action.split(".");
+    const options=followOrder[domain]?.[Number(num)-1];
+    if(!options)return;
+    const ctx=turn.next_context||{};
+    const nav=document.createElement("nav");nav.className="next-actions";
+    nav.setAttribute("aria-label","次に何をしますか？");
+    const heading=document.createElement("strong");heading.textContent="次に何をしますか？";nav.appendChild(heading);
+    for(const option of options){
+      const id=typeof option==="number"?domain+"."+String(option).padStart(2,"0"):option;
+      const [area,n]=id.split(".");
+      const label=followNames[area]?.[Number(n)-1];
+      if(!label)continue;
+      let command=label;
+      const append=(key,caption)=>{
+        if(typeof ctx[key]==="string"&&/^[A-Za-z0-9_.:\-]{1,150}$/.test(ctx[key]))command+="\n"+caption+": "+ctx[key];
+      };
+      if((area==="campaign"&&n!=="01")||(area==="referral"&&n!=="04")||(area==="analytics"&&["07","08"].includes(n)))append("campaign_id","企画ID");
+      if(area==="publisher"&&["02","03","04","05","06","07","08"].includes(n))append("draft_id","下書きID");
+      if((area==="library"&&["02","03","04","05","08"].includes(n))||(area==="media"&&n==="06")||(area==="analytics"&&n==="06"))append("candidate_id","候補ID");
+      if(area==="referral"&&["02","09"].includes(n))append("referrer_id","紹介者");
+      const link=document.createElement("a");link.href="#";link.textContent=label;
+      link.addEventListener("click",event=>{
+        event.preventDefault();
+        if(sending||assistantBusy||pendingState)return;
+        lastText=command;display(command,"user");post({message:command});
+      });
+      nav.appendChild(link);
+    }
+    messages.appendChild(nav);
+  }
   function apply(turn){
     display(turn.text||"応答を表示できません。実行していません。","system");
     if(Array.isArray(turn.views)&&turn.views.length)turn.views.forEach(renderView);
@@ -1283,6 +1459,8 @@
     pendingState=turn.state==="input_required"||turn.state==="confirmation_required"?turn.state:null;
     pending=pendingState&&turn.request_id?turn.request_id:null;
     showAssist(turn);
+    renderFollowups(turn);
+    messages.scrollTop=messages.scrollHeight;
   }
   function canRetryInput(payload){
     return Boolean(payload&&pendingState==="input_required"&&pending&&
