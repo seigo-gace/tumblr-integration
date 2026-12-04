@@ -1,25 +1,28 @@
 <!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light"><title>TGtumbler | Tumblr操作</title>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark"><meta name="theme-color" content="#10101a"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/assistant-icon.svg"><title>TGtumbler | Tumblr操作</title>
 <link rel="stylesheet" href="./styles.css"></head>
 <body><main class="layout">
 <section class="workspace" aria-label="操作チャット">
 
-<div class="workspace-heading"><h1 id="selected-title">Assistant</h1><button id="show-library" type="button" title="保存した候補を閲覧">ライブラリ</button><button id="tumblr-connect" type="button" title="Tumblrアカウントを連携">Tumblr連携</button><a href="/privacy/requests">個人情報請求</a><span id="oauth-status" class="oauth-status" role="status">Tumblr：状態確認中</span><span id="connection" class="visually-hidden" role="status">外部接続：未設定</span><span id="selected-description" hidden>AI Assistant</span><span id="revision" data-commit="__TUMBLR_COMMIT__" hidden>__TUMBLR_COMMIT__</span></div>
+<header class="workspace-heading"><div class="assistant-brand"><img src="/assistant-icon.svg" alt="" width="38" height="38"><div><h1 id="selected-title">AIアシスタント</h1><small>TGtumbler</small></div></div><button id="tools-toggle" type="button" aria-controls="owner-tools" aria-expanded="false" aria-label="補助メニュー">☰</button><span id="selected-description" hidden>AI Assistant</span><span id="revision" data-commit="__TUMBLR_COMMIT__" hidden>__TUMBLR_COMMIT__</span></header>
 <div id="messages" class="messages" role="log" aria-live="polite"></div>
-<form id="chat-form"><label class="visually-hidden" for="instruction">やりたいこと</label><div class="composer"><label for="attachments" class="attach-button" title="写真・ファイルを添付" aria-label="写真・ファイルを添付">＋</label><input id="attachments" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,.txt,.pdf,.docx,.xlsx,.pptx,.zip" class="visually-hidden"><textarea id="instruction" rows="2" placeholder="メッセージを入力" required maxlength="2000"></textarea><button id="send" type="submit" aria-label="送信">送信</button></div><div id="attachment-list" class="attachment-list" aria-live="polite"></div></form>
-<section class="draft-workspace" aria-label="下書き管理"><div class="draft-header"><h2 class="visually-hidden">下書き</h2><div class="draft-actions"><button id="save-draft" type="button">入力を保存</button><button id="show-drafts" type="button">保存一覧を表示</button></div></div><div id="draft-list" class="draft-list" aria-live="polite"></div></section>
+
 <div id="assist" class="assist" hidden><span>補助・復旧</span><button type="button" id="retry">再試行</button><button type="button" id="draft">下書きを残す</button><button type="button" id="abort">中断</button><button type="button" id="confirm" hidden>この内容で実行する</button></div>
+<form id="chat-form"><label class="visually-hidden" for="instruction">やりたいこと</label><div class="composer"><label for="attachments" class="attach-button" title="写真・ファイルを添付" aria-label="写真・ファイルを添付">＋</label><input id="attachments" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,.txt,.pdf,.docx,.xlsx,.pptx,.zip" class="visually-hidden"><textarea id="instruction" rows="2" placeholder="メッセージを入力" required maxlength="2000"></textarea><button id="send" type="submit" aria-label="送信">送信</button></div><div id="attachment-list" class="attachment-list" aria-live="polite"></div></form>
+<aside id="owner-tools" class="owner-tools" aria-label="補助情報と管理"><div class="tools-heading"><h2>操作情報</h2><button id="tools-close" type="button" aria-label="補助メニューを閉じる">閉じる</button></div><section class="context-card"><h3>現在の操作</h3><p id="operation-status" role="status">入力待ち</p><span id="connection" class="visually-hidden" role="status">外部接続：未設定</span></section><section class="context-card"><h3>接続・管理</h3><span id="oauth-status" class="oauth-status" role="status">Tumblr：状態確認中</span><button id="show-library" type="button" title="保存した候補を閲覧">ライブラリ</button><button id="tumblr-connect" type="button" title="Tumblrアカウントを連携">Tumblr連携</button><a href="/privacy/requests">個人情報請求</a></section><section class="draft-workspace" aria-label="下書き管理"><div class="draft-header"><h2 class="visually-hidden">下書き</h2><div class="draft-actions"><button id="save-draft" type="button">入力を保存</button><button id="show-drafts" type="button">保存一覧を表示</button></div></div><div id="draft-list" class="draft-list" aria-live="polite"></div></section></aside>
 <section class="goals" aria-label="5目的ショートカット">
   <div class="goals-heading"><h2>操作ショートカット</h2><button id="clear-goals" type="button">解除</button></div>
   <div class="goal-grid" id="goal-grid" role="group" aria-label="操作目的">
-    <button class="goal" type="button" data-goal="巡回" aria-pressed="false">巡回</button>
-    <button class="goal" type="button" data-goal="投稿" aria-pressed="false">投稿</button>
-    <button class="goal" type="button" data-goal="キャンペーン" aria-pressed="false">キャンペーン</button>
-      <button class="goal" type="button" data-goal="集計" aria-pressed="false">集計</button>
-    <button class="goal" type="button" data-goal="メディア" aria-pressed="false">メディア</button>
+    <button class="goal" type="button" data-goal="巡回" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>巡回</span></button>
+    <button class="goal" type="button" data-goal="投稿" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5H5v14h14v-7M14 4l6 6M10 14l1-4 8-8 4 4-8 8-5 1Z"/></svg><span>投稿</span></button>
+    <button class="goal" type="button" data-goal="キャンペーン" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8M12 8v13M12 8C1 8 7-2 12 8c5-10 11 0 0 0"/></svg><span>キャンペーン</span></button>
+      <button class="goal" type="button" data-goal="集計" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16M6 17v-6M12 17V4M18 17V8"/></svg><span>集計</span></button>
+    <button class="goal" type="button" data-goal="メディア" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/></svg><span>メディア</span></button>
   </div>
   <p id="goal-selection" class="goal-selection" aria-live="polite"></p>
 </section>
+
+
 
 </section></main><script src="./app.js" defer></script></body></html>

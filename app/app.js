@@ -8,6 +8,18 @@
   const connection=document.getElementById("connection");
   const oauthStatus=document.getElementById("oauth-status");
   const connect=document.getElementById("tumblr-connect");
+  const toolsToggle=document.getElementById("tools-toggle");
+  const toolsPanel=document.getElementById("owner-tools");
+  function setTools(open){toolsPanel.classList.toggle("is-open",open);toolsToggle.setAttribute("aria-expanded",String(open));}
+  toolsToggle.addEventListener("click",()=>setTools(!toolsPanel.classList.contains("is-open")));
+  document.getElementById("tools-close").addEventListener("click",()=>{setTools(false);toolsToggle.focus();});
+  const compactLayout=window.matchMedia("(max-width:1099px)");
+  compactLayout.addEventListener("change",()=>setTools(false));
+  document.addEventListener("keydown",event=>{if(event.key==="Escape"&&toolsPanel.classList.contains("is-open")){setTools(false);toolsToggle.focus();}});
+  function revealTools(){if(window.matchMedia("(max-width:1099px)").matches)setTools(true);}
+  function closeMobileTools(){if(window.matchMedia("(max-width:1099px)").matches)setTools(false);}
+  document.getElementById("show-library").addEventListener("click",closeMobileTools);
+  document.getElementById("show-drafts").addEventListener("click",revealTools);
   // Local, authenticated status only. It never probes or refreshes Tumblr.
   async function showOAuthStatus(){
     try{
@@ -1605,6 +1617,7 @@
     connection.textContent=turn.executed?"外部操作：結果を確認":"外部接続：未実行";
     pendingState=turn.state==="input_required"||turn.state==="confirmation_required"?turn.state:null;
     pending=pendingState&&turn.request_id?turn.request_id:null;
+    document.getElementById("operation-status").textContent=turn.state==="confirmation_required"?"実行確認待ち":turn.state==="input_required"?"追加入力待ち":turn.state==="completed"?"応答完了":turn.state==="aborted"?"中断": "応答を確認";
     showAssist(turn);
     renderFollowups(turn);
     messages.scrollTop=messages.scrollHeight;
@@ -1623,10 +1636,12 @@
     assist.hidden=false;
     confirm.hidden=true;
     connection.textContent="外部接続：結果未確認";
+    document.getElementById("operation-status").textContent="結果未確認";
   }
   async function post(payload, fromForm=false){
     if(assistantBusy||(sending&&!fromForm))return;
     assistantBusy=true;
+    document.getElementById("operation-status").textContent="AI応答を処理中";
     let sent=JSON.parse(JSON.stringify(payload));
     const continued=new Set();
     try{
@@ -2185,6 +2200,7 @@
     }).finally(function(){saveDraft.disabled=false;});
   });
   showDrafts.addEventListener("click",function(){refreshDrafts();});
+  instruction.addEventListener("focus",closeMobileTools);
   instruction.addEventListener("keydown",function(event){
     if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)){
       event.preventDefault();
