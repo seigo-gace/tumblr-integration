@@ -318,8 +318,27 @@ function harness() {
     });
     return nodes.get(id);
   }
+  const rendered = [];
+  const messages = {
+    scrollTop: 0, scrollHeight: 0,
+    querySelectorAll(selector) {
+      assert.equal(selector, ".next-actions");
+      return rendered.filter(x => x.className === "next-actions");
+    },
+    appendChild(child) { rendered.push(child); }
+  };
+  function element(tag) {
+    return {
+      tag, children: [], handlers: {},
+      setAttribute() {},
+      appendChild(child) { this.children.push(child); },
+      addEventListener(name, fn) { this.handlers[name] = fn; },
+      remove() { const i=rendered.indexOf(this);if(i>=0)rendered.splice(i,1); }
+    };
+  }
   const context = vm.createContext({
-    document: {getElementById: node},
+    document: {getElementById: node, createElement: element},
+    messages,
     form: node("form"), confirm: node("confirm"), assist: node("assist"),
     connection: node("connection"), instruction: node("instruction"),
     sendButton: node("send"), selectedGoals: new Set(["投稿"]),
@@ -357,9 +376,24 @@ function harness() {
   const waiting = id => ({state: "input_required", request_id: id,
                           text: "本文を書いてください", recovery: true});
   const done = {state: "completed", text: "完了", executed: false};
-  return {calls, notices, replies, node, context, click, send, waiting, done};
+  return {calls, notices, replies, node, context, click, send, waiting, done, rendered};
 }
 (async () => {
+  {
+    const h=harness();
+    await h.send("企画を表示",{...h.done,action:"campaign.04",next_context:{campaign_id:"fixture"}});
+    assert.equal(h.calls.length,1,"suggestions must not dispatch");
+    const nav=h.rendered.find(x=>x.className==="next-actions");
+    assert.ok(nav);
+    const next=nav.children.find(x=>x.textContent==="企画結果を見る");
+    assert.ok(next);
+    h.replies.push(h.done);
+    next.handlers.click({preventDefault(){}});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(h.calls.length,2);
+    assert.deepEqual(h.calls[1],{message:"企画結果を見る\n企画ID: fixture"});
+    assert.equal(h.rendered.length,0);
+  }
   {
     const h = harness();
     await h.send("本文付きの初回依頼", null);

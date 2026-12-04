@@ -1154,6 +1154,13 @@ class Assistant:
         # Saved preview text and bounded authoring metadata must not be truncated.
         limit = 6000 if action == "publisher.06" else 2000
         response = self._pack("completed", text[:limit], external, action=action, provider="conversation")
+        context = {}
+        for key in ("campaign_id", "draft_id", "candidate_id", "referrer_id", "target", "period"):
+            value = result.get(key, fields.get(key))
+            if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:\-]{1,150}", value):
+                context[key] = value
+        if context:
+            response["next_context"] = context
         if action == "discovery.01":
             response["view"] = self._result_view("tumblr.discover", result)
         if isinstance(result.get("view"), dict) and result["view"].get("kind") in (
