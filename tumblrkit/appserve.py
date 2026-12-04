@@ -35,6 +35,8 @@ from tumblrkit.attachments import AttachmentStore, AttachmentError, MAX_ATTACHME
 COMMIT_MARK = "__TUMBLR_COMMIT__"
 COMMIT_RE = re.compile(r"[0-9a-f]{7,40}\Z")
 STATIC_NAMES = ("index.html", "styles.css", "app.js")
+RESULT_MEDIA_NAMES = ("result-win.mp4", "result-lose.mp4")
+RELEASE_NAMES = STATIC_NAMES + RESULT_MEDIA_NAMES
 CONTENT_TYPES = {
     "index.html": "text/html; charset=utf-8",
     "styles.css": "text/css; charset=utf-8",
@@ -139,9 +141,9 @@ def _release_commit(release):
         files = meta["files"]
     except (OSError, json.JSONDecodeError, KeyError, TypeError):
         raise ServeError("INTEGRITY_MISMATCH") from None
-    if not isinstance(files, dict) or set(files) != set(STATIC_NAMES):
+    if not isinstance(files, dict) or set(files) not in (set(STATIC_NAMES),set(RELEASE_NAMES)):
         raise ServeError("INTEGRITY_MISMATCH")
-    for name in STATIC_NAMES:
+    for name in files:
         path = release / name
         if files[name] != _sha256(path):
             raise ServeError("INTEGRITY_MISMATCH")
@@ -164,9 +166,9 @@ def build_release(app_dir, dest, commit):
     release.mkdir(parents=True)
     html = source_html.replace(COMMIT_MARK, commit)
     (release / "index.html").write_text(html, encoding="utf-8")
-    for name in STATIC_NAMES[1:]:
+    for name in RELEASE_NAMES[1:]:
         shutil.copyfile(app_dir / name, release / name)
-    files = {name: _sha256(release / name) for name in STATIC_NAMES}
+    files = {name: _sha256(release / name) for name in RELEASE_NAMES}
     (release / "RELEASE.json").write_text(
         json.dumps({"commit": commit, "files": files}, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -285,7 +287,7 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
-    def _send(self, status, body, content_type, extra=None, *, participant_form=False):
+    def _send(self, status, body, content_type, extra=None, *, participant_form=False, head_only=False):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -302,7 +304,8 @@ class _Handler(BaseHTTPRequestHandler):
             for key, value in extra:
                 self.send_header(key, value)
         self.end_headers()
-        self.wfile.write(data)
+        if not head_only:
+            self.wfile.write(data)
 
     def _json(self, status, payload):
         self._send(status, json.dumps(payload, sort_keys=True), "application/json; charset=utf-8")
@@ -383,6 +386,14 @@ class _Handler(BaseHTTPRequestHandler):
             ("Set-Cookie", self._session_cookie()),
         ))
         return True
+
+    def do_HEAD(self):
+        from tumblrkit.campaign_participant import handle_animation
+        if not _client_is_loopback(self):
+            self._send(403,"","text/plain",head_only=True)
+            return
+        if not handle_animation(self,urlsplit(self.path),head_only=True):
+            self._send(404,"","text/plain",head_only=True)
 
     def do_GET(self):
         if not _client_is_loopback(self):

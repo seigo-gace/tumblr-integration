@@ -67,4 +67,9 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install playwright==1.51.0
       - run: python -m playwright install --with-deps chromium
+      # Use the installed branded Chrome decoder for the supplied H.264 MP4.
+      # The unbranded headless shell may omit proprietary media codecs.
+      - run: google-chrome --version
       - run: PYTHONPATH=. python scripts/tumblr_participant_browser_acceptance.py
+        env:
+          PARTICIPANT_BROWSER_CHANNEL: chrome

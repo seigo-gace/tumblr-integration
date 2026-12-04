@@ -196,7 +196,7 @@ def main():
                         sync._admit((link,1,user,"100",None,name),moment)
                         assert db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone()==("verified",)
                 with sync_playwright() as pw:
-                    browser=pw.chromium.launch(args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
+                    browser=pw.chromium.launch(channel=os.environ.get("PARTICIPANT_BROWSER_CHANNEL") or None,args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
                     def context():
                         # Only this ephemeral loopback fixture uses a self-signed cert.
                         ctx=browser.new_context(ignore_https_errors=True,viewport={"width":390,"height":844})
@@ -355,11 +355,26 @@ def main():
                         mobile_page.set_viewport_size({"width":320,"height":720})
                         mobile_page.goto(link)
                         expect(mobile_page.get_by_role("button",name="抽選結果を確認する")).to_be_visible()
+                        expect(mobile_page.locator("video")).to_have_count(0)
                         expect(mobile_page.get_by_text("当選です",exact=False)).to_have_count(0)
                         expect(mobile_page.get_by_text("はずれ",exact=False)).to_have_count(0)
                         assert mobile_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                         assert mobile_page.locator("button").first.bounding_box()["height"]>=44
                         mobile_page.get_by_role("button",name="抽選結果を確認する").click()
+                        clip=mobile_page.locator("video")
+                        expect(clip).to_be_visible()
+                        expected_clip="win" if user in winners else "lose"
+                        expect(clip).to_have_attribute("src","/participate/animation/"+expected_clip+".mp4")
+                        expect(clip).to_have_attribute("autoplay","")
+                        expect(clip).to_have_attribute("playsinline","")
+                        # Keep the production CSP; inspect native media state via the test driver.
+                        deadline=time.monotonic()+10
+                        while not clip.evaluate("(v) => v.readyState >= 2 && v.currentTime > 0"):
+                            if time.monotonic()>=deadline:
+                                raise AssertionError(clip.evaluate("(v) => ({ready:v.readyState,time:v.currentTime,error:v.error?.code,paused:v.paused})"))
+                            time.sleep(0.1)
+                        assert abs(clip.evaluate("(v) => v.duration")-5)<0.1
+                        assert clip.bounding_box()["width"]<=320
                         if user in winners:
                             expect(mobile_page.get_by_text("当選です",exact=False)).to_be_visible()
                             expect(mobile_page.get_by_label("住所")).to_be_visible()
@@ -367,10 +382,34 @@ def main():
                             expect(mobile_page.get_by_text("はずれ",exact=False)).to_be_visible()
                             expect(mobile_page.get_by_label("住所")).to_have_count(0)
                         mobile_page.goto(link)
+                        assert mobile_page.locator("video").get_attribute("autoplay") is None
                         expect(mobile_page.get_by_text("当選です" if user in winners else "はずれ",exact=False)).to_be_visible()
                         assert mobile_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                        # A blocked or unsupported clip must not gate the already-fixed outcome or claim.
+                        mobile_page.route("**/participate/animation/*.mp4",lambda route:route.abort())
+                        mobile_page.reload()
+                        broken=mobile_page.locator("video")
+                        broken.evaluate("(v) => {v.preload='auto'; v.load();}")
+                        deadline=time.monotonic()+10
+                        while not broken.evaluate("(v) => v.error !== null"):
+                            if time.monotonic()>=deadline:raise AssertionError("blocked video did not report error")
+                            time.sleep(0.1)
+                        expect(mobile_page.get_by_text("当選です" if user in winners else "はずれ",exact=False)).to_be_visible()
+                        if user in winners:
+                            mobile_page.get_by_label("お届け先氏名").fill("Fixture Telegram recipient")
+                            mobile_page.get_by_label("郵便番号").fill("000-0000")
+                            mobile_page.get_by_label("住所").fill("Fixture address")
+                            mobile_page.get_by_role("checkbox").first.check()
+                            mobile_page.get_by_role("button",name="受取手続きを確定").click()
+                            expect(mobile_page.get_by_text("受取手続きが完了しました")).to_be_visible()
+                            with closing(connect(dbpath)) as db:
+                                assert db.execute("SELECT status FROM campaign_entries WHERE campaign_id=? AND applicant_id=?",("self-check",user)).fetchone()==("claimed",)
+                        else:
+                            expect(mobile_page.get_by_label("住所")).to_have_count(0)
                         mobile.close()
+                    print("CHROMIUM_RESULT_VIDEO_FAILURE_FALLBACK=PASS",flush=True)
                     print("CHROMIUM_MOBILE_SELF_CHECK=PASS",flush=True)
+                    print("CHROMIUM_RESULT_VIDEO_WIN_LOSE_PLAYBACK=PASS",flush=True)
                     # An isolated Tumblr-only entrant uses OAuth identity, not a Telegram ticket.
                     provider.subject="t:BrowserFixture004"
                     with closing(connect(dbpath)) as db:
@@ -392,7 +431,13 @@ def main():
                     tpage.get_by_role("button",name="Tumblr認証・結果確認").click()
                     expect(tpage.get_by_role("button",name="抽選結果を確認する")).to_be_visible()
                     expect(tpage.get_by_text("当選です",exact=False)).to_have_count(0)
+                    tpage.route("**/participate/animation/*.mp4",lambda route:route.abort())
                     tpage.get_by_role("button",name="抽選結果を確認する").click()
+                    expect(tpage.locator("video")).to_have_attribute("src","/participate/animation/win.mp4")
+                    deadline=time.monotonic()+10
+                    while not tpage.locator("video").evaluate("(v) => v.error !== null"):
+                        if time.monotonic()>=deadline:raise AssertionError("blocked Tumblr video did not report error")
+                        time.sleep(0.1)
                     expect(tpage.get_by_text("当選です",exact=False)).to_be_visible()
                     assert tpage.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     tpage.get_by_label("お届け先氏名").fill("Fixture Tumblr recipient")
@@ -407,6 +452,7 @@ def main():
                     assert provider.calls==13
                     tumblr_mobile.close()
                     print("CHROMIUM_MOBILE_TUMBLR_SELF_CHECK=PASS",flush=True)
+                    print("CHROMIUM_TUMBLR_VIDEO_FAILURE_CLAIM=PASS",flush=True)
                     browser.close()
                 tls.close()
 if __name__=="__main__":

@@ -101,6 +101,38 @@ class AppServeTests(unittest.TestCase):
         meta = json.loads((release / "RELEASE.json").read_text(encoding="utf-8"))
         self.assertEqual(meta["files"]["app.js"], hashlib.sha256((APP / "app.js").read_bytes()).hexdigest())
 
+    def test_result_video_delivery_range_and_release_integrity(self):
+        release=build_release(APP,self.tmp,SHA_A)
+        with AppServer(release,TOKEN) as server:
+            base=f"http://127.0.0.1:{server.port}"
+            for kind in ("win","lose"):
+                url=base+"/participate/animation/"+kind+".mp4"
+                expected=(APP/("result-"+kind+".mp4")).read_bytes()
+                status,body,headers=fetch(url)
+                self.assertEqual((status,body),(200,expected))
+                self.assertEqual(headers["Content-Type"],"video/mp4")
+                self.assertEqual(headers["Accept-Ranges"],"bytes")
+                status,body,headers=fetch(url,headers={"Range":"bytes=0-1"})
+                self.assertEqual((status,body),(206,expected[:2]))
+                self.assertEqual(headers["Content-Range"],f"bytes 0-1/{len(expected)}")
+                self.assertEqual(fetch(url,headers={"Range":"bytes=-10"})[1],expected[-10:])
+                self.assertEqual(fetch(url,headers={"Range":"bytes=999999999-"} )[0],416)
+                status,body,headers=fetch(url,method="HEAD")
+                self.assertEqual((status,body),(200,b""))
+                self.assertEqual(int(headers["Content-Length"]),len(expected))
+                self.assertEqual(fetch(url+"?unexpected=1")[0],400)
+            self.assertEqual(fetch(base+"/participate/animation/unknown.mp4")[0],404)
+        # Older release manifests must remain rollback-capable.
+        meta_path=release/"RELEASE.json"
+        meta=json.loads(meta_path.read_text())
+        for kind in ("win","lose"):
+            name="result-"+kind+".mp4"
+            del meta["files"][name]
+            (release/name).unlink()
+        meta_path.write_text(json.dumps(meta))
+        build_release(APP,self.tmp,SHA_B)
+        self.assertEqual(rollback_release(self.tmp),SHA_A)
+
     def test_existing_telegram_owner_adapter_is_available_to_app_bridge(self):
         class OwnerTelegram:
             def __init__(self):
