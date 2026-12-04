@@ -616,5 +616,82 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(401, status)
 
 
+class GeminiWritingContractTests(unittest.TestCase):
+    class Transport:
+        def __init__(self, payload):
+            self.payload = payload
+            self.calls = []
+        def post(self, url, headers, body):
+            self.calls.append(json.loads(body))
+            return 200, self.payload
+
+    @staticmethod
+    def payload(plan, reason="STOP"):
+        return {"candidates": [{"finishReason": reason, "content": {"parts": [
+            {"text": "private reasoning", "thought": True},
+            {"text": json.dumps(plan, ensure_ascii=False)}]}}]}
+
+    def assistant(self, payload):
+        from tumblrkit.assistant import HttpProvider
+        transport = self.Transport(payload)
+        provider = HttpProvider("gemini", "https://example.invalid", {}, True, transport)
+        adapter = RecordingAdapter()
+        assistant = Assistant(bridge=Bridge({"tumblr": adapter}), providers=[provider])
+        return assistant, transport, adapter
+
+    def test_campaign_consultation_uses_small_schema_without_dispatch(self):
+        app, transport, adapter = self.assistant(self.payload({
+            "reply": "お年玉プレゼントの告知原稿です。", "question": ""}))
+        response = app.turn("キャンペーン告知文の文章構成の方法を教えて。完成原稿を作成してください。")
+        self.assertEqual(response["state"], "guidance")
+        self.assertEqual(response["provider"], "gemini")
+        self.assertIn("お年玉プレゼント", response["text"])
+        self.assertFalse(response["executed"])
+        self.assertEqual(adapter.calls, 0)
+        self.assertEqual(len(transport.calls), 1)
+        request = transport.calls[0]
+        schema = request["generationConfig"]["responseJsonSchema"]
+        self.assertEqual(set(schema["required"]), {"reply", "question"})
+        self.assertNotIn("library.04", request["contents"][0]["parts"][0]["text"])
+        self.assertNotIn("private reasoning", response["text"])
+
+    def test_compose_uses_compatible_fields_text_schema(self):
+        app, transport, adapter = self.assistant(self.payload({
+            "action": "publisher.01", "question": "", "fields": {"text": "告知の導入文です。"}}))
+        response = app.author_copy("campaign", {"prize": "景品"})
+        self.assertEqual(response["provider"], "gemini")
+        self.assertEqual(response["text"], "告知の導入文です。")
+        schema = transport.calls[0]["generationConfig"]["responseJsonSchema"]
+        self.assertEqual(schema["properties"]["fields"]["required"], ["text"])
+        self.assertEqual(adapter.calls, 0)
+
+    def test_gemini_incomplete_and_invalid_json_stay_closed(self):
+        cases = [
+            (self.payload({"reply": "partial"}, "MAX_TOKENS"), "output_truncated"),
+            (self.payload({"reply": "blocked"}, "SAFETY"), "provider_safety"),
+            ({"candidates": [{"finishReason": "STOP", "content": {"parts": [
+                {"text": "{not json"}]}}]}, "invalid_json"),
+            (self.payload({"reply": None, "question": ""}), "field_type"),
+            ({"candidates": []}, "response_envelope"),
+        ]
+        for payload, diagnostic in cases:
+            with self.subTest(diagnostic=diagnostic):
+                app, transport, adapter = self.assistant(payload)
+                response = app.turn("告知文の文章構成の方法を教えて")
+                self.assertEqual(response["state"], "invalid_response")
+                self.assertEqual(response["diagnostic"], diagnostic)
+                self.assertFalse(response["executed"])
+                self.assertEqual(adapter.calls, 0)
+                self.assertEqual(len(transport.calls), 1)
+
+    def test_normal_gemini_operation_retains_existing_contract(self):
+        app, transport, adapter = self.assistant(self.payload({
+            "action": "", "reply": "説明", "question": ""}))
+        app._ask("運営計画について")
+        request = transport.calls[0]
+        self.assertNotIn("responseJsonSchema", request["generationConfig"])
+        self.assertIn("library.04", request["contents"][0]["parts"][0]["text"])
+
+
 if __name__ == "__main__":
     unittest.main()
