@@ -73,3 +73,22 @@ jobs:
       - run: PYTHONPATH=. python scripts/tumblr_participant_browser_acceptance.py
         env:
           PARTICIPANT_BROWSER_CHANNEL: chrome
+  mail-container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build send-only image and verify offline DKIM queue
+        run: |
+          set -euo pipefail
+          docker build --progress=plain -t tgtumbler-send-only-mail:ci deploy/mail
+          bash deploy/mail/smoke.sh tgtumbler-send-only-mail:ci
+          docker save tgtumbler-send-only-mail:ci | gzip -1 > tgtumbler-send-only-mail.tar.gz
+          sha256sum tgtumbler-send-only-mail.tar.gz > tgtumbler-send-only-mail.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tgtumbler-send-only-mail-image
+          path: |
+            tgtumbler-send-only-mail.tar.gz
+            tgtumbler-send-only-mail.tar.gz.sha256
+          if-no-files-found: error
