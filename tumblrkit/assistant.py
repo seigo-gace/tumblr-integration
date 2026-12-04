@@ -1041,10 +1041,11 @@ class Assistant:
                 self.dialog["follow_after"] = False
                 blogs = self.dialog.get("follow_blogs") or []
                 if blogs:
-                    self.dialog["follow_queue"] = blogs[1:]
-                    self.dialog["current"] = "engagement.05"
-                    self.dialog["fields"] = {"target": blogs[0]}
-                    continue
+                    self.dialog["follow_queue"] = list(blogs)
+                    self.dialog["registered_follow_active"] = True
+                    response=self._next_registered_follow(goals)
+                    response["text"]="\n".join(texts+[response["text"]])
+                    break
                 texts.append("フォローできる新しいブログはありません。フォローはしていません。")
             if not self.dialog.get("queue"):
                 response["text"] = "\n".join(texts)
@@ -1202,12 +1203,12 @@ class Assistant:
     def _note_blogs(self, response):
         if not self.dialog.get("follow_after"):
             return
-        view = response.get("view") if isinstance(response.get("view"), dict) else {}
-        rows = view.get("rows") if isinstance(view.get("rows"), list) else []
+        candidates=response.get("observed_blogs")
+        if not isinstance(candidates,list):
+            return
         found = self.dialog.setdefault("follow_blogs", [])
-        for row in rows:
-            blog = row.get("blog") if isinstance(row, dict) else None
-            if isinstance(blog, str) and blog and blog not in found and len(found) < 5:
+        for blog in candidates:
+            if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog) and blog not in found:
                 found.append(blog)
 
     def _import_registered_tags(self,mode,data):
@@ -1706,6 +1707,12 @@ class Assistant:
                 response["next_action_id"] = {"today": "analytics.01", "week": "analytics.02", "month": "analytics.03"}[target]
                 response["next_context"] = {"period": target}
             elif result.action == "tumblr.discover" and isinstance(target, str):
+                # Never select follow candidates from an old accumulated result page.
+                if result.detail.get("from_cache") is not True:
+                    observed=result.detail.get("page_blogs",result.detail.get("fresh_blogs",[]))
+                    if isinstance(observed,list):
+                        response["observed_blogs"]=list(dict.fromkeys(
+                            blog for blog in observed if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog)))
                 action_id = {"followers": "discovery.02", "following": "discovery.03"}.get(target)
                 if action_id is None:
                     action_id = "discovery.04" if target.startswith("related:") else "discovery.05" if target.startswith("tag:") else None

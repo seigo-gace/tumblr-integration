@@ -42,6 +42,29 @@ class AnalyticsRuntimeTests(unittest.TestCase):
              "media_refs":[]}
         ],number,complete=True)
 
+    def test_inflow_all_detail_rows_match_total_and_conversation(self):
+        from tumblrkit.conversation_ops import perform
+        from tumblrkit.action_catalog import BY_ID
+        db=connect()
+        self.addCleanup(db.close)
+        db.executemany("INSERT INTO events(id,kind,source,at) VALUES(?,?,?,?)",
+                       [(str(i),"visit","telegram:source"+str(i),"2026-01-01T00:00:00+00:00") for i in range(137)]
+                       +[("u"+str(i),"visit","unknown"+str(i),"2026-01-01T00:00:00+00:00") for i in range(123)])
+        db.commit()
+        adapter=AnalyticsAdapter(self.store,clock=lambda:self.now,campaign_db=db)
+        from tumblrkit.drafts import DraftStore
+        drafts=DraftStore(self.folder/"drafts.sqlite3")
+        for action,kind,count in (("analytics.09","telegram",137),("analytics.10","unclassified",123)):
+            result=adapter.inflow(kind)
+            self.assertEqual(len(result["items"]),count)
+            self.assertEqual(sum(row["count"] for row in result["items"]),result["total"])
+            assistant=Assistant(providers=[],catalog_perform=lambda name,payload:perform(name,payload,{"analytics":adapter,"campaign_db":db,"drafts":drafts}))
+            turn=assistant.turn(BY_ID[action].name)
+            self.assertEqual(turn["state"],"completed",turn)
+            views=turn.get("views") or [turn["view"]]
+            self.assertEqual(sum(len(v["rows"]) for v in views),count)
+            self.assertEqual(sum(row["value"] for v in views for row in v["rows"]),count)
+
     def test_period_comparison_uses_disjoint_windows_and_measured_receipts(self):
         result=self.adapter.compare("week")
         self.assertTrue(result["verified"])

@@ -412,6 +412,38 @@ class ConversationTests(unittest.TestCase):
         self.assertIn("フォロー", result["text"])
         self.assertFalse(result["executed"])
 
+    def test_empty_registry_selected_tag_keeps_all_observed_follow_candidates(self):
+        probe=Probe()
+        candidates=["blog"+str(i) for i in range(9)]
+        probe.preview=lambda action,target:{"blog":target,"title":target,"url":"https://"+target+".tumblr.com"}
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            if action=="tumblr.discover":
+                return {"verified":True,"rows":[{"blog":"oldcache"}],"page_blogs":candidates,"fresh_blogs":[]}
+            if target=="blog0":
+                raise ValueError("engagement_provider_refused")
+            return {"verified":True,"rows":[]}
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":[]})
+        first=assistant.turn("登録タグを巡回してフォローして",session_id="owner")
+        result=assistant.turn("cats",session_id="owner",request_id=first["request_id"])
+        self.assertEqual(result["state"],"confirmation_required",result)
+        self.assertIn("blog0",result["text"])
+        self.assertIn("残りの候補 8件",result["text"])
+        self.assertEqual(probe.seen,[("tumblr.discover","tag:cats")])
+        failed=assistant.turn(confirm=True,request_id=result["request_id"],session_id="owner")
+        self.assertEqual(failed["state"],"input_required",failed)
+        result=assistant.turn("続ける",request_id=failed["request_id"],session_id="owner")
+        self.assertIn("blog1",result["text"])
+        for i in range(1,9):
+            self.assertEqual(result["state"],"confirmation_required",result)
+            self.assertIn("blog"+str(i),result["text"])
+            result=assistant.turn(confirm=True,request_id=result["request_id"],session_id="owner")
+        self.assertEqual(result["state"],"completed",result)
+        self.assertEqual(probe.seen[1:],[("engagement.follow",b) for b in candidates])
+        self.assertNotIn(("engagement.follow","oldcache"),probe.seen)
+
     def test_registered_patrol_continues_all_tags_and_reports_individual_failure(self):
         with tempfile.TemporaryDirectory() as folder:
             store=DiscoveryStore(Path(folder)/"discovery.sqlite3")
