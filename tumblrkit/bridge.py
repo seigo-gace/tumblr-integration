@@ -120,6 +120,9 @@ class Bridge:
             detail={"error_type":type(exc).__name__}
             if code in codes:
                 detail["error_code"]=code
+            from tumblrkit.api_safety import TumblrBudgetCooldown
+            if isinstance(exc,TumblrBudgetCooldown) and type(exc.retry_after_seconds) is int and 1<=exc.retry_after_seconds<=60:
+                detail["retry_after_seconds"]=exc.retry_after_seconds
             return ActionResult(request.request_id, request.action, "failed", detail)
         # An adapter must return an explicit, provider-read-back verification.
         if not isinstance(data, dict) or data.get("verified") is not True:

@@ -1247,6 +1247,8 @@ class Assistant:
         views = []
         texts = []
         blocked = False
+        resume_delay = None
+        blocked_code = None
         # Sequential official calls share the existing durable quota.
         # No silent tag truncation, no retry of a failed request.
         for _ in range(min(5, len(queue))):
@@ -1275,6 +1277,10 @@ class Assistant:
                 # Retain this tag as unprocessed, not as a failed remote read.
                 queue.insert(0,tag)
                 blocked = True
+                blocked_code=code
+                delay=result.detail.get("retry_after_seconds")
+                if code=="tumblr_budget_cooldown" and type(delay) is int and 1<=delay<=60:
+                    resume_delay=delay
                 break
             self.dialog["registered_failed"].append(tag)
             if result.state=="not_connected" or code in (
@@ -1296,6 +1302,11 @@ class Assistant:
             # This is continuation of the already requested read-only task,
             # not an authorization to retry failures or confirm a write.
             response["continue_patrol"] = not blocked
+            if blocked_code:
+                response["error_code"]=blocked_code
+            if resume_delay is not None:
+                response["patrol_resume_after_seconds"]=resume_delay
+                response["text"]+="\nAPI利用間隔："+str(resume_delay)+"秒後に未巡回分を自動継続します。中断も可能です。"
         else:
             self.dialog["registered_active"] = False
             follow = self.dialog.get("follow_after")
@@ -1338,6 +1349,8 @@ class Assistant:
                           "\n".join(skipped+["残りのフォロー候補はありません。"]),False,recovery=bool(skipped),provider="conversation")
 
     def _after_dialog(self, response, goals):
+        if response.get("state")=="confirmation_required":
+            return response
         if not self.dialog.get("paused"):
             return response
         self.dialog["paused"] = False
@@ -1647,7 +1660,15 @@ class Assistant:
         result = self.bridge.dispatch(ActionRequest(request_id, action, target,
                                                     payload=payload,confirmed=True))
         self.pending.pop(request_id, None)
-        return self._from_bridge(result, "confirmed", confirmed=True, target=target)
+        response=self._from_bridge(result, "confirmed", confirmed=True, target=target)
+        delay=result.detail.get("retry_after_seconds")
+        if action=="engagement.follow" and result.state=="failed" and result.detail.get("error_code")=="tumblr_budget_cooldown" and type(delay) is int and 1<=delay<=60:
+            # The typed preflight exception proves no write was attempted.
+            # Keep the exact pending target; never replay the write automatically.
+            self.pending[request_id]=item
+            response=self._pack("confirmation_required","フォロー対象："+target+"\nAPI利用間隔："+str(delay)+"秒。経過後にもう一度確認を押してください。まだフォローしていません。",False,recovery=True,request_id=request_id,action=action,provider="confirmed")
+            response["retry_after_seconds"]=delay
+        return response
 
     def _from_bridge(self, result, provider, confirmed=False, target=None):
         if result.state == "completed":
