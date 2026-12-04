@@ -103,9 +103,11 @@ GROQ_MODEL_URL = "https://api.groq.com/openai/v1/models/" + GROQ_MODEL
 
 
 class ProviderError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, detail=None):
         super().__init__(code)
         self.code = code
+        # Fixed diagnostic labels only, never provider bodies or prompts.
+        self.detail = detail
 
 
 def redact(text):
@@ -225,26 +227,31 @@ class HttpProvider:
         self.model = model
         self.quota = quota
 
-    def complete(self, prompt):
+    def complete(self, prompt, *, response_schema=None):
         if self.quota is not None:
             self.quota.reserve(self.name)
-        status, payload = self.transport.post(self.url, self.headers, json.dumps(self._body(prompt)).encode("utf-8"))
+        status, payload = self.transport.post(self.url, self.headers, json.dumps(self._body(prompt, response_schema=response_schema)).encode("utf-8"))
         failure = _http_failure(status, payload)
         if failure:
             raise ProviderError(failure)
         try:
             plan = json.loads(_provider_text(self.name, payload))
             if not isinstance(plan, dict):
-                raise ProviderError('invalid_response')
+                raise ProviderError("invalid_response", "non_object")
             return plan
-        except (json.JSONDecodeError, TypeError, KeyError, IndexError, AttributeError):
-            raise ProviderError('invalid_response') from None
+        except json.JSONDecodeError:
+            raise ProviderError("invalid_response", "invalid_json") from None
+        except (TypeError, KeyError, IndexError, AttributeError):
+            raise ProviderError("invalid_response", "response_envelope") from None
 
-    def _body(self, prompt):
+    def _body(self, prompt, *, response_schema=None):
         if self.name == "gemini":
+            config = {"responseMimeType": "application/json"}
+            if response_schema is not None:
+                config["responseJsonSchema"] = response_schema
             return {
                 "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"responseMimeType": "application/json"},
+                "generationConfig": config,
             }
         model = self.model or (GROQ_MODEL if self.name == "groq" else "openrouter/free")
         body = {"model": model, "messages": [{"role": "user", "content": prompt}]}
@@ -339,13 +346,21 @@ def _http_failure(status, payload):
 def _provider_text(name, payload):
     if name == "gemini":
         candidate = payload["candidates"][0]
-        if candidate.get("finishReason", "STOP") != "STOP":
-            raise ProviderError("invalid_response")
+        reason = candidate.get("finishReason", "STOP")
+        if reason != "STOP":
+            # Preserve all provider stop decisions; never turn partial or
+            # blocked output into an executable operation.
+            detail = {"MAX_TOKENS": "output_truncated", "SAFETY": "provider_safety",
+                      "RECITATION": "provider_recitation",
+                      "PROHIBITED_CONTENT": "provider_safety",
+                      "BLOCKLIST": "provider_safety"}.get(
+                          reason if isinstance(reason, str) else "", "provider_incomplete")
+            raise ProviderError("invalid_response", detail)
         parts = candidate["content"]["parts"]
         visible = [part["text"] for part in parts
                    if isinstance(part.get("text"), str) and not part.get("thought")]
         if not visible:
-            raise ProviderError("invalid_response")
+            raise ProviderError("invalid_response", "empty_visible_text")
         return "".join(visible)
     choice = payload["choices"][0]
     if choice.get("finish_reason", "stop") != "stop":
@@ -601,7 +616,10 @@ class Assistant:
         try:
             plan, provider_name = self._ask(cleaned,goals,consultation=consultation)
         except ProviderError as exc:
-            return self._pack(exc.code, self._failure_text(exc.code) + omitted, False, recovery=True)
+            response = self._pack(exc.code, self._failure_text(exc.code) + omitted, False, recovery=True)
+            if exc.detail:
+                response["diagnostic"] = exc.detail
+            return response
         if plan is None:
             if consultation:
                 return self._pack("not_connected","説明を生成するAIが未接続です。操作は実行していません。"+omitted,False,recovery=True)
@@ -615,9 +633,13 @@ class Assistant:
             return self._pack("invalid_response", "AI応答形式が不正なため実行していません。" + omitted, False, recovery=True)
         action, target, question, reply = (plan.get(key, "") for key in ("action", "target", "question", "reply"))
         if any(not isinstance(value, str) for value in (action, target, question, reply)):
-            return self._pack("invalid_response", "AI応答形式が不正なため実行していません。" + omitted, False, recovery=True)
+            response = self._pack("invalid_response", "AI応答形式が不正なため実行していません。" + omitted, False, recovery=True)
+            response["diagnostic"] = "field_type"
+            return response
         if len(action) > 128 or len(target) > 256 or len(question) > 2000 or len(reply) > 4000:
-            return self._pack("invalid_response", "AI応答が長すぎるため実行していません。" + omitted, False, recovery=True)
+            response = self._pack("invalid_response", "AI応答が長すぎるため実行していません。" + omitted, False, recovery=True)
+            response["diagnostic"] = "field_length"
+            return response
         if consultation:
             return self._pack("guidance",redact("\n".join(x for x in (reply,question) if x) or "説明を生成できませんでした。")+"\n操作は実行していません。"+omitted,
                               False,recovery=True,provider=provider_name)
@@ -717,6 +739,30 @@ class Assistant:
         providers = _order(cleaned, self._available(), compose=compose)
         if not providers:
             return None, "none"
+        # Gemini writing/advice is not a tool-dispatch request. Do not burden
+        # it with the full 79-operation schema or ask for unused nullable fields.
+        if providers[0].name == "gemini" and (consultation or compose):
+            string = {"type": "string"}
+            if consultation:
+                schema = {"type": "object", "properties": {
+                    "reply": string, "question": string},
+                    "required": ["reply", "question"]}
+                instruction = ("日本語で相談に回答し、依頼された原稿があれば完成原稿をreplyに入れる。"
+                               "情報が不足する場合だけquestionを使い、不要なら空文字にする。"
+                               "未確定の事実・URL・実行済み状態を作らない。操作や公開は行わない。")
+            else:
+                schema = {"type": "object", "properties": {
+                    "action": {"type": "string", "enum": ["publisher.01", ""]},
+                    "question": string, "fields": {"type": "object",
+                        "properties": {"text": string}, "required": ["text"]}},
+                    "required": ["action", "question", "fields"]}
+                instruction = ("日本語の投稿原稿だけを作る。完成原稿はfields.text、actionはpublisher.01、"
+                               "questionは空文字。必要な事実が不足する場合はquestionに質問、"
+                               "actionとfields.textは空文字。指示文の転載や未確定条件の創作、公開はしない。")
+            prompt = ("JSONオブジェクトのみ返す。" + instruction
+                      + "。目的: " + "・".join(goals or [])
+                      + "。利用者の依頼: " + cleaned)
+            return self._complete_once(providers, prompt, response_schema=schema)
         prompt = (
             "Tumblr運用のAIアシスタントとして日本語で要望を理解し誘導する。"
             "JSONオブジェクトのみ返す。説明・Markdown・思考過程をJSONの外に出さない。キーはaction,target,reply,question,fields。 "
@@ -744,7 +790,7 @@ class Assistant:
         )
         return self._complete_once(providers, prompt)
 
-    def _complete_once(self, providers, prompt):
+    def _complete_once(self, providers, prompt, *, response_schema=None):
         """One external call per explicit request, never a burst of retries.
 
         Only a transient network/service outage enables the free backup for
@@ -763,6 +809,8 @@ class Assistant:
                 return fallback.complete(prompt), fallback.name
             self._provider_outage_until.pop(primary.name, None)
             try:
+                if response_schema is not None and isinstance(primary, HttpProvider) and primary.name == "gemini":
+                    return primary.complete(prompt, response_schema=response_schema), primary.name
                 return primary.complete(prompt), primary.name
             except ProviderError as exc:
                 if (fallback is not None and primary.name in ("groq", "gemini")
