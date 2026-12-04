@@ -73,6 +73,24 @@ class ContactTests(unittest.TestCase):
         self.assertIsNone(contacts.get(self.db,"test",subject)["verified_at"])
         self.now=1101;self.owner.draw("test")
         self.assertEqual(self.owner.winner_notice_preview("test",mail=mail)["notice_ids"],[])
+    def test_self_hosted_mail_queue_uses_fixed_domain_and_no_shell(self):
+        from unittest.mock import patch
+        from email import message_from_bytes
+        from subprocess import CalledProcessError
+        with patch("tumblrkit.campaign_contacts._local_mail_config",return_value=True),patch("tumblrkit.campaign_contacts.subprocess.run") as run:
+            mail=contacts.SMTPMail({})
+            self.assertTrue(mail.ready())
+            mail.send("fixture@example.com","通知","結果案内","<fixture@hentaigay.org>")
+            args,kw=run.call_args
+            self.assertEqual(args[0],["/usr/sbin/sendmail","-i","-f","campaign@hentaigay.org","--","fixture@example.com"])
+            self.assertTrue(kw["check"])
+            self.assertNotIn("shell",kw)
+            msg=message_from_bytes(kw["input"])
+            self.assertEqual(msg["From"],"campaign@hentaigay.org")
+            self.assertEqual(msg["To"],"fixture@example.com")
+            run.side_effect=CalledProcessError(1,args[0])
+            with self.assertRaises(OSError):mail.send("fixture@example.com","通知","結果案内","<fixture@hentaigay.org>")
+
     def test_invalid_email_rejected(self):
         for value in ("name\\n@example.com","name@","a..b@example.com","a@example..com"):
             with self.assertRaises(ValueError):contacts.normalize_email(value)

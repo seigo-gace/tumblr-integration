@@ -6,6 +6,9 @@ import re
 import secrets
 import smtplib
 import ssl
+import json
+import stat
+import subprocess
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -42,8 +45,26 @@ def normalize_email(value):
     if any(x.startswith("-") or x.endswith("-") for x in domain.split(".")):raise ValueError("campaign_email_invalid")
     return local+"@"+domain.lower()
 
+def _local_mail_config(env):
+    # Owner-only opt-in. No environment credentials, arbitrary executable or
+    # public relay listener. The app submits to the host's local MTA queue.
+    path=Path(env.get("HOME",str(Path.home())))/".config/tgtumbler/tumblr-operation-app/mail-runtime.json"
+    try:
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    except FileNotFoundError:return False
+    with os.fdopen(fd,"rb") as stream:
+        info=os.fstat(stream.fileno())
+        parent=path.parent.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600 or not 1<=info.st_size<=1024 or parent.st_uid!=os.getuid() or parent.st_mode&0o077:
+            raise ValueError("campaign_mail_config_unsafe")
+        data=json.loads(stream.read(1025))
+    if data!={"transport":"local_sendmail","sender":SENDER}:raise ValueError("campaign_mail_config_invalid")
+    executable=Path("/usr/sbin/sendmail")
+    if not executable.is_file() or not os.access(executable,os.X_OK):raise ValueError("campaign_mail_not_connected")
+    return True
+
 class SMTPMail:
-    """Authenticated TLS submission from the fixed domain. Acceptance != delivery."""
+    """Self-hosted MTA queue or legacy authenticated TLS. Acceptance != delivery."""
     def __init__(self,env=None):
         self.env=os.environ if env is None else env
     def _settings(self):
@@ -57,14 +78,26 @@ class SMTPMail:
         if not password:raise ValueError("campaign_mail_not_connected")
         return host,user,password
     def ready(self):
-        try:self._settings();return True
+        try:
+            if _local_mail_config(self.env):return True
+            self._settings();return True
         except (ValueError,OSError):return False
     def send(self,address,subject,text,message_id):
-        host,user,password=self._settings()
+        local=_local_mail_config(self.env)
         msg=EmailMessage()
         msg["From"]=SENDER;msg["To"]=normalize_email(address)
         msg["Subject"]=subject;msg["Message-ID"]=message_id
         msg.set_content(text)
+        if local:
+            # Fixed binary and envelope sender; no shell, no user-controlled args.
+            # Return code 0 means local queue acceptance, not remote delivery.
+            try:
+                subprocess.run(["/usr/sbin/sendmail","-i","-f",SENDER,"--",normalize_email(address)],
+                               input=msg.as_bytes(),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                               timeout=15,check=True)
+            except subprocess.SubprocessError:raise OSError("campaign_mail_not_accepted") from None
+            return
+        host,user,password=self._settings()
         with smtplib.SMTP_SSL(host,465,timeout=10,context=ssl.create_default_context()) as smtp:
             smtp.login(user,password)
             if smtp.send_message(msg):raise OSError("campaign_mail_not_accepted")

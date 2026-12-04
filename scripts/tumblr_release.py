@@ -381,10 +381,20 @@ def find_old(root, allow_stopped=False):
     return matches[0]
 
 
+def source_ref(branch):
+    # The deployed checkout remains the owned TARGET_BRANCH. Only the verified
+    # remote source may differ; never accept arbitrary git arguments.
+    if not isinstance(branch,str) or not re.fullmatch(r"(?:main|feat/[A-Za-z0-9][A-Za-z0-9._/-]{0,127})",branch):
+        raise ReleaseError("SOURCE_BRANCH_INVALID")
+    git("check-ref-format","refs/heads/"+branch)
+    return "refs/heads/"+branch
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--token-file", required=True)
     parser.add_argument("--target-sha", required=True)
+    parser.add_argument("--source-branch", default=TARGET_BRANCH)
     parser.add_argument("--recover-stopped", action="store_true",
                         help="Explicitly restore the existing stopped app only when no process or listener exists")
     args = parser.parse_args()
@@ -398,7 +408,7 @@ def main():
     # Update the pinned, clean checkout before checking owner processes.
     # Otherwise a bug fixed in this script cannot be deployed: the stale
     # preflight exits before it can fast-forward to its own correction.
-    git("fetch", "--no-tags", "origin", "refs/heads/" + TARGET_BRANCH)
+    git("fetch", "--no-tags", "origin", source_ref(args.source_branch))
     if git("rev-parse", "FETCH_HEAD") != args.target_sha:
         raise ReleaseError("SOURCE_SHA_CHANGED")
     git("merge", "--ff-only", "FETCH_HEAD")
