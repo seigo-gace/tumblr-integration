@@ -12,7 +12,10 @@
   const toolsPanel=document.getElementById("owner-tools");
   function setTools(open){toolsPanel.classList.toggle("is-open",open);toolsToggle.setAttribute("aria-expanded",String(open));}
   toolsToggle.addEventListener("click",()=>setTools(!toolsPanel.classList.contains("is-open")));
-  document.addEventListener("keydown",event=>{if(event.key==="Escape")setTools(false);});
+  document.getElementById("tools-close").addEventListener("click",()=>{setTools(false);toolsToggle.focus();});
+  const compactLayout=window.matchMedia("(max-width:1099px)");
+  compactLayout.addEventListener("change",()=>setTools(false));
+  document.addEventListener("keydown",event=>{if(event.key==="Escape"&&toolsPanel.classList.contains("is-open")){setTools(false);toolsToggle.focus();}});
   function revealTools(){if(window.matchMedia("(max-width:1099px)").matches)setTools(true);}
   function closeMobileTools(){if(window.matchMedia("(max-width:1099px)").matches)setTools(false);}
   document.getElementById("show-library").addEventListener("click",closeMobileTools);

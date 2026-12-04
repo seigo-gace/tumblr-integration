@@ -76,6 +76,36 @@ def main():
                     assert page.locator("#chat-form").bounding_box()["y"]+page.locator("#chat-form").bounding_box()["height"]<=901
                     assert page.locator("#owner-tools").is_visible()
                     print("CHROMIUM_DESKTOP_ASSISTANT_LAYOUT=PASS",flush=True)
+                    # Resize the same authenticated browser, preserving the real input and selected goals.
+                    page.locator("#instruction").fill("幅変更で入力を保持")
+                    page.locator('[data-goal="集計"]').click()
+                    for width,height in [(320,568),(390,844),(599,650),(600,650),(660,610),(680,610),(768,1024),(900,700),(1024,600),(1099,700),(1100,700),(1366,768),(1920,1080),(740,360),(320,300)]:
+                        page.set_viewport_size({"width":width,"height":height})
+                        expect(page.locator("#instruction")).to_have_value("幅変更で入力を保持")
+                        expect(page.locator('[data-goal="集計"]')).to_have_attribute("aria-pressed","true")
+                        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"), (width,height,"root overflow")
+                        assert page.locator("#messages").bounding_box()["width"]>=min(width-32,420), (width,height,"chat too narrow")
+                        if height>360:
+                            composer=page.locator("#chat-form").bounding_box()
+                            assert composer["y"]+composer["height"]<=height+1,(width,height,"composer clipped")
+                        else:
+                            page.locator("#send").scroll_into_view_if_needed()
+                            expect(page.locator("#send")).to_be_in_viewport()
+                        if width<1100:
+                            page.locator("#tools-toggle").click()
+                            expect(page.locator("#owner-tools")).to_be_visible()
+                            expect(page.locator("#show-library")).to_be_visible()
+                            page.locator("#tools-close").click()
+                            expect(page.locator("#owner-tools")).to_be_hidden()
+                        else:
+                            expect(page.locator("#owner-tools")).to_be_visible()
+                        if 600<=width<1100:
+                            assert page.locator("#messages").bounding_box()["x"]>page.locator("#goal-grid").bounding_box()["x"]
+                        assert page.locator("#goal-grid button").count()==5
+                    page.set_viewport_size({"width":1280,"height":900})
+                    page.locator("#clear-goals").click()
+                    page.locator("#instruction").fill("")
+                    print("CHROMIUM_RESPONSIVE_SPLIT_TABLET_BREAKPOINTS=PASS",flush=True)
                     page.locator("#instruction").fill("実ブラウザの保存試験")
                     page.locator("#save-draft").click()
                     expect(page.locator("#draft-list")).to_contain_text("実ブラウザの保存試験")
@@ -429,6 +459,14 @@ def main():
                     expect(mobile.locator("#messages")).to_contain_text(draft["text"])
                     expect(mobile.locator("#send")).to_be_enabled()
                     assert server.httpd.scheduler.list()==before
+                    # Rotate/resize with a pending confirmation; do not submit twice.
+                    for width,height in [(680,610),(768,1024),(740,360),(375,812)]:
+                        mobile.set_viewport_size({"width":width,"height":height})
+                        expect(mobile.locator("#confirm")).to_be_visible()
+                        expect(mobile.locator("#messages")).to_contain_text(draft["text"])
+                        assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+                        assert server.httpd.scheduler.list()==before
+                    print("CHROMIUM_PENDING_CONFIRMATION_RESIZE=PASS",flush=True)
                     with mobile.expect_response(lambda res:res.url==base+"/assistant") as reply:
                         mobile.locator("#abort").tap()
                     assert reply.value.json()["state"]=="aborted"
