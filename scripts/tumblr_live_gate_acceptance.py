@@ -5,6 +5,7 @@ or arbitrary recipient. The clock is advanced only in the isolated test DB
 to exercise draw and claim without waiting for a real deadline.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,7 @@ from tumblrkit.referral_runtime import ReferralManager
 from tumblrkit.telegram_bridge_client import telegram_owner_from_env
 
 
-def run(gate_root, gate_topic, referrer_id=None):
+def run(gate_root, gate_topic, referrer_id=None, *, notification_only=False):
     gate_root=Path(gate_root).resolve()
     expected=(Path.home()/"Project/Gserver/projects/TGtumbler/GateApp-Bot").resolve()
     if gate_root!=expected:
@@ -43,7 +44,10 @@ def run(gate_root, gate_topic, referrer_id=None):
     topic=gate_topic
     if not isinstance(topic,str) or not re.fullmatch(r"[1-9][0-9]{0,12}",topic):
         raise ValueError("TEST_GATE_TOPIC_INVALID")
-    if not bridge.campaign_capabilities(topic) or bridge.perform(
+    if notification_only:
+        if referrer_id is not None or not bridge.supports_notification_contact(topic):
+            raise ValueError("TEST_NOTIFICATION_CONTACT_UNAVAILABLE")
+    elif not bridge.campaign_capabilities(topic) or bridge.perform(
             "telegram.check_membership",topic+":"+user,{}).get("verified") is not True:
         raise ValueError("TEST_ACCOUNT_NOT_APPROVED_MEMBER")
     # A referral test needs a distinct actual authorized GATE identity.
@@ -61,6 +65,8 @@ def run(gate_root, gate_topic, referrer_id=None):
         if result.returncode or "USERBOT_TEST_RESULT=PASS" not in result.stdout:
             code=re.search(r"USERBOT_TEST_ERROR=([A-Z0-9_]+)",result.stdout)
             raise RuntimeError("TEST_RESIDENT_"+(code.group(1) if code else "UNVERIFIED"))
+    if notification_only:
+        return run_notification_only(bridge,topic,user,manifest,invoke)
     with tempfile.TemporaryDirectory(prefix="tumblr-private-e2e-") as tmp:
         with closing(connect(str(Path(tmp)/"test.sqlite"))) as db:
             campaign="TEST-no-prize-"+secrets.token_hex(6)
@@ -140,14 +146,78 @@ def run(gate_root, gate_topic, referrer_id=None):
             finally:
                 manifest.unlink(missing_ok=True)
 
+def run_notification_only(bridge,topic,user,manifest,invoke):
+    from tumblrkit import campaign_channels as channels, campaign_contacts as contacts
+    from tumblrkit.gate_entry_runtime import deliver_authorized_notice
+    # Synthetic Tumblr identity is used only in this disposable local database.
+    # It is not proof of real Tumblr OAuth/following or an actual prize.
+    with tempfile.TemporaryDirectory(prefix="tumblr-private-notice-e2e-") as tmp:
+        with closing(connect(str(Path(tmp)/"test.sqlite"))) as db:
+            campaign="TEST-no-prize-"+secrets.token_hex(6)
+            now=int(time.time())
+            deadline=now+120
+            contest=CampaignContest(db,clock=lambda:now)
+            contest.create(campaign,"検証専用・賞品なし",deadline=deadline,winners=1,
+                claim_seconds=300,gate_topic_id=topic,campaign_title=campaign,
+                entry_mode="channels",owner_blog="owner",result_mode="self_check",
+                channel_counts={"tumblr":1,"telegram":0,"both":0})
+            subject="t:ContactFixture001"
+            applicant="tumblr:"+subject
+            if channels.record_tumblr(db,campaign,{"subject":subject,"blog_name":"example",
+                "followed":True,"earliest_follow_at":now,"observed_at":now},now)["qualified"] is not True:
+                raise ValueError("TEST_FIXTURE_ENTRY_INVALID")
+            url=contacts.choose_telegram(db,campaign,subject,now,bridge)
+            contact=contacts.get(db,campaign,subject)
+            link=contact["telegram_link"]
+            if url!="https://t.me/GayBBS_bot?start=tc_"+link:
+                raise ValueError("TEST_NOTIFICATION_LINK_INVALID")
+            item={"link":link,"campaign":campaign,"expires":int(time.time())+300,
+                "message_id":0,"notification_only":True}
+            fd=os.open(manifest,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            try:
+                with os.fdopen(fd,"w") as stream:
+                    json.dump(item,stream)
+                invoke("tumblr_gate_entry_smoke")
+                for _ in range(10):
+                    if contacts.confirm_telegram(db,campaign,subject,int(time.time()),bridge):
+                        break
+                    time.sleep(1)
+                contact=contacts.get(db,campaign,subject)
+                if contact["verified_at"] is None or contact["telegram_user"]!=user:
+                    raise ValueError("TEST_NOTIFICATION_RECIPIENT_MISMATCH")
+                assert channels.cohort(db,campaign,applicant)=="tumblr"
+                assert db.execute("SELECT applicant_id FROM campaign_entries").fetchall()==[(applicant,)]
+                print("REAL_TELEGRAM_NOTIFICATION_CONTACT=PASS; ISOLATED_ELIGIBILITY_UNCHANGED=PASS",flush=True)
+                contest.clock=lambda:deadline+1
+                assert list(contest.draw(campaign).winners)==[applicant]
+                ids=contest.winner_notice_preview(campaign)["notice_ids"]
+                assert len(ids)==1
+                contest.authorize_winner_notices(campaign,ids)
+                notice=deliver_authorized_notice(db,bridge)
+                assert notice and notice["verified"] is True
+                message=notice["message_ref"]
+                assert isinstance(message,str) and re.fullmatch(r"[1-9][0-9]{0,9}",message)
+                item["message_id"]=int(message)
+                item["receipt_digest"]=hashlib.sha256(contacts.neutral_message(db,campaign).encode()).hexdigest()
+                with manifest.open("w") as stream:
+                    json.dump(item,stream)
+                invoke("tumblr_winner_dm_smoke")
+                assert deliver_authorized_notice(db,bridge) is None
+                assert deliver_notice(db,bridge,campaign,ids[0])["message_ref"]==message
+                print("REAL_NEUTRAL_TELEGRAM_DM_RECIPIENT_READBACK=PASS; DEDUP=PASS",flush=True)
+                print("TUMBLR_PROVIDER=FIXTURE_ONLY; PUBLICATION=ZERO; REAL_PRIZE=ZERO",flush=True)
+            finally:
+                manifest.unlink(missing_ok=True)
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--gate-root",required=True)
     parser.add_argument("--gate-topic",required=True)
     parser.add_argument("--referrer-id")
+    parser.add_argument("--notification-only",action="store_true")
     args=parser.parse_args()
     try:
-        run(args.gate_root,args.gate_topic,args.referrer_id)
+        run(args.gate_root,args.gate_topic,args.referrer_id,notification_only=args.notification_only)
     except (OSError,ValueError,RuntimeError,AssertionError,sqlite3.Error) as error:
         safe=str(error)
         print("LIVE_GATE_ACCEPTANCE=FAIL reason="+(safe if re.fullmatch(r"[A-Z0-9_]{1,120}",safe) else type(error).__name__))
