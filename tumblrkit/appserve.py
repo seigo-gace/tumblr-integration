@@ -1755,10 +1755,14 @@ class AppServer:
                     from contextlib import closing
                     from tumblrkit.core import connect
                     telegram=self.httpd.assistant.bridge.adapters.get("telegram")
-                    from tumblrkit.campaign_contacts import SMTPMail
+                    from tumblrkit.campaign_contacts import SMTPMail,deliver_waiting_confirmation
                     mail=SMTPMail()
-                    if callable(getattr(telegram,"winner_dm",None)) or mail.ready():
+                    mail_ready=mail.ready()
+                    if callable(getattr(telegram,"winner_dm",None)) or mail_ready:
                         with closing(connect(str(self.httpd.draft_store.path))) as db:
+                            if mail_ready:
+                                try:deliver_waiting_confirmation(db,mail)
+                                except (sqlite3.Error,OSError,ValueError):pass
                             deliver_authorized_notice(db,telegram,mail=mail)
                 except (sqlite3.Error,OSError,ValueError):
                     pass

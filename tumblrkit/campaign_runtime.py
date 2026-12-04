@@ -799,9 +799,10 @@ class CampaignContest:
             (campaign_id,"result" if result_mode(self.db,campaign_id)=="self_check" else "winner")).fetchall()
         selectable=[]
         progress=[]
-        from tumblrkit.campaign_contacts import for_applicant,SMTPMail
+        from tumblrkit.campaign_contacts import for_applicant,SMTPMail,quota_available_at
         mail=mail if mail is not None else SMTPMail()
         mail_ready=None
+        mail_retry_at=quota_available_at(self.db,now)
         for event,user,state,approved,checked,status,deadline,contest_state in rows:
             contact=None
             if channels.terms(self.db,campaign_id) and user.startswith("tumblr:"):
@@ -821,11 +822,13 @@ class CampaignContest:
             label=(("メールサーバー受付済み（到達未確認）" if contact and contact["method"]=="email" else "送信確認済み") if state=="verified" else
                    "送信対象外・受取終了" if not active else
                    "結果不明・再照合可能" if state in ("sending","needs_reconcile") and select else
+                   "翌日以降の送信待ち（無料枠）" if approved is not None and state=="pending" and contact and contact["method"]=="email" and mail_retry_at>now else
                    "送信待ち" if approved is not None else "未送信")
-            progress.append({"event_id":event,"applicant_id":user,"state":state,
-                             "label":label,"selectable":select})
+            item={"event_id":event,"applicant_id":user,"state":state,"label":label,"selectable":select}
+            if label=="翌日以降の送信待ち（無料枠）":item["retry_at"]=mail_retry_at
+            progress.append(item)
         return {"campaign_id":campaign_id,"notice_ids":selectable,"items":progress,
-                "queued":sum(x["label"]=="送信待ち" for x in progress),
+                "queued":sum(x["label"] in ("送信待ち","翌日以降の送信待ち（無料枠）") for x in progress),
                 "verified":sum(x["state"]=="verified" for x in progress)}
 
     def authorize_winner_notices(self,campaign_id,notice_ids,*,mail=None):
@@ -853,6 +856,8 @@ class CampaignContest:
         with self.db:
             if not self.db.in_transaction:
                 self.db.execute("BEGIN IMMEDIATE")
+            from tumblrkit.campaign_contacts import quota_available_at
+            mail_available=quota_available_at(self.db,now)<=now
             row=self.db.execute(
                 "SELECT n.event_id,o.campaign_id FROM campaign_notification_authorizations a "
                 "JOIN campaign_notifications n ON n.event_id=a.event_id "
@@ -862,7 +867,10 @@ class CampaignContest:
                 "WHERE c.state='drawn' AND (o.state='result' OR (o.state='winner' AND e.status='winner' AND e.claim_deadline>?)) "
                 "AND (a.checked_at=0 OR a.checked_at<=?) "
                 "AND (n.state IN ('pending','sending') OR (n.state='needs_reconcile' AND a.checked_at=0)) "
-                "ORDER BY a.checked_at,a.authorized_at,n.event_id LIMIT 1",(now,now-60)).fetchone()
+                "AND (? OR n.state!='pending' OR NOT EXISTS (SELECT 1 FROM campaign_channel_evidence v "
+                "JOIN campaign_notice_contacts k ON k.campaign_id=v.campaign_id AND k.subject=v.subject "
+                "WHERE v.campaign_id=o.campaign_id AND v.applicant_id=o.applicant_id AND v.channel='tumblr' AND k.method='email')) "
+                "ORDER BY a.checked_at,a.authorized_at,n.event_id LIMIT 1",(now,now-60,mail_available)).fetchone()
             if row:
                 self.db.execute("UPDATE campaign_notification_authorizations SET checked_at=? WHERE event_id=?",
                                 (now,row[0]))
@@ -906,11 +914,21 @@ class CampaignContest:
         campaign_id,applicant_id,outcome=selected
         reference=None
         verified=False
+        from tumblrkit.campaign_contacts import MailQuotaDeferred,EmailResultNotice,hold_mail_quota
         try:
             response=messenger.publish(event_id,campaign_id,applicant_id,outcome)
             reference=response.get("message_ref") if isinstance(response,dict) else None
             if isinstance(reference,str) and reference:
                 verified=messenger.readback(event_id,reference) is True
+        except MailQuotaDeferred as exc:
+            if isinstance(messenger,EmailResultNotice):
+                with self.db:
+                    self.db.execute("BEGIN IMMEDIATE")
+                    if exc.provider_rejected:
+                        hold_mail_quota(self.db,exc.retry_at)
+                        self.db.execute("DELETE FROM campaign_mail_receipts WHERE event_id=? AND address_digest=? AND accepted_at IS NULL",(event_id,messenger.digest))
+                    self.db.execute("UPDATE campaign_notifications SET state='pending',updated_at=? WHERE event_id=? AND state='sending'",(now,event_id))
+                return {"event_id":event_id,"state":"pending","message_ref":None,"retry_at":exc.retry_at}
         except Exception:
             verified=False
         with self.db:

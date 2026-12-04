@@ -9,6 +9,7 @@ import ssl
 import json
 import stat
 import subprocess
+import time
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -35,7 +36,62 @@ CREATE TABLE IF NOT EXISTS campaign_mail_receipts(
 CREATE TABLE IF NOT EXISTS campaign_email_challenge_limits(
  email_digest TEXT PRIMARY KEY, requested_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS campaign_mail_attempts(
+ attempt_id INTEGER PRIMARY KEY, reserved_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS campaign_mail_attempt_time ON campaign_mail_attempts(reserved_at);
+CREATE TABLE IF NOT EXISTS campaign_mail_quota_hold(
+ id INTEGER PRIMARY KEY CHECK(id=1), retry_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_email_wait(
+ campaign_id TEXT NOT NULL, subject TEXT NOT NULL, retry_at INTEGER NOT NULL,
+ PRIMARY KEY(campaign_id,subject),
+ FOREIGN KEY(campaign_id,subject) REFERENCES campaign_notice_contacts(campaign_id,subject)
+);
 """
+
+# Conservative rolling windows, independent of the provider's timezone and
+# billing cycle. Confirmations and results share the same durable budget.
+MAIL_DAILY_LIMIT=200
+MAIL_MONTHLY_LIMIT=6000
+MAIL_DAY=86400
+MAIL_MONTH=31*MAIL_DAY
+
+class MailQuotaDeferred(ValueError):
+    def __init__(self,retry_at,provider_rejected=False):
+        super().__init__("campaign_mail_quota_wait")
+        self.retry_at=int(retry_at)
+        self.provider_rejected=provider_rejected
+
+def quota_available_at(db,now):
+    hold=db.execute("SELECT retry_at FROM campaign_mail_quota_hold WHERE id=1").fetchone()
+    ready=max(now,hold[0] if hold else now)
+    for limit,window in ((MAIL_DAILY_LIMIT,MAIL_DAY),(MAIL_MONTHLY_LIMIT,MAIL_MONTH)):
+        row=db.execute("SELECT reserved_at FROM campaign_mail_attempts WHERE reserved_at>? ORDER BY reserved_at DESC LIMIT 1 OFFSET ?",
+                       (now-window,limit-1)).fetchone()
+        if row:ready=max(ready,row[0]+window)
+    return ready
+
+def reserve_mail_slot(db,now):
+    # Caller owns BEGIN IMMEDIATE; never release an ambiguous attempt.
+    if not db.in_transaction:raise ValueError("campaign_mail_quota_transaction_required")
+    retry=quota_available_at(db,now)
+    if retry>now:raise MailQuotaDeferred(retry)
+    db.execute("DELETE FROM campaign_mail_attempts WHERE reserved_at<=?",(now-MAIL_MONTH,))
+    db.execute("INSERT INTO campaign_mail_attempts(reserved_at) VALUES(?)",(now,))
+
+def hold_mail_quota(db,retry_at):
+    db.execute("INSERT INTO campaign_mail_quota_hold VALUES(1,?) ON CONFLICT(id) DO UPDATE SET retry_at=max(retry_at,excluded.retry_at)",(retry_at,))
+
+def _quota_rejection(code,detail):
+    # Explicit negative provider reply only; no mailbox-quota or lost-response retry.
+    if not isinstance(code,int) or not 400<=code<600 or not isinstance(detail,bytes):return False
+    return any(term in detail.lower() for term in (b"daily sending limit",b"daily send limit",b"monthly sending limit",b"monthly send limit"))
+
+def _raise_known_quota(host,code,detail):
+    if host=="in-v3.mailjet.com" and _quota_rejection(code,detail):
+        raise MailQuotaDeferred(int(time.time())+MAIL_DAY,True)
+
 
 def normalize_email(value):
     if not isinstance(value,str):raise ValueError("campaign_email_invalid")
@@ -163,7 +219,19 @@ class SMTPMail:
         host,user,password=(relay["host"],relay["user"],relay["password"]) if relay else self._settings()
         with smtplib.SMTP_SSL(host,465,timeout=10,context=ssl.create_default_context()) as smtp:
             smtp.login(user,password)
-            if smtp.send_message(msg):raise OSError("campaign_mail_not_accepted")
+            try:
+                rejected=smtp.send_message(msg)
+            except smtplib.SMTPRecipientsRefused as exc:
+                if len(exc.recipients)==1 and msg["To"] in exc.recipients:
+                    _raise_known_quota(host,*exc.recipients[msg["To"]])
+                raise
+            except (smtplib.SMTPDataError,smtplib.SMTPSenderRefused) as exc:
+                _raise_known_quota(host,exc.smtp_code,exc.smtp_error)
+                raise
+            if rejected:
+                if len(rejected)==1 and msg["To"] in rejected:
+                    _raise_known_quota(host,*rejected[msg["To"]])
+                raise OSError("campaign_mail_not_accepted")
 
     def lookup_queued(self,address,message_id):
         """Confirm only a unique, exact, still-observable local queue acceptance."""
@@ -232,26 +300,66 @@ def _challenge(db,campaign,subject,code):
     key=db.execute("SELECT result_secret FROM campaign_result_modes WHERE campaign_id=?",(campaign,)).fetchone()[0]
     return hmac.new(bytes.fromhex(key),(subject+":"+code).encode(),hashlib.sha256).hexdigest()
 
-def choose_email(db,campaign,subject,email,now,mail):
+def choose_email(db,campaign,subject,email,now,mail,*,expected_wait=None):
     email=normalize_email(email)
     code=secrets.token_urlsafe(9)
+    deferred=None
     with db:
         db.execute("BEGIN IMMEDIATE")
-        _editable(db,campaign,subject)
         old=get(db,campaign,subject)
+        wait=db.execute("SELECT retry_at FROM campaign_email_wait WHERE campaign_id=? AND subject=?",(campaign,subject)).fetchone()
+        if expected_wait is not None:
+            if not old or old["method"]!="email" or old["email"]!=email or old["requested_at"]!=expected_wait[0] or not wait or wait[0]!=expected_wait[1]:
+                return "stale"
+            if wait[0]>now:return "quota_wait"
+            try:_editable(db,campaign,subject)
+            except ValueError:
+                db.execute("DELETE FROM campaign_email_wait WHERE campaign_id=? AND subject=?",(campaign,subject))
+                return "stale"
+        else:
+            _editable(db,campaign,subject)
         if old and old["method"]=="email" and old["email"]==email and old["verified_at"] is not None:return "verified"
-        if old and now-old["requested_at"]<60:raise ValueError("campaign_contact_rate_limit")
+        if expected_wait is None and wait and wait[0]>now and old and old["method"]=="email" and old["email"]==email:return "quota_wait"
+        if expected_wait is None and old and now-old["requested_at"]<60:raise ValueError("campaign_contact_rate_limit")
         ready=mail.ready()
+        if expected_wait is not None and not ready:return "unconfigured"
+        digest=hashlib.sha256(email.casefold().encode()).hexdigest()
         if ready:
-            digest=hashlib.sha256(email.casefold().encode()).hexdigest()
             previous=db.execute("SELECT requested_at FROM campaign_email_challenge_limits WHERE email_digest=?",(digest,)).fetchone()
-            if previous and now-previous[0]<120:raise ValueError("campaign_contact_rate_limit")
-            db.execute("INSERT INTO campaign_email_challenge_limits VALUES(?,?) ON CONFLICT(email_digest) DO UPDATE SET requested_at=excluded.requested_at",(digest,now))
-        db.execute("INSERT INTO campaign_notice_contacts(campaign_id,subject,method,email,challenge,expires_at,requested_at) VALUES(?,?,'email',?,?,?,?) ON CONFLICT(campaign_id,subject) DO UPDATE SET method='email',email=excluded.email,telegram_user=NULL,telegram_link=NULL,verified_at=NULL,challenge=excluded.challenge,expires_at=excluded.expires_at,attempts=0,requested_at=excluded.requested_at",(campaign,subject,email,_challenge(db,campaign,subject,code) if ready else None,now+600 if ready else None,now))
+            if previous and now-previous[0]<120:
+                if expected_wait is None:raise ValueError("campaign_contact_rate_limit")
+                db.execute("UPDATE campaign_email_wait SET retry_at=? WHERE campaign_id=? AND subject=?",(previous[0]+120,campaign,subject))
+                return "quota_wait"
+            try:reserve_mail_slot(db,now)
+            except MailQuotaDeferred as exc:deferred=exc.retry_at
+            if deferred is None:
+                db.execute("INSERT INTO campaign_email_challenge_limits VALUES(?,?) ON CONFLICT(email_digest) DO UPDATE SET requested_at=excluded.requested_at",(digest,now))
+        challenge=_challenge(db,campaign,subject,code) if ready and deferred is None else None
+        db.execute("INSERT INTO campaign_notice_contacts(campaign_id,subject,method,email,challenge,expires_at,requested_at) VALUES(?,?,'email',?,?,?,?) ON CONFLICT(campaign_id,subject) DO UPDATE SET method='email',email=excluded.email,telegram_user=NULL,telegram_link=NULL,verified_at=NULL,challenge=excluded.challenge,expires_at=excluded.expires_at,attempts=0,requested_at=excluded.requested_at",(campaign,subject,email,challenge,now+600 if challenge else None,now))
+        db.execute("DELETE FROM campaign_email_wait WHERE campaign_id=? AND subject=?",(campaign,subject))
+        if deferred is not None:
+            db.execute("INSERT INTO campaign_email_wait VALUES(?,?,?)",(campaign,subject,deferred))
+    if deferred is not None:return "quota_wait"
     if not ready:return "unconfigured"
     try:mail.send(email,"メール通知先の確認","確認コード："+code+"\n10分以内に応募ページへ入力してください。",f"<verify-{secrets.token_hex(16)}@hentaigay.org>")
+    except MailQuotaDeferred as exc:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if exc.provider_rejected:hold_mail_quota(db,exc.retry_at)
+            changed=db.execute("UPDATE campaign_notice_contacts SET challenge=NULL,expires_at=NULL WHERE campaign_id=? AND subject=? AND method='email' AND email=? AND challenge=? AND verified_at IS NULL",(campaign,subject,email,challenge)).rowcount
+            if changed:db.execute("INSERT INTO campaign_email_wait VALUES(?,?,?) ON CONFLICT(campaign_id,subject) DO UPDATE SET retry_at=excluded.retry_at",(campaign,subject,exc.retry_at))
+        return "quota_wait"
     except (OSError,smtplib.SMTPException,ValueError):return "send_unknown"
     return "code_sent"
+
+def deliver_waiting_confirmation(db,mail,now=None):
+    """One previously requested confirmation; issue the code only at send time."""
+    now=int(time.time()) if now is None else int(now)
+    if quota_available_at(db,now)>now:return None
+    row=db.execute("SELECT w.campaign_id,w.subject,c.email,c.requested_at,w.retry_at FROM campaign_email_wait w JOIN campaign_notice_contacts c ON c.campaign_id=w.campaign_id AND c.subject=w.subject WHERE w.retry_at<=? AND c.method='email' AND c.verified_at IS NULL ORDER BY w.retry_at,c.requested_at,w.campaign_id,w.subject LIMIT 1",(now,)).fetchone()
+    if row is None:return None
+    campaign,subject,email,requested,retry_at=row
+    return choose_email(db,campaign,subject,email,now,mail,expected_wait=(requested,retry_at))
 
 def confirm_email(db,campaign,subject,code,now):
     if not isinstance(code,str) or not re.fullmatch(r"[A-Za-z0-9_-]{12}",code):return False
@@ -270,6 +378,7 @@ def choose_telegram(db,campaign,subject,now,telegram):
     with db:
         db.execute("BEGIN IMMEDIATE");_editable(db,campaign,subject)
         old=get(db,campaign,subject)
+        db.execute("DELETE FROM campaign_email_wait WHERE campaign_id=? AND subject=?",(campaign,subject))
         if old and old["method"]=="telegram" and old["verified_at"] is not None:return None
         if old and old["method"]=="telegram" and old["telegram_link"] and now<old["expires_at"]:
             link=old["telegram_link"]
@@ -314,8 +423,12 @@ class EmailResultNotice:
         if outcome!="result":raise ValueError("campaign_notice_invalid")
         message_id="<result-"+event+"@hentaigay.org>"
         with self.db:
-            inserted=self.db.execute("INSERT OR IGNORE INTO campaign_mail_receipts VALUES(?,?,?,NULL)",(event,self.digest,message_id)).rowcount
-        if not inserted:return {"message_ref":self.lookup(event)}
+            self.db.execute("BEGIN IMMEDIATE")
+            existing=self.db.execute("SELECT 1 FROM campaign_mail_receipts WHERE event_id=?",(event,)).fetchone()
+            if existing is None:
+                reserve_mail_slot(self.db,int(time.time()))
+                self.db.execute("INSERT INTO campaign_mail_receipts VALUES(?,?,?,NULL)",(event,self.digest,message_id))
+        if existing is not None:return {"message_ref":self.lookup(event)}
         self.mail.send(self.address,"プレゼントキャンペーン抽選結果のお知らせ",neutral_message(self.db,campaign),message_id)
         import time
         with self.db:self.db.execute("UPDATE campaign_mail_receipts SET accepted_at=? WHERE event_id=? AND address_digest=?",(int(time.time()),event,self.digest))
