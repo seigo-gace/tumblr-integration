@@ -288,6 +288,8 @@ def for_applicant(db,campaign,applicant):
 def _editable(db,campaign,subject):
     from tumblrkit import campaign_channels as c
     from tumblrkit.campaign_runtime import result_mode
+    from tumblrkit.campaign_retention import closed_for_contacts
+    if closed_for_contacts(db,campaign):raise ValueError("campaign_contact_locked")
     applicant=c.applicant_for_tumblr(db,campaign,subject)
     row=db.execute("SELECT state FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
     if not applicant or not row or row[0]=="closed" or result_mode(db,campaign)!="self_check" or c.cohort(db,campaign,applicant)!="tumblr":

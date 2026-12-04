@@ -12,7 +12,7 @@ from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from urllib.parse import parse_qs, urlencode
 from tumblrkit import campaign_channels as c
-from tumblrkit import campaign_contacts as contacts
+from tumblrkit import campaign_contacts as contacts, campaign_retention as retention
 from tumblrkit.account_runtime import CALLBACK
 from tumblrkit.campaign_runtime import CampaignContest, result_mode
 from tumblrkit.core import connect
@@ -162,6 +162,8 @@ def _animation(initial,autoplay):
             +'動画を再生できない場合は下の結果をご確認ください。</video>')
 
 def _result_panel(db,campaign,applicant,now,fields,autoplay=False):
+    if retention.expired(db,campaign,now):
+        return '<p>結果通知から14日が経過し、受取受付は終了しました。</p>'
     row=_entry(db,campaign,applicant)
     access=_result_access(db,campaign,applicant)
     if not row or not access or row[3] not in ("drawn","closed"):raise ValueError("campaign_result_unavailable")
@@ -176,6 +178,8 @@ def _result_panel(db,campaign,applicant,now,fields,autoplay=False):
     award=c.award(db,campaign,applicant)
     content+='（'+str(award["quantity"] if award else 1)+'点）</p></section>'
     if row[0]=="claimed":return content+'<p>受取手続き済みです。</p>'
+    if row[0]=="winner" and row[3]=="drawn" and row[1] is None and retention.awaiting_completion(db,campaign):
+        return content+'<p>受取期限：結果通知完了から14日以内</p>'+_shipping_form(fields)
     if row[0]=="winner" and row[3]=="drawn" and row[1] and now<row[1]:
         from datetime import datetime,timezone,timedelta
         until=datetime.fromtimestamp(row[1],timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
@@ -183,6 +187,7 @@ def _result_panel(db,campaign,applicant,now,fields,autoplay=False):
     return content+'<p>受取受付は終了しました。繰り上げ抽選はありません。</p>'
 
 def _reveal(db,campaign,applicant,now):
+    if retention.expired(db,campaign,now):raise ValueError("campaign_result_unavailable")
     with db:
         row=_entry(db,campaign,applicant)
         if not row or row[3] not in ("drawn","closed") or result_mode(db,campaign)!="self_check":
@@ -198,7 +203,7 @@ def _result_view(handler,db,token,now,autoplay=False):
 
 def _winner(db,campaign,applicant,now):
     row=_entry(db,campaign,applicant)
-    if not row or row[0]!="winner" or row[1] is None or now>=row[1] or row[3]!="drawn":
+    if not row or row[0]!="winner" or row[3]!="drawn" or (row[1] is None and not retention.awaiting_completion(db,campaign)) or (row[1] is not None and now>=row[1]):
         raise ValueError("campaign_claim_not_available")
     return row
 def _ticket_owner(db,ticket,now):
@@ -267,6 +272,9 @@ def _contact_panel(db,campaign,subject,link,now):
 
 def _view(handler,db,link,now,notice="",autoplay=False):
     campaign,prize,deadline,state=_public_campaign(db,link)
+    if retention.expired(db,campaign,now):
+        _page(handler,"<h1>キャンペーン受付終了</h1><p>結果通知終了から14日が経過し、受取受付は終了しました。</p>")
+        return
     allocation=c.terms(db,campaign)
     title=db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()
     page="<h1>"+_e(title[0] if title else prize)+"</h1><p>賞品："+_e(prize)+"</p>"
@@ -289,7 +297,7 @@ def _view(handler,db,link,now,notice="",autoplay=False):
         row=_entry(db,campaign,applicant) if applicant else None
         if row and result_mode(db,campaign)=="self_check" and state in ("drawn","closed"):
             page+=_result_panel(db,campaign,applicant,now,_hidden("link",link),autoplay)
-            if state=="drawn" and c.cohort(db,campaign,applicant)=="tumblr" and not (contacts.get(db,campaign,session[2]) or {}).get("verified_at"):
+            if state=="drawn" and not retention.closed_for_contacts(db,campaign) and c.cohort(db,campaign,applicant)=="tumblr" and not (contacts.get(db,campaign,session[2]) or {}).get("verified_at"):
                 page+=_contact_panel(db,campaign,session[2],link,now)
         elif row:
             status={"entered":"応募済み","winner":"当選","waitlisted":"補欠","claimed":"受取手続き済み","expired":"受取期限切れ"}.get(row[0],"確認中")
@@ -524,6 +532,7 @@ def handle_post(handler,parts,same_origin):
                 else:
                     data=_query(raw,{"link","consent"}|extra)
                     campaign,*_=_public_campaign(db,data["link"])
+                if retention.expired(db,campaign,now):raise ValueError("campaign_claim_not_available")
                 if data["consent"]!="yes" or handler.server.owner_oauth is None:
                     raise ValueError("campaign_oauth_not_connected")
                 reblog=data.get("reblog","").strip()

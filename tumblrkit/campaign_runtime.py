@@ -190,7 +190,8 @@ class CampaignContest:
         self.db.execute("PRAGMA foreign_keys=ON")
         with self.db:
             from tumblrkit.campaign_contacts import SCHEMA as CONTACT_SCHEMA
-            self.db.executescript(SCHEMA + channels.SCHEMA + CONTACT_SCHEMA)
+            from tumblrkit.campaign_retention import SCHEMA as RETENTION_SCHEMA
+            self.db.executescript(SCHEMA + channels.SCHEMA + CONTACT_SCHEMA + RETENTION_SCHEMA)
         from tumblrkit.core import ensure_optional_column
         ensure_optional_column(self.db, "campaign_channel_evidence", "blog_name")
         channels.migrate_award_quantities(self.db)
@@ -535,7 +536,7 @@ class CampaignContest:
                         "UPDATE campaign_entries SET rank=?,status=?,claim_deadline=? "
                         "WHERE campaign_id=? AND applicant_id=?",
                         (rank,"winner" if winner else "waitlisted",
-                         now+claim_seconds if winner else None,campaign_id,applicant))
+                         now+claim_seconds if winner and not (allocation and access_secret) else None,campaign_id,applicant))
                     if winner:
                         self._outcome(campaign_id,applicant,"winner",now)
                     if access_secret:
@@ -545,6 +546,9 @@ class CampaignContest:
                 self.db.execute(
                     "UPDATE campaign_contests SET state='drawn',drawn_at=? WHERE campaign_id=?",
                     (now,campaign_id))
+                if allocation and access_secret:
+                    from tumblrkit.campaign_retention import prepare
+                    prepare(self.db,campaign_id)
             rows = self.db.execute(
                 "SELECT applicant_id,rank FROM campaign_entries "
                 "WHERE campaign_id=? ORDER BY rank",(campaign_id,)).fetchall()
@@ -844,6 +848,9 @@ class CampaignContest:
             if self.winner_notice_preview(campaign_id,mail=mail)["notice_ids"]!=notice_ids:
                 raise ValueError("campaign_notice_selection_changed")
             now=int(self.clock())
+            from tumblrkit.campaign_retention import prepare,closed_for_contacts
+            prepare(self.db,campaign_id)
+            if closed_for_contacts(self.db,campaign_id):raise ValueError("campaign_notifications_complete")
             self.db.executemany(
                 "INSERT INTO campaign_notification_authorizations(event_id,authorized_at,checked_at) "
                 "VALUES(?,?,0) ON CONFLICT(event_id) DO UPDATE SET authorized_at=excluded.authorized_at,checked_at=0",

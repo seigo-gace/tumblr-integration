@@ -1042,6 +1042,18 @@ class _Handler(BaseHTTPRequestHandler):
                                             for r in db.execute("SELECT applicant_id,recipient,postal_code,address,submitted_at "
                                                 "FROM campaign_shipping_claims WHERE campaign_id=? ORDER BY submitted_at",
                                                 (data["campaign_id"],))]}
+                    elif action=="shipping_status" and set(data)=={"action","campaign_id"}:
+                        from tumblrkit.campaign_retention import status
+                        owner._ident(data["campaign_id"])
+                        response=status(db,data["campaign_id"])
+                    elif action=="shipping_delete" and set(data)=={"action","campaign_id","applicant_id","submitted_at"}:
+                        from tumblrkit.campaign_retention import delete_shipping
+                        owner._ident(data["campaign_id"]);owner._ident(data["applicant_id"])
+                        response=delete_shipping(db,data["campaign_id"],data["applicant_id"],data["submitted_at"])
+                    elif action=="notification_complete" and set(data)=={"action","campaign_id"}:
+                        from tumblrkit.campaign_retention import complete_manually
+                        owner._ident(data["campaign_id"])
+                        response=complete_manually(db,data["campaign_id"],int(time.time()))
                     elif action=="expiries" and set(data)=={"action","campaign_id"}:
                         response=owner.expiry_preview(data["campaign_id"])
                     elif action=="promote" and set(data)=={"action","campaign_id"}:
@@ -1764,6 +1776,15 @@ class AppServer:
                                 try:deliver_waiting_confirmation(db,mail)
                                 except (sqlite3.Error,OSError,ValueError):pass
                             deliver_authorized_notice(db,telegram,mail=mail)
+                except (sqlite3.Error,OSError,ValueError):
+                    pass
+                # Retention is independent of provider connectivity.
+                try:
+                    from tumblrkit.campaign_retention import tick
+                    from contextlib import closing
+                    from tumblrkit.core import connect
+                    with closing(connect(str(self.httpd.draft_store.path))) as db:
+                        tick(db)
                 except (sqlite3.Error,OSError,ValueError):
                     pass
         self.scheduler_thread=threading.Thread(target=process_schedules,daemon=True)
