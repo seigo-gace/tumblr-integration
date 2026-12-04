@@ -875,7 +875,7 @@ def perform(action, payload, services):
         if set(payload)!={"campaign_id","notice_ids"}:
             raise ValueError("campaign_notice_selection_invalid")
         count=_contest(services).authorize_winner_notices(payload["campaign_id"],payload["notice_ids"])
-        return _done(str(count)+"件の結果確認DMを送信待ちに登録しました。到達確認は企画結果で確認できます。まだ送信完了ではありません。",
+        return _done(str(count)+"件の結果確認案内を送信待ちに登録しました。メール受付・Telegram送信状況は企画結果で確認できます。まだ送信完了ではありません。",
                      queued=True,queued_count=count)
     if action == "discovery.registered_tags":
         return _registered_tags(services, payload if isinstance(payload, dict) else {})

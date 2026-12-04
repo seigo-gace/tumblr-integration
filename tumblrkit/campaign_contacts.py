@@ -1,0 +1,186 @@
+"""Private notification contact, separate from lottery eligibility."""
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import smtplib
+import ssl
+from email.message import EmailMessage
+from pathlib import Path
+
+SENDER="campaign@hentaigay.org"
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS campaign_notice_contacts(
+ campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
+ subject TEXT NOT NULL,
+ method TEXT NOT NULL CHECK(method IN ('email','telegram')),
+ email TEXT, telegram_user TEXT, telegram_link TEXT UNIQUE,
+ verified_at INTEGER, challenge TEXT, expires_at INTEGER,
+ attempts INTEGER NOT NULL DEFAULT 0, requested_at INTEGER NOT NULL,
+ PRIMARY KEY(campaign_id,subject),
+ CHECK(method!='telegram' OR email IS NULL)
+);
+CREATE TABLE IF NOT EXISTS campaign_mail_receipts(
+ event_id TEXT PRIMARY KEY REFERENCES campaign_outcomes(event_id),
+ address_digest TEXT NOT NULL,
+ message_id TEXT NOT NULL,
+ accepted_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS campaign_email_challenge_limits(
+ email_digest TEXT PRIMARY KEY, requested_at INTEGER NOT NULL
+);
+"""
+
+def normalize_email(value):
+    if not isinstance(value,str):raise ValueError("campaign_email_invalid")
+    value=value.strip()
+    if len(value)>254 or not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,187}[A-Za-z0-9])?\.[A-Za-z]{2,63}",value):
+        raise ValueError("campaign_email_invalid")
+    local,domain=value.rsplit("@",1)
+    if local.startswith(".") or local.endswith(".") or ".." in value:raise ValueError("campaign_email_invalid")
+    if any(x.startswith("-") or x.endswith("-") for x in domain.split(".")):raise ValueError("campaign_email_invalid")
+    return local+"@"+domain.lower()
+
+class SMTPMail:
+    """Authenticated TLS submission from the fixed domain. Acceptance != delivery."""
+    def __init__(self,env=None):
+        self.env=os.environ if env is None else env
+    def _settings(self):
+        host=self.env.get("TUMBLR_MAIL_SMTP_HOST","").strip()
+        user=self.env.get("TUMBLR_MAIL_SMTP_USER","").strip()
+        path=self.env.get("TUMBLR_MAIL_SMTP_PASSWORD_FILE","").strip()
+        if not host or not user or not path:raise ValueError("campaign_mail_not_connected")
+        p=Path(path).expanduser()
+        if p.is_symlink() or not p.is_file() or p.stat().st_mode&0o077:raise ValueError("campaign_mail_not_connected")
+        password=p.read_text().strip()
+        if not password:raise ValueError("campaign_mail_not_connected")
+        return host,user,password
+    def ready(self):
+        try:self._settings();return True
+        except (ValueError,OSError):return False
+    def send(self,address,subject,text,message_id):
+        host,user,password=self._settings()
+        msg=EmailMessage()
+        msg["From"]=SENDER;msg["To"]=normalize_email(address)
+        msg["Subject"]=subject;msg["Message-ID"]=message_id
+        msg.set_content(text)
+        with smtplib.SMTP_SSL(host,465,timeout=10,context=ssl.create_default_context()) as smtp:
+            smtp.login(user,password)
+            if smtp.send_message(msg):raise OSError("campaign_mail_not_accepted")
+
+def get(db,campaign,subject):
+    row=db.execute("SELECT method,email,telegram_user,telegram_link,verified_at,challenge,expires_at,attempts,requested_at FROM campaign_notice_contacts WHERE campaign_id=? AND subject=?",(campaign,subject)).fetchone()
+    return dict(zip(("method","email","telegram_user","telegram_link","verified_at","challenge","expires_at","attempts","requested_at"),row)) if row else None
+
+def for_applicant(db,campaign,applicant):
+    row=db.execute("SELECT subject FROM campaign_channel_evidence WHERE campaign_id=? AND applicant_id=? AND channel='tumblr'",(campaign,applicant)).fetchone()
+    return get(db,campaign,row[0]) if row else None
+
+def _editable(db,campaign,subject):
+    from tumblrkit import campaign_channels as c
+    from tumblrkit.campaign_runtime import result_mode
+    applicant=c.applicant_for_tumblr(db,campaign,subject)
+    row=db.execute("SELECT state FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+    if not applicant or not row or row[0]=="closed" or result_mode(db,campaign)!="self_check" or c.cohort(db,campaign,applicant)!="tumblr":
+        raise ValueError("campaign_contact_not_available")
+    if db.execute("SELECT 1 FROM campaign_notification_authorizations a JOIN campaign_outcomes o ON o.event_id=a.event_id WHERE o.campaign_id=? AND o.applicant_id=?",(campaign,applicant)).fetchone() or db.execute("SELECT 1 FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id WHERE o.campaign_id=? AND o.applicant_id=? AND n.state!='pending'",(campaign,applicant)).fetchone():
+        raise ValueError("campaign_contact_locked")
+    return applicant
+
+def _challenge(db,campaign,subject,code):
+    key=db.execute("SELECT result_secret FROM campaign_result_modes WHERE campaign_id=?",(campaign,)).fetchone()[0]
+    return hmac.new(bytes.fromhex(key),(subject+":"+code).encode(),hashlib.sha256).hexdigest()
+
+def choose_email(db,campaign,subject,email,now,mail):
+    email=normalize_email(email)
+    code=secrets.token_urlsafe(9)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        _editable(db,campaign,subject)
+        old=get(db,campaign,subject)
+        if old and old["method"]=="email" and old["email"]==email and old["verified_at"] is not None:return "verified"
+        if old and now-old["requested_at"]<60:raise ValueError("campaign_contact_rate_limit")
+        ready=mail.ready()
+        if ready:
+            digest=hashlib.sha256(email.casefold().encode()).hexdigest()
+            previous=db.execute("SELECT requested_at FROM campaign_email_challenge_limits WHERE email_digest=?",(digest,)).fetchone()
+            if previous and now-previous[0]<120:raise ValueError("campaign_contact_rate_limit")
+            db.execute("INSERT INTO campaign_email_challenge_limits VALUES(?,?) ON CONFLICT(email_digest) DO UPDATE SET requested_at=excluded.requested_at",(digest,now))
+        db.execute("INSERT INTO campaign_notice_contacts(campaign_id,subject,method,email,challenge,expires_at,requested_at) VALUES(?,?,'email',?,?,?,?) ON CONFLICT(campaign_id,subject) DO UPDATE SET method='email',email=excluded.email,telegram_user=NULL,telegram_link=NULL,verified_at=NULL,challenge=excluded.challenge,expires_at=excluded.expires_at,attempts=0,requested_at=excluded.requested_at",(campaign,subject,email,_challenge(db,campaign,subject,code) if ready else None,now+600 if ready else None,now))
+    if not ready:return "unconfigured"
+    try:mail.send(email,"メール通知先の確認","確認コード："+code+"\n10分以内に応募ページへ入力してください。",f"<verify-{secrets.token_hex(16)}@hentaigay.org>")
+    except (OSError,smtplib.SMTPException,ValueError):return "send_unknown"
+    return "code_sent"
+
+def confirm_email(db,campaign,subject,code,now):
+    if not isinstance(code,str) or not re.fullmatch(r"[A-Za-z0-9_-]{12}",code):return False
+    with db:
+        db.execute("BEGIN IMMEDIATE");_editable(db,campaign,subject)
+        old=get(db,campaign,subject)
+        if not old or old["method"]!="email" or not old["challenge"] or old["expires_at"]<=now or old["attempts"]>=5:return False
+        db.execute("UPDATE campaign_notice_contacts SET attempts=attempts+1 WHERE campaign_id=? AND subject=?",(campaign,subject))
+        if not hmac.compare_digest(old["challenge"],_challenge(db,campaign,subject,code)):return False
+        db.execute("UPDATE campaign_notice_contacts SET verified_at=?,challenge=NULL,expires_at=NULL WHERE campaign_id=? AND subject=?",(now,campaign,subject))
+        return True
+
+def choose_telegram(db,campaign,subject,now,telegram):
+    from tumblrkit.gate_entry_runtime import campaign_topic
+    topic=campaign_topic(db,campaign)
+    with db:
+        db.execute("BEGIN IMMEDIATE");_editable(db,campaign,subject)
+        old=get(db,campaign,subject)
+        if old and old["method"]=="telegram" and old["verified_at"] is not None:return None
+        if old and old["method"]=="telegram" and old["telegram_link"] and now<old["expires_at"]:
+            link=old["telegram_link"]
+        else:
+            if old and now-old["requested_at"]<60:raise ValueError("campaign_contact_rate_limit")
+            link=secrets.token_urlsafe(18)
+            db.execute("INSERT INTO campaign_notice_contacts(campaign_id,subject,method,telegram_link,expires_at,requested_at) VALUES(?,?,'telegram',?,?,?) ON CONFLICT(campaign_id,subject) DO UPDATE SET method='telegram',email=NULL,telegram_user=NULL,telegram_link=excluded.telegram_link,verified_at=NULL,challenge=NULL,expires_at=excluded.expires_at,attempts=0,requested_at=excluded.requested_at",(campaign,subject,link,now+600,now))
+    if not callable(getattr(telegram,"supports_notification_contact",None)) or not telegram.supports_notification_contact(topic):return ""
+    reply=telegram.prepare_notification(topic,link)
+    url="https://t.me/GayBBS_bot?start=tc_"+link
+    if not isinstance(reply,dict) or reply.get("verified") is not True or reply.get("public_url")!=url:raise ValueError("campaign_notification_link_unverified")
+    return url
+
+def confirm_telegram(db,campaign,subject,now,telegram):
+    from tumblrkit.gate_entry_runtime import campaign_topic
+    from tumblrkit.campaign_channels import USER
+    old=get(db,campaign,subject)
+    if not old or old["method"]!="telegram" or not old["telegram_link"]:return False
+    if old["verified_at"] is not None:return True
+    if now>=old["expires_at"]:return False
+    topic=campaign_topic(db,campaign)
+    if not callable(getattr(telegram,"notification_contact",None)):return False
+    result=telegram.notification_contact(topic,old["telegram_link"])
+    row=result.get("recipient") if isinstance(result,dict) and result.get("verified") is True else None
+    if not isinstance(row,dict) or not isinstance(row.get("user_id"),str) or not USER.fullmatch(row["user_id"]) or type(row.get("opened_at")) is not int or not old["requested_at"]<=row["opened_at"]<old["expires_at"]:return False
+    with db:
+        db.execute("BEGIN IMMEDIATE");_editable(db,campaign,subject)
+        changed=db.execute("UPDATE campaign_notice_contacts SET telegram_user=?,verified_at=? WHERE campaign_id=? AND subject=? AND method='telegram' AND telegram_link=? AND verified_at IS NULL",(row["user_id"],now,campaign,subject,old["telegram_link"])).rowcount
+        return changed==1
+
+def neutral_message(db,campaign):
+    from tumblrkit.campaign_participant import ORIGIN,_public_link
+    from urllib.parse import urlencode
+    title=db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()[0]
+    return "企画「"+title+"」の抽選結果を確認できます。\nTumblrで本人認証して結果をご確認ください。\n"+ORIGIN+"/participate?"+urlencode({"link":_public_link(db,campaign)})
+
+class EmailResultNotice:
+    def __init__(self,db,mail,address):
+        self.db,self.mail,self.address=db,mail,address
+        self.digest=hashlib.sha256(address.encode()).hexdigest()
+    def publish(self,event,campaign,user,outcome):
+        if outcome!="result":raise ValueError("campaign_notice_invalid")
+        message_id="<result-"+event+"@hentaigay.org>"
+        with self.db:
+            inserted=self.db.execute("INSERT OR IGNORE INTO campaign_mail_receipts VALUES(?,?,?,NULL)",(event,self.digest,message_id)).rowcount
+        if not inserted:return {"message_ref":self.lookup(event)}
+        self.mail.send(self.address,"プレゼントキャンペーン抽選結果のお知らせ",neutral_message(self.db,campaign),message_id)
+        import time
+        with self.db:self.db.execute("UPDATE campaign_mail_receipts SET accepted_at=? WHERE event_id=? AND address_digest=?",(int(time.time()),event,self.digest))
+        return {"message_ref":message_id}
+    def lookup(self,event):
+        row=self.db.execute("SELECT message_id FROM campaign_mail_receipts WHERE event_id=? AND address_digest=? AND accepted_at IS NOT NULL",(event,self.digest)).fetchone()
+        return row[0] if row else None
+    def readback(self,event,reference):return self.lookup(event)==reference

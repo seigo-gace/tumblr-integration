@@ -1065,7 +1065,7 @@ class Assistant:
             self.dialog["current"]=None
             self.dialog["fields"]={}
             response=self._pack("completed","新たに送信または照合する結果案内はありません。送信待ち: "+
-                                str(result.get("queued_count",0))+"件、到達確認済み: "+
+                                str(result.get("queued_count",0))+"件、送信受付・確認済み: "+
                                 str(result.get("verified_count",0))+"件。",
                                 False,action="campaign.08",provider=provider)
         else:

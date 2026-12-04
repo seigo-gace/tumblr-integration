@@ -67,6 +67,12 @@ class GateFixture:
         self.offers=[]
         self.notices={}
         self.statuses={}
+    def supports_notification_contact(self,topic):return topic=="100"
+    def prepare_notification(self,topic,link):
+        self.notification_link=link
+        return {"verified":True,"public_url":"https://t.me/GayBBS_bot?start=tc_"+link}
+    def notification_contact(self,topic,link):
+        return {"verified":True,"recipient":{"user_id":"77","opened_at":self.notification_opened_at}} if link==getattr(self,"notification_link",None) and getattr(self,"notification_opened_at",None) else {"verified":False}
     def campaign_capabilities(self,topic):return topic=="100"
     def supports_account_link(self,topic):return topic=="100"
     def supports_campaign_status(self,topic):return topic=="100"
@@ -453,6 +459,53 @@ def main():
                     tumblr_mobile.close()
                     print("CHROMIUM_MOBILE_TUMBLR_SELF_CHECK=PASS",flush=True)
                     print("CHROMIUM_TUMBLR_VIDEO_FAILURE_CLAIM=PASS",flush=True)
+                    # Notification form on an existing authenticated Tumblr-only entry.
+                    class LocalMail:
+                        def __init__(self):self.sent=[]
+                        def ready(self):return True
+                        def send(self,address,subject,text,message_id):self.sent.append((address,subject,text,message_id))
+                    mail=LocalMail();server.httpd.campaign_mail=mail
+                    moment=int(time.time())
+                    with closing(connect(dbpath)) as db:
+                        owner=CampaignContest(db,clock=lambda:moment-10)
+                        owner.create("contact-ui","通知検証",deadline=moment+180,winners=1,claim_seconds=180,gate_topic_id="100",
+                            entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":0,"both":0},result_mode="self_check")
+                        contact_url=local_url(base,public_url(db,"contact-ui"))
+                        for sub in ("t:BrowserContact001","t:BrowserContact002"):
+                            assert channels.record_tumblr(db,"contact-ui",{"subject":sub,"blog_name":"fixture","followed":True,"earliest_follow_at":moment-1,"observed_at":moment},moment)["qualified"]
+                    for sub,method in (("t:BrowserContact001","email"),("t:BrowserContact002","telegram")):
+                        provider.subject=sub
+                        ctx=context();p=ctx.new_page();p.set_viewport_size({"width":320,"height":720});p.goto(contact_url)
+                        p.get_by_role("checkbox").check()
+                        p.get_by_role("button",name="Tumblr認証・結果確認").click()
+                        expect(p.get_by_role("radio",name="メールで受け取る")).to_be_visible()
+                        expect(p.get_by_label("メールアドレス")).to_be_hidden()
+                        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                        if method=="email":
+                            p.get_by_role("radio",name="メールで受け取る").check()
+                            expect(p.get_by_label("メールアドレス")).to_be_visible()
+                            p.get_by_role("radio",name="Telegramで受け取る").check()
+                            expect(p.get_by_label("メールアドレス")).to_be_hidden()
+                            p.get_by_role("radio",name="メールで受け取る").check()
+                            p.get_by_label("メールアドレス").fill("fixture@example.com")
+                            p.get_by_role("button",name="通知方法を登録する").click()
+                            code=mail.sent[0][2].split("確認コード：")[1].splitlines()[0]
+                            p.get_by_label("メール確認コード").fill(code)
+                            p.get_by_role("button",name="メール通知先を確認する").click()
+                            expect(p.get_by_text("メール通知先を確認しました。",exact=True)).to_be_visible()
+                        else:
+                            p.get_by_role("radio",name="Telegramで受け取る").check()
+                            p.get_by_role("button",name="通知方法を登録する").click()
+                            expect(p.get_by_role("link",name="Telegramで連携する")).to_have_attribute("href","https://t.me/GayBBS_bot?start=tc_"+gate.notification_link)
+                            p.get_by_role("button",name="Telegram連携を確認する").click()
+                            expect(p.get_by_text("Telegram連携が未確認です。",exact=False)).to_be_visible()
+                            gate.notification_opened_at=int(time.time())
+                            p.get_by_role("button",name="Telegram連携を確認する").click()
+                            expect(p.get_by_text("Telegram通知先を連携しました。",exact=True)).to_be_visible()
+                        ctx.close()
+                    with closing(connect(dbpath)) as db:
+                        assert all(channels.cohort(db,"contact-ui","tumblr:"+sub)=="tumblr" for sub in ("t:BrowserContact001","t:BrowserContact002"))
+                    print("CHROMIUM_NOTIFICATION_RADIO_EMAIL_TELEGRAM=PASS",flush=True)
                     browser.close()
                 tls.close()
 if __name__=="__main__":

@@ -436,17 +436,37 @@ class WinnerNotice:
     def lookup(self,event):
         return self._reference(self.telegram.winner_readback(self.topic,self.user,event))
 
-def deliver_notice(db,telegram,campaign,event):
+class TelegramContactNotice(WinnerNotice):
+    def __init__(self,telegram,topic,contact,db,applicant):
+        super().__init__(telegram,topic,contact["telegram_user"],db)
+        self.link,self.applicant=contact["telegram_link"],applicant
+    def publish(self,event,campaign,user,outcome):
+        from tumblrkit.campaign_contacts import neutral_message
+        if user!=self.applicant or outcome!="result":raise ValueError("campaign_recipient_mismatch")
+        return {"message_ref":self._reference(self.telegram.notification_dm(self.topic,self.user,self.link,event,neutral_message(self.db,campaign)))}
+
+def deliver_notice(db,telegram,campaign,event,*,mail=None):
     owner=CampaignContest(db)
     item=next((i for i in owner.notification_history(campaign) if i["event_id"]==event),None)
     if item is None:raise ValueError("campaign_notification_not_pending")
     if item["state"]=="verified":
         return {"verified":True,"state":"verified","event_id":event,"message_ref":item["message_ref"]}
-    topic=campaign_topic(db,campaign)
-    if not capable(telegram,topic):raise ValueError("campaign_messenger_not_connected")
     if item["applicant_id"].startswith("tumblr:"):
-        raise ValueError("campaign_tumblr_dm_not_connected")
-    messenger=WinnerNotice(telegram,topic,item["applicant_id"],db)
+        from tumblrkit.campaign_contacts import for_applicant,SMTPMail,EmailResultNotice
+        contact=for_applicant(db,campaign,item["applicant_id"])
+        if not contact or contact["verified_at"] is None or item["outcome"]!="result":raise ValueError("campaign_contact_not_connected")
+        if contact["method"]=="email":
+            mail=mail if mail is not None else SMTPMail()
+            if not mail.ready():raise ValueError("campaign_mail_not_connected")
+            messenger=EmailResultNotice(db,mail,contact["email"])
+        else:
+            topic=campaign_topic(db,campaign)
+            if not callable(getattr(telegram,"supports_notification_contact",None)) or not telegram.supports_notification_contact(topic):raise ValueError("campaign_messenger_not_connected")
+            messenger=TelegramContactNotice(telegram,topic,contact,db,item["applicant_id"])
+    else:
+        topic=campaign_topic(db,campaign)
+        if not capable(telegram,topic):raise ValueError("campaign_messenger_not_connected")
+        messenger=WinnerNotice(telegram,topic,item["applicant_id"],db)
     if item["state"]=="pending":
         result=owner.dispatch_notification(event,messenger)
     else:
@@ -454,9 +474,9 @@ def deliver_notice(db,telegram,campaign,event):
     return {**result,"verified":result["state"]=="verified"}
 
 
-def deliver_authorized_notice(db,telegram):
+def deliver_authorized_notice(db,telegram,*,mail=None):
     """Use the existing owner timer and recipient-bound delivery receipt."""
     task=CampaignContest(db).next_authorized_notice()
     if task is None:
         return None
-    return deliver_notice(db,telegram,task["campaign_id"],task["event_id"])
+    return deliver_notice(db,telegram,task["campaign_id"],task["event_id"],mail=mail)
