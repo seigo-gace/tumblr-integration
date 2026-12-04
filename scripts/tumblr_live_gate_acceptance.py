@@ -161,6 +161,8 @@ def run_notification_only(bridge,topic,user,manifest,invoke):
                 claim_seconds=300,gate_topic_id=topic,campaign_title=campaign,
                 entry_mode="channels",owner_blog="owner",result_mode="self_check",
                 channel_counts={"tumblr":1,"telegram":0,"both":0})
+            from tumblrkit.campaign_participant import public_url
+            public_url(db,campaign)  # create the isolated campaign link before notice construction
             subject="t:ContactFixture001"
             applicant="tumblr:"+subject
             if channels.record_tumblr(db,campaign,{"subject":subject,"blog_name":"example",
