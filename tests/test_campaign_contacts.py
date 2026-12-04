@@ -209,3 +209,39 @@ class ContactTests(unittest.TestCase):
         mail.send.assert_called_once()
         self.assertIsNotNone(self.db.execute("SELECT accepted_at FROM campaign_mail_receipts WHERE event_id=?",(event,)).fetchone()[0])
         self.assertIn("メールサーバー受付済み（到達未確認）",[v["label"] for v in self.owner.winner_notice_preview("test",mail=mail)["items"]])
+
+
+    def test_owner_private_free_relay_reuses_authenticated_tls_and_fixed_sender(self):
+        import json
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            parent=Path(folder)/".config/tgtumbler/tumblr-operation-app"
+            parent.mkdir(parents=True,mode=0o700)
+            config=parent/"mail-runtime.json"
+            config.touch(mode=0o600)
+            data={"transport":"smtp_ssl","provider":"mailjet","sender":contacts.SENDER,"username":"fixture-user","password":"fixture-secret","privacy_url":"https://tumblr.hentaigay.org/privacy"}
+            mail=contacts.SMTPMail({"HOME":folder})
+            for provider,host in (("mailjet","in-v3.mailjet.com"),("brevo","smtp-relay.brevo.com")):
+                config.write_text(json.dumps(dict(data,provider=provider)))
+                with patch("tumblrkit.campaign_contacts.smtplib.SMTP_SSL") as smtp,patch("tumblrkit.campaign_contacts.subprocess.run") as run:
+                    connection=smtp.return_value.__enter__.return_value
+                    connection.send_message.return_value={}
+                    self.assertTrue(mail.ready())
+                    smtp.assert_not_called()
+                    mail.send("fixture@example.com","通知","結果案内","<fixture@hentaigay.org>")
+                    self.assertEqual(smtp.call_args.args,(host,465))
+                    self.assertIsNotNone(smtp.call_args.kwargs["context"])
+                    connection.login.assert_called_once_with("fixture-user","fixture-secret")
+                    message=connection.send_message.call_args.args[0]
+                    self.assertEqual(message["From"],contacts.SENDER)
+                    self.assertEqual(message["To"],"fixture@example.com")
+                    self.assertIn(data["privacy_url"],message.get_content())
+                    run.assert_not_called()
+                    connection.send_message.return_value={"fixture@example.com":(550,b"rejected")}
+                    with self.assertRaises(OSError):mail.send("fixture@example.com","通知","結果案内","<fixture@hentaigay.org>")
+            for invalid in (dict(data,provider="arbitrary"),dict(data,sender="other@example.com"),dict(data,privacy_url="http://hentaigay.org/privacy"),dict(data,privacy_url="https://hentaigay.org@example.invalid/privacy"),dict(data,password=""),dict(data,host="example.invalid")):
+                config.write_text(json.dumps(invalid))
+                self.assertFalse(mail.ready())
+            config.write_text(json.dumps(data))
+            config.chmod(0o644)
+            self.assertFalse(mail.ready())
