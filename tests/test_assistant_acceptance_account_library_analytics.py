@@ -58,7 +58,9 @@ class AccountLibraryAnalyticsAcceptance(unittest.TestCase):
                 execute(self,server,action,candidate_id="source:123")
                 self.assertTrue(library.selected(["source:123"])["items"][0][field])
             library.progress("source:123",0)
-            self.assertEqual(execute(self,server,"library.06")["view"]["index"],0)
+            resumed=execute(self,server,"library.06")
+            self.assertEqual(resumed["view"]["index"],0)
+            self.assertEqual(resumed["next_context"]["candidate_id"],"source:123")
             self.assertEqual(execute(self,server,"library.07",query="art fixture")["view"]["data"]["total"],1)
             execute(self,server,"library.08",candidate_id="source:123")
             item=library.selected(["source:123"])["items"][0]

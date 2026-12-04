@@ -1541,6 +1541,9 @@
       if((area==="library"&&["02","03","04","05","08"].includes(n))||(area==="media"&&n==="06")||(area==="analytics"&&n==="06"))append("candidate_id","候補ID");
       if(area==="referral"&&["01","02","09"].includes(n))append("referrer_id","紹介者");
       if(area==="analytics"&&["04","11"].includes(n)&&["today","week","month"].includes(ctx.period))append("period","期間");
+      if(area==="publisher"&&n==="09")append("schedule_id","予約ID");
+      if(area==="publisher"&&n==="12"&&typeof ctx.draft_id==="string")append("draft_id","対象");
+      if(area==="discovery"&&["01","07"].includes(n)&&typeof ctx.target==="string"&&ctx.target.length<=72&&ctx.target.length>0&&!/[\x00-\x1f\x7f]/.test(ctx.target))command+="\n対象: "+ctx.target;
       const link=document.createElement("a");link.href="#";link.textContent=label;
       link.addEventListener("click",event=>{
         event.preventDefault();

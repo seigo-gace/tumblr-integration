@@ -338,7 +338,7 @@ def _library_resume(services, payload):
     item = _need(services, "library").resume_item()
     if not item:
         return _done("前回の続きはありません。")
-    return _done("前回の閲覧位置から表示します。", view={
+    return _done("前回の閲覧位置から表示します。", candidate_id=item["candidate_id"], view={
         "kind": "library_viewer", "status": "connected", "item": item,
         "index": item["last_media_index"]})
 
@@ -480,7 +480,8 @@ def _schedule(services, payload):
     digest = payload.get("expected_digest",current["publish_digest"])
     result = _need(services, "scheduler").queue(payload["draft_id"], payload["publish_at"], digest)
     return _done("予約を台帳に記録しました。時刻になるまでTumblrへは投稿しません。予約ID: " +
-                 str(result.get("schedule_id", "")) + "。", published=False)
+                 str(result.get("schedule_id", "")) + "。", published=False,
+                 schedule_id=result["schedule_id"], draft_id=payload["draft_id"])
 
 
 def _reschedule(services, payload):
@@ -491,7 +492,8 @@ def _reschedule(services, payload):
     scheduler.reschedule(payload["schedule_id"], payload["publish_at"],
                          payload.get("expected_digest",match[0]["expected_digest"]),
                          expected_at=payload.get("expected_at"))
-    return _done("予約時刻を変更しました。Tumblrへはまだ投稿していません。", published=False)
+    return _done("予約時刻を変更しました。Tumblrへはまだ投稿していません。", published=False,
+                 schedule_id=payload["schedule_id"], draft_id=match[0]["draft_id"])
 
 
 def _contest(services):

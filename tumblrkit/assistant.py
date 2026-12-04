@@ -1068,6 +1068,9 @@ class Assistant:
                                 str(result.get("queued_count",0))+"件、送信受付・確認済み: "+
                                 str(result.get("verified_count",0))+"件。",
                                 False,action="campaign.08",provider=provider)
+            campaign_id=fields.get("campaign_id")
+            if isinstance(campaign_id,str) and re.fullmatch(r"[A-Za-z0-9_.:\-]{1,150}",campaign_id):
+                response["next_context"]={"campaign_id":campaign_id}
         else:
             request_id=uuid.uuid4().hex
             self.pending[request_id]={"kind":"catalog","action":"campaign.08",
@@ -1154,9 +1157,12 @@ class Assistant:
         limit = 6000 if action in ("publisher.06","campaign.02","referral.02","publisher.01","publisher.02","publisher.03") else 2000
         response = self._pack("completed", text[:limit], external, action=action, provider="conversation")
         context = {}
-        for key in ("campaign_id", "draft_id", "candidate_id", "referrer_id", "target", "period"):
+        for key in ("campaign_id", "draft_id", "candidate_id", "referrer_id", "target", "period", "schedule_id"):
             value = result.get(key, fields.get(key))
-            if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:\-]{1,150}", value):
+            if (key == "target" and action.startswith("discovery.") and isinstance(value, str)
+                    and 1 <= len(value) <= 72 and not re.search(r"[\x00-\x1f\x7f]", value)):
+                context[key] = value
+            elif isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:\-]{1,150}", value):
                 context[key] = value
         if context:
             response["next_context"] = context
@@ -1602,6 +1608,12 @@ class Assistant:
                     action_id = "discovery.04" if target.startswith("related:") else "discovery.05" if target.startswith("tag:") else None
                 if action_id:
                     response["next_action_id"] = action_id
+                    if re.fullmatch(r"(?:followers|following|(?:tag|related|blog):[^\x00-\x1f\x7f]{1,64})", target):
+                        response["next_context"] = {"target": target}
+            elif result.action in ("tumblr.publish_draft", "tumblr.edit_post", "tumblr.delete_post", "tumblr.reconcile_post") and isinstance(target, str):
+                ident = target.split(":", 1)[0]
+                if re.fullmatch(r"[0-9a-f]{32}", ident):
+                    response["next_context"] = {"draft_id": ident, "target": ident}
             return response
         if result.state == "confirmation_required":
             return self._pack("confirmation_required", "まだ実行していません。", False, action=result.action, provider=provider)
