@@ -133,6 +133,22 @@ class AppServeTests(unittest.TestCase):
         build_release(APP,self.tmp,SHA_B)
         self.assertEqual(rollback_release(self.tmp),SHA_A)
 
+    def test_install_manifest_public_but_owner_app_private(self):
+        release=build_release(APP,self.tmp,SHA_A)
+        with AppServer(release,TOKEN) as server:
+            base=f"http://127.0.0.1:{server.port}"
+            status,body,headers=fetch(base+"/manifest.webmanifest")
+            self.assertEqual(status,200)
+            self.assertIn("application/manifest+json",headers["Content-Type"])
+            self.assertEqual(headers["Cache-Control"],"no-store")
+            manifest=json.loads(body)
+            self.assertEqual(manifest["display"],"standalone")
+            self.assertEqual(manifest["start_url"],"/")
+            self.assertEqual(fetch(base+"/assistant-icon.svg")[0],200)
+            self.assertEqual(fetch(base+"/")[0],401)
+            self.assertEqual(fetch(base+"/app.js")[0],401)
+            self.assertEqual(fetch(base+"/manifest.webmanifest?unexpected=1")[0],400)
+
     def test_existing_telegram_owner_adapter_is_available_to_app_bridge(self):
         class OwnerTelegram:
             def __init__(self):

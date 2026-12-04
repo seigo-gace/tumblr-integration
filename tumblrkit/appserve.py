@@ -36,11 +36,14 @@ COMMIT_MARK = "__TUMBLR_COMMIT__"
 COMMIT_RE = re.compile(r"[0-9a-f]{7,40}\Z")
 STATIC_NAMES = ("index.html", "styles.css", "app.js")
 RESULT_MEDIA_NAMES = ("result-win.mp4", "result-lose.mp4")
-RELEASE_NAMES = STATIC_NAMES + RESULT_MEDIA_NAMES
+INSTALL_ASSET_NAMES = ("manifest.webmanifest", "assistant-icon.svg")
+RELEASE_NAMES = STATIC_NAMES + RESULT_MEDIA_NAMES + INSTALL_ASSET_NAMES
 CONTENT_TYPES = {
     "index.html": "text/html; charset=utf-8",
     "styles.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "manifest.webmanifest": "application/manifest+json; charset=utf-8",
+    "assistant-icon.svg": "image/svg+xml",
 }
 COOKIE = "tg_tumblr_session"
 SESSION_TTL = 12 * 60 * 60
@@ -141,7 +144,7 @@ def _release_commit(release):
         files = meta["files"]
     except (OSError, json.JSONDecodeError, KeyError, TypeError):
         raise ServeError("INTEGRITY_MISMATCH") from None
-    if not isinstance(files, dict) or set(files) not in (set(STATIC_NAMES),set(RELEASE_NAMES)):
+    if not isinstance(files, dict) or set(files) not in (set(STATIC_NAMES),set(STATIC_NAMES + RESULT_MEDIA_NAMES),set(STATIC_NAMES + INSTALL_ASSET_NAMES),set(RELEASE_NAMES)):
         raise ServeError("INTEGRITY_MISMATCH")
     for name in files:
         path = release / name
@@ -850,6 +853,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._unauthorized()
             return
         name = "index.html" if parts.path in ("/", "/index.html") else parts.path[1:]
+        if name in INSTALL_ASSET_NAMES:
+            asset=self.server.release / name
+            if asset.is_file():
+                self._send(200,asset.read_bytes(),CONTENT_TYPES[name])
+            else:
+                self._send(404,"not found\n","text/plain; charset=utf-8")
+            return
         if name not in STATIC_NAMES or not _authorized(self):
             self._login_page(401) if name == "index.html" else (self._unauthorized() if name in STATIC_NAMES else self._send(404, "not found\n", "text/plain; charset=utf-8"))
             return

@@ -71,6 +71,11 @@ def main():
                     expect(page.locator("#chat-form")).to_be_visible()
                     print("CHROMIUM_ADMIN_LOGIN_READY",flush=True)
                     expect(page.locator("#goal-grid button")).to_have_count(5)
+                    assert page.locator("#messages").bounding_box()["width"]>page.locator("#owner-tools").bounding_box()["width"]
+                    assert page.locator("#messages").bounding_box()["x"]>page.locator("#goal-grid").bounding_box()["x"]
+                    assert page.locator("#chat-form").bounding_box()["y"]+page.locator("#chat-form").bounding_box()["height"]<=901
+                    assert page.locator("#owner-tools").is_visible()
+                    print("CHROMIUM_DESKTOP_ASSISTANT_LAYOUT=PASS",flush=True)
                     page.locator("#instruction").fill("実ブラウザの保存試験")
                     page.locator("#save-draft").click()
                     expect(page.locator("#draft-list")).to_contain_text("実ブラウザの保存試験")
@@ -391,6 +396,17 @@ def main():
                     mobile.get_by_role("button",name="ログイン").tap()
                     expect(mobile.locator("#chat-form")).to_be_visible()
                     expect(mobile.locator("#goal-grid button")).to_have_count(5)
+                    expect(mobile.locator("#owner-tools")).to_be_hidden()
+                    mobile.locator("#tools-toggle").tap()
+                    expect(mobile.locator("#owner-tools")).to_be_visible()
+                    expect(mobile.locator("#show-library")).to_be_visible()
+                    expect(mobile.locator("#save-draft")).to_be_visible()
+                    mobile.locator("#tools-toggle").tap()
+                    expect(mobile.locator("#owner-tools")).to_be_hidden()
+                    boxes=[b.bounding_box() for b in mobile.locator("#goal-grid button").all()]
+                    assert all(abs(b["y"]-boxes[0]["y"])<1 and b["height"]>=44 for b in boxes)
+                    assert mobile.locator("#chat-form").bounding_box()["y"]+mobile.locator("#chat-form").bounding_box()["height"]<=813
+                    print("CHROMIUM_ANDROID_ASSISTANT_LAYOUT=PASS",flush=True)
                     assert mobile.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "mobile root overflows"
                     mobile.locator("#instruction").fill("アプリ内の好みの印を付けてください。\n候補ID: candidate-001:1")
                     with mobile.expect_response(lambda res:res.url==base+"/assistant") as reply:

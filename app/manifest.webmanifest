@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "TGtumbler AIアシスタント",
+  "short_name": "TGtumbler",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#10101a",
+  "theme_color": "#10101a",
+  "icons": [
+    {
+      "src": "/assistant-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
