@@ -12,6 +12,7 @@ from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from urllib.parse import parse_qs, urlencode
 from tumblrkit import campaign_channels as c
+from tumblrkit import campaign_contacts as contacts
 from tumblrkit.account_runtime import CALLBACK
 from tumblrkit.campaign_runtime import CampaignContest, result_mode
 from tumblrkit.core import connect
@@ -32,10 +33,18 @@ PARTICIPANT_CSS = """
 h1{font-size:clamp(22px,5.5vw,30px);line-height:1.35;margin:0 0 18px}h2{font-size:21px;line-height:1.4}p{margin:12px 0}
 a{color:#1955a8;text-underline-offset:3px}
 form,details{margin:16px 0;padding:14px;border:1px solid #d9e0ea;border-radius:12px}
-label{display:block;margin:8px 0}input:not([type=checkbox]):not([type=hidden]),textarea{display:block;width:100%;min-width:0;min-height:48px;margin:6px 0 12px;padding:12px;border:1px solid #9ba9ba;border-radius:8px;background:#fff;color:#182331;font:inherit}
+label{display:block;margin:8px 0}input:not([type=checkbox]):not([type=hidden]):not([type=radio]),textarea{display:block;width:100%;min-width:0;min-height:48px;margin:6px 0 12px;padding:12px;border:1px solid #9ba9ba;border-radius:8px;background:#fff;color:#182331;font:inherit}
 textarea{min-height:110px;resize:vertical}input[type=checkbox]{width:21px;height:21px;vertical-align:middle;margin:0 6px 2px 0;accent-color:#245bc0}
 button{width:100%;min-height:48px;padding:12px;border:0;border-radius:10px;font:inherit;font-weight:700;background:#245bc0;color:white;cursor:pointer}
 summary{cursor:pointer;font-weight:600;min-height:44px;display:list-item;padding:8px 0}
+.notification-options{border:0;padding:0;margin:8px 0}
+.notification-options input[type=radio]{width:21px;height:21px;vertical-align:middle;accent-color:#245bc0;margin:12px 8px 12px 0}
+.notification-options label.choice{display:inline;font-weight:600}
+.notification-options .choice-row{min-height:48px}
+.notification-options .email-fields{display:none;margin:8px 0 16px}
+.notification-options #notice-email:checked ~ .email-fields{display:block}
+.notification-options .telegram-fields{display:none;margin:8px 0 16px}
+.notification-options #notice-telegram:checked ~ .telegram-fields{display:block}
 .result{padding:18px;border:1px solid #d9e0ea;border-radius:12px;text-align:center}
 .result.win{background:#effaf1;color:#13592a}.result.lose{background:#f3f5f8}
 .result-animation{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:contain;border-radius:10px;background:#100b17;margin:0 auto 14px}
@@ -224,6 +233,34 @@ def submit_shipping(db,campaign,applicant,fields,now,*,ticket=None):
                    (now,campaign,applicant))
         owner._outcome(campaign,applicant,"claimed",now)
 
+def _contact_panel(db,campaign,subject,link,now):
+    current=contacts.get(db,campaign,subject)
+    method=current["method"] if current else None
+    checked_email=' checked' if method=="email" else ''
+    checked_tg=' checked' if method=="telegram" else ''
+    state="通知先が未登録です。"
+    if current:
+        if current["verified_at"] is not None:
+            state="メール通知先確認済み" if method=="email" else "Telegram通知先連携済み"
+            if method=="email":
+                address=current["email"];local,domain=address.rsplit("@",1)
+                state+="（"+local[:1]+"***@"+domain+"）"
+        else:state="通知先の確認が完了していません。"
+    html='<section><h2>抽選結果の通知方法</h2><p>'+_e(state)+'</p>'
+    html+='<p>当落に関係なく結果確認の案内をお送りします。通知先の情報はこの企画の通知に使用します。</p>'
+    html+='<form method="post" action="/participate/contact">'+_hidden("link",link)
+    html+='<fieldset class="notification-options"><legend>通知先を選択してください</legend>'
+    html+='<input type="radio" id="notice-telegram" name="method" value="telegram" required'+checked_tg+'><label class="choice" for="notice-telegram">Telegramで受け取る</label><div></div>'
+    html+='<input type="radio" id="notice-email" name="method" value="email" required'+checked_email+'><label class="choice" for="notice-email">メールで受け取る</label>'
+    html+='<div class="email-fields"><label>メールアドレス <input name="email" type="email" maxlength="254" autocomplete="email" inputmode="email"></label><p>登録後に確認コードを入力してください。</p></div>'
+    html+='<div class="telegram-fields"><p>未連携の場合は、Botで通知先の本人確認を行います。グループ参加や追加応募は不要です。</p></div>'
+    html+='</fieldset><button type="submit">通知方法を登録する</button></form>'
+    if method=="email" and current["verified_at"] is None and current["challenge"] and current["expires_at"]>now:
+        html+='<form method="post" action="/participate/contact/email">'+_hidden("link",link)+'<label>メール確認コード <input name="code" required maxlength="12" autocomplete="one-time-code"></label><button>メール通知先を確認する</button></form>'
+    if method=="telegram" and current["verified_at"] is None and current["telegram_link"] and current["expires_at"]>now:
+        html+='<form method="post" action="/participate/contact/telegram">'+_hidden("link",link)+'<button>Telegram連携を確認する</button></form>'
+    return html+'</section>'
+
 def _view(handler,db,link,now,notice="",autoplay=False):
     campaign,prize,deadline,state=_public_campaign(db,link)
     allocation=c.terms(db,campaign)
@@ -248,6 +285,8 @@ def _view(handler,db,link,now,notice="",autoplay=False):
         row=_entry(db,campaign,applicant) if applicant else None
         if row and result_mode(db,campaign)=="self_check" and state in ("drawn","closed"):
             page+=_result_panel(db,campaign,applicant,now,_hidden("link",link),autoplay)
+            if state=="drawn" and c.cohort(db,campaign,applicant)=="tumblr" and not (contacts.get(db,campaign,session[2]) or {}).get("verified_at"):
+                page+=_contact_panel(db,campaign,session[2],link,now)
         elif row:
             status={"entered":"応募済み","winner":"当選","waitlisted":"補欠","claimed":"受取手続き済み","expired":"受取期限切れ"}.get(row[0],"確認中")
             page+="<p>あなたの結果："+status+"</p>"
@@ -256,6 +295,7 @@ def _view(handler,db,link,now,notice="",autoplay=False):
             if row[0]=="winner" and row[1] and now<row[1] and row[3]=="drawn":
                 page+="<p>賞品："+str(c.award(db,campaign,applicant)["quantity"])+"点</p>"+_shipping_form(_hidden("link",link))
             elif state=="open" and now<deadline and group=="tumblr":
+                if result_mode(db,campaign)=="self_check":page+=_contact_panel(db,campaign,session[2],link,now)
                 page+="<h2>ダブルチャンス！</h2><p>Telegramも新規参加すると、当選時の賞品は"+str(allocation["quantities"]["both"])+"点です。片方だけの応募も有効です。</p>"+_telegram_guide()
                 page+=('<form method="post" action="/participate/link">'+_hidden("link",link)+
                        '<p><label><input type="checkbox" name="consent" value="yes" required> '
@@ -409,13 +449,38 @@ def handle_get(handler,parts):
     return True
 
 def handle_post(handler,parts,same_origin):
-    if parts.path not in ("/participate/start","/participate/link","/participate/claim","/participate/result"):return False
+    if parts.path not in ("/participate/start","/participate/link","/participate/claim","/participate/result","/participate/contact","/participate/contact/email","/participate/contact/telegram"):return False
     if parts.query or not same_origin(handler):
         _error(handler,403);return True
     try:
         now=int(time.time())
         with closing(connect(str(handler.server.draft_store.path))) as db:
-            if parts.path=="/participate/result":
+            if parts.path in ("/participate/contact","/participate/contact/email","/participate/contact/telegram"):
+                keys={"link","method","email"} if parts.path=="/participate/contact" else {"link","code"} if parts.path=="/participate/contact/email" else {"link"}
+                data=_form(handler,keys)
+                campaign,*_=_public_campaign(db,data["link"]);session=_session(db,handler,now)
+                if not session or session[1]!=campaign or not session[2]:raise ValueError("campaign_identity_unverified")
+                subject=session[2]
+                telegram=handler.server.assistant.bridge.adapters.get("telegram")
+                mail=getattr(handler.server,"campaign_mail",None) or contacts.SMTPMail()
+                if parts.path=="/participate/contact/email":
+                    ok=contacts.confirm_email(db,campaign,subject,data["code"],now)
+                    notice="メール通知先を確認しました。" if ok else "確認コードが無効または期限切れです。"
+                elif parts.path=="/participate/contact/telegram":
+                    ok=contacts.confirm_telegram(db,campaign,subject,now,telegram)
+                    notice="Telegram通知先を連携しました。" if ok else "Telegram連携が未確認です。Botを開いてからもう一度確認してください。"
+                elif data["method"]=="email":
+                    outcome=contacts.choose_email(db,campaign,subject,data["email"],now,mail)
+                    notice={"verified":"メール通知先確認済みです。","unconfigured":"メールアドレスを登録しました。現在メール送信設定が未接続のため、通知先は未確認です。","code_sent":"確認コードを送信しました。","send_unknown":"確認メールの送信結果が不明です。時間をおいて再登録してください。"}[outcome]
+                elif data["method"]=="telegram":
+                    url=contacts.choose_telegram(db,campaign,subject,now,telegram)
+                    if url:
+                        _page(handler,'<h1>Telegram通知先の連携</h1><p>10分以内にご自身のTelegramでBotを開いてください。通知専用です。グループ参加や追加応募は行いません。</p><p><a href="'+_e(url)+'">Telegramで連携する</a></p><form method="post" action="/participate/contact/telegram">'+_hidden("link",data["link"])+'<button>Telegram連携を確認する</button></form><p><a href="/participate?'+urlencode({"link":data["link"]})+'">応募ページへ戻る</a></p>')
+                        return True
+                    notice="Telegram通知先連携済みです。" if url is None else "Telegram通知先連携が未接続です。通知先は未確認です。"
+                else:raise ValueError("campaign_contact_invalid")
+                _view(handler,db,data["link"],now,notice)
+            elif parts.path=="/participate/result":
                 if handler.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/x-www-form-urlencoded":
                     raise ValueError("campaign_request_invalid")
                 raw=handler._read_body(4096).decode("utf-8")

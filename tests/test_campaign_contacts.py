@@ -1,0 +1,78 @@
+import tempfile
+import unittest
+from pathlib import Path
+from tumblrkit.core import connect
+from tumblrkit.campaign_runtime import CampaignContest
+from tumblrkit import campaign_channels as c, campaign_contacts as contacts
+from tumblrkit.campaign_participant import public_url,_contact_panel
+from tumblrkit.gate_entry_runtime import deliver_notice,deliver_authorized_notice
+
+class MailFixture:
+    def __init__(self,ready=True):self.connected=ready;self.sent=[]
+    def ready(self):return self.connected
+    def send(self,address,subject,text,message_id):self.sent.append((address,subject,text,message_id))
+
+class TelegramFixture:
+    def __init__(self):self.link=None;self.user=None;self.sent={}
+    def supports_notification_contact(self,topic):return topic=="100"
+    def prepare_notification(self,topic,link):
+        self.link=link;return {"verified":True,"public_url":"https://t.me/GayBBS_bot?start=tc_"+link}
+    def notification_contact(self,topic,link):
+        return {"verified":True,"recipient":{"user_id":self.user,"opened_at":1002}} if self.user and link==self.link else {"verified":False}
+    def notification_dm(self,topic,user,link,event,text):
+        assert user==self.user and link==self.link and event not in self.sent
+        self.sent[event]=text
+        return {"verified":True,"message_id":"101"}
+    def winner_readback(self,topic,user,event,reference=None):
+        return {"verified":event in self.sent,"message_id":"101"}
+
+class ContactTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.db=connect(str(Path(self.tmp.name)/"ledger.sqlite"));self.addCleanup(self.db.close)
+        self.now=1000
+        self.owner=CampaignContest(self.db,clock=lambda:self.now)
+        self.owner.create("test","賞品",deadline=1100,winners=1,claim_seconds=60,gate_topic_id="100",
+             entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":0,"both":0},result_mode="self_check")
+        self.url=public_url(self.db,"test")
+        self.subjects=["t:ContactFixture001","t:ContactFixture002"]
+        for subject in self.subjects:
+            self.assertTrue(c.record_tumblr(self.db,"test",{"subject":subject,"blog_name":"example","followed":True,"earliest_follow_at":1000,"observed_at":1001},1001)["qualified"])
+    def test_email_telegram_choices_and_all_result_notices(self):
+        email,telegram=self.subjects
+        mail=MailFixture();tg=TelegramFixture()
+        self.assertIn('type="radio"',_contact_panel(self.db,"test",email,self.url[-24:],1001))
+        self.assertEqual(contacts.choose_email(self.db,"test",email,"fixture@example.com",1001,mail),"code_sent")
+        code=mail.sent[0][2].split("確認コード：")[1].splitlines()[0]
+        self.assertFalse(contacts.confirm_email(self.db,"test",email,"a"*12,1002))
+        self.assertTrue(contacts.confirm_email(self.db,"test",email,code,1003))
+        self.assertTrue(contacts.choose_telegram(self.db,"test",telegram,1001,tg).startswith("https://t.me/"))
+        self.assertFalse(contacts.confirm_telegram(self.db,"test",telegram,1002,tg))
+        tg.user="42"
+        self.assertTrue(contacts.confirm_telegram(self.db,"test",telegram,1003,tg))
+        for subject in self.subjects:self.assertEqual(c.cohort(self.db,"test","tumblr:"+subject),"tumblr")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM campaign_entries").fetchone()[0],2)
+        self.now=1101
+        self.owner.draw("test")
+        preview=self.owner.winner_notice_preview("test",mail=mail)
+        self.assertEqual(len(preview["notice_ids"]),2)
+        self.owner.authorize_winner_notices("test",preview["notice_ids"],mail=mail)
+        for _ in range(2):self.assertTrue(deliver_authorized_notice(self.db,tg,mail=mail)["verified"])
+        self.assertIsNone(deliver_authorized_notice(self.db,tg,mail=mail))
+        self.assertEqual(len(mail.sent),2)
+        self.assertEqual(len(tg.sent),1)
+        self.assertEqual(mail.sent[-1][2],next(iter(tg.sent.values())))
+        self.assertIn(self.url,mail.sent[-1][2]);self.assertNotIn("当選",mail.sent[-1][2])
+        self.assertIn("メールサーバー受付済み（到達未確認）",[x["label"] for x in self.owner.winner_notice_preview("test",mail=mail)["items"]])
+        for event in preview["notice_ids"]:self.assertTrue(deliver_notice(self.db,tg,"test",event,mail=mail)["verified"])
+        self.assertEqual(len(mail.sent),2);self.assertEqual(len(tg.sent),1)
+    def test_unconfigured_mail_never_claims_verification(self):
+        mail=MailFixture(False);subject=self.subjects[0]
+        self.assertEqual(contacts.choose_email(self.db,"test",subject,"fixture@example.com",1001,mail),"unconfigured")
+        self.assertEqual(mail.sent,[])
+        self.assertIsNone(contacts.get(self.db,"test",subject)["verified_at"])
+        self.now=1101;self.owner.draw("test")
+        self.assertEqual(self.owner.winner_notice_preview("test",mail=mail)["notice_ids"],[])
+    def test_invalid_email_rejected(self):
+        for value in ("name\\n@example.com","name@","a..b@example.com","a@example..com"):
+            with self.assertRaises(ValueError):contacts.normalize_email(value)
