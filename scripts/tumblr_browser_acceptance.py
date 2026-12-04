@@ -331,6 +331,48 @@ def main():
                         actual=list(csv.reader(stream))
                     expected=list(csv.reader(analytics.report_csv("week").lstrip("\ufeff").splitlines()))
                     assert actual==expected and actual[0]==["metric","value","period","basis"], actual
+                    # Real Assistant result view, exact owner-authorized deletion,
+                    # confirmation cancellation and database readback; synthetic data only.
+                    from contextlib import closing
+                    from tumblrkit.core import connect
+                    from tumblrkit.campaign_runtime import CampaignContest
+                    from tumblrkit.campaign_participant import _reveal,submit_shipping
+                    from tumblrkit import campaign_channels
+                    import time
+                    moment=int(time.time())
+                    with closing(connect(str(server.httpd.draft_store.path))) as db:
+                        contest=CampaignContest(db,clock=lambda:moment-100)
+                        contest.create("retention-browser","Fixture prize",deadline=moment-10,winners=1,
+                            gate_topic_id="101",entry_mode="channels",owner_blog="owner",
+                            channel_counts={"tumblr":1,"telegram":0,"both":0},result_mode="self_check")
+                        subject="t:RetentionBrowser01"
+                        assert campaign_channels.record_tumblr(db,"retention-browser",{"subject":subject,"blog_name":"fixture","followed":True,"earliest_follow_at":moment-99,"observed_at":moment-99},moment-99)["qualified"]
+                        winner=CampaignContest(db,clock=lambda:moment).draw("retention-browser").winners[0]
+                        _reveal(db,"retention-browser",winner,moment)
+                        submit_shipping(db,"retention-browser",winner,{"consent":"yes","recipient":"Fixture private recipient","postal_code":"1234567","address":"Fixture private address"},moment)
+                    page.locator("#instruction").fill("企画結果を見る\n企画ID: retention-browser")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        page.locator("#send").click()
+                    result=reply.value.json()
+                    assert result["state"]=="completed" and result["action"]=="campaign.12",result
+                    assert "Fixture private" not in str(result)
+                    shipping=page.locator(".result-view").filter(has=page.get_by_role("heading",name="企画結果",exact=True))
+                    button=shipping.get_by_role("button",name="発送済み・削除",exact=True)
+                    expect(button).to_be_visible()
+                    assert "Fixture private" not in shipping.inner_text()
+                    page.once("dialog",lambda dialog:dialog.dismiss())
+                    button.click()
+                    with closing(connect(str(server.httpd.draft_store.path))) as db:
+                        assert db.execute("SELECT COUNT(*) FROM campaign_shipping_claims WHERE campaign_id='retention-browser'").fetchone()[0]==1
+                    page.once("dialog",lambda dialog:dialog.accept())
+                    with page.expect_response(lambda res:res.url==base+"/campaigns" and res.request.method=="POST") as deleted:
+                        button.click()
+                    assert deleted.value.json()=={"deleted":True}
+                    expect(shipping).to_contain_text("発送済み・発送先削除済み")
+                    with closing(connect(str(server.httpd.draft_store.path))) as db:
+                        assert db.execute("SELECT COUNT(*) FROM campaign_shipping_claims WHERE campaign_id='retention-browser'").fetchone()[0]==0
+                        assert db.execute("SELECT status FROM campaign_entries WHERE campaign_id='retention-browser'").fetchone()[0]=="claimed"
+                    print("CHROMIUM_ADMIN_SHIPPING_DELETE=PASS",flush=True)
                     assert not errors, errors
                     # Original design also requires smartphone operation, not
                     # only a desktop Chromium viewport. This is mobile emulation,
