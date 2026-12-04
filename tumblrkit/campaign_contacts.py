@@ -13,6 +13,8 @@ from email.message import EmailMessage
 from pathlib import Path
 
 SENDER="campaign@hentaigay.org"
+DOCKER="/usr/bin/docker"
+MAIL_CONTAINER="tgtumbler-send-only-mail"
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS campaign_notice_contacts(
  campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
@@ -58,6 +60,18 @@ def _local_mail_config(env):
         if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600 or not 1<=info.st_size<=1024 or parent.st_uid!=os.getuid() or parent.st_mode&0o077:
             raise ValueError("campaign_mail_config_unsafe")
         data=json.loads(stream.read(1025))
+    if data=={"transport":"docker_sendmail","sender":SENDER}:
+        # Existing Gserver account already owns Docker access. No Docker socket
+        # is mounted into the mail service; no new host privilege is granted.
+        try:
+            result=subprocess.run([DOCKER,"inspect","--format",
+                '{{.State.Health.Status}} {{index .Config.Labels "com.gace.role"}}',
+                MAIL_CONTAINER],capture_output=True,text=True,timeout=5,check=True)
+            if result.stdout.strip()!="healthy tgtumbler-send-only-mail":
+                raise ValueError("campaign_mail_not_connected")
+        except (OSError,subprocess.SubprocessError):
+            raise ValueError("campaign_mail_not_connected") from None
+        return "docker_sendmail"
     if data!={"transport":"local_sendmail","sender":SENDER}:raise ValueError("campaign_mail_config_invalid")
     executable=Path("/usr/sbin/sendmail")
     if not executable.is_file() or not os.access(executable,os.X_OK):raise ValueError("campaign_mail_not_connected")
@@ -91,11 +105,13 @@ class SMTPMail:
         if local:
             # Fixed binary and envelope sender; no shell, no user-controlled args.
             # Return code 0 means local queue acceptance, not remote delivery.
+            command=["/usr/sbin/sendmail","-i","-f",SENDER,"--",normalize_email(address)]
+            if local=="docker_sendmail":
+                command=[DOCKER,"exec","-i","--user","nobody:nogroup",MAIL_CONTAINER,*command]
             try:
-                subprocess.run(["/usr/sbin/sendmail","-i","-f",SENDER,"--",normalize_email(address)],
-                               input=msg.as_bytes(),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                               timeout=15,check=True)
-            except subprocess.SubprocessError:raise OSError("campaign_mail_not_accepted") from None
+                subprocess.run(command,input=msg.as_bytes(),stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL,timeout=15,check=True)
+            except (OSError,subprocess.SubprocessError):raise OSError("campaign_mail_not_accepted") from None
             return
         host,user,password=self._settings()
         with smtplib.SMTP_SSL(host,465,timeout=10,context=ssl.create_default_context()) as smtp:
