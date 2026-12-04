@@ -432,7 +432,7 @@ def handle_get(handler,parts):
         if policy is None:
             handler._send(404,"not found\n","text/plain; charset=utf-8")
         else:
-            _page(handler,'<h1>プライバシーポリシー</h1><div style="white-space:pre-wrap">'+_e(policy)+'</div>')
+            _page(handler,'<h1>プライバシーポリシー</h1><div style="white-space:pre-wrap">'+_e(policy)+'</div><p><a href="/privacy/request">個人情報に関する法定請求・苦情の受付</a></p>')
         return True
     if handle_animation(handler,parts):return True
     if parts.path=="/participate/style.css":
