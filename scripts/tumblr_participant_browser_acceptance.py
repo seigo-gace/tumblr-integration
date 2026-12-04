@@ -355,11 +355,21 @@ def main():
                         mobile_page.set_viewport_size({"width":320,"height":720})
                         mobile_page.goto(link)
                         expect(mobile_page.get_by_role("button",name="抽選結果を確認する")).to_be_visible()
+                        expect(mobile_page.locator("video")).to_have_count(0)
                         expect(mobile_page.get_by_text("当選です",exact=False)).to_have_count(0)
                         expect(mobile_page.get_by_text("はずれ",exact=False)).to_have_count(0)
                         assert mobile_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                         assert mobile_page.locator("button").first.bounding_box()["height"]>=44
                         mobile_page.get_by_role("button",name="抽選結果を確認する").click()
+                        clip=mobile_page.locator("video")
+                        expect(clip).to_be_visible()
+                        expected_clip="win" if user in winners else "lose"
+                        expect(clip).to_have_attribute("src","/participate/animation/"+expected_clip+".mp4")
+                        expect(clip).to_have_attribute("autoplay","")
+                        expect(clip).to_have_attribute("playsinline","")
+                        mobile_page.wait_for_function("document.querySelector('video').readyState >= 2 && document.querySelector('video').currentTime > 0",timeout=10000)
+                        assert abs(clip.evaluate("(v) => v.duration")-5)<0.1
+                        assert clip.bounding_box()["width"]<=320
                         if user in winners:
                             expect(mobile_page.get_by_text("当選です",exact=False)).to_be_visible()
                             expect(mobile_page.get_by_label("住所")).to_be_visible()
@@ -367,10 +377,12 @@ def main():
                             expect(mobile_page.get_by_text("はずれ",exact=False)).to_be_visible()
                             expect(mobile_page.get_by_label("住所")).to_have_count(0)
                         mobile_page.goto(link)
+                        assert mobile_page.locator("video").get_attribute("autoplay") is None
                         expect(mobile_page.get_by_text("当選です" if user in winners else "はずれ",exact=False)).to_be_visible()
                         assert mobile_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                         mobile.close()
                     print("CHROMIUM_MOBILE_SELF_CHECK=PASS",flush=True)
+                    print("CHROMIUM_RESULT_VIDEO_WIN_LOSE_PLAYBACK=PASS",flush=True)
                     # An isolated Tumblr-only entrant uses OAuth identity, not a Telegram ticket.
                     provider.subject="t:BrowserFixture004"
                     with closing(connect(dbpath)) as db:
@@ -393,6 +405,7 @@ def main():
                     expect(tpage.get_by_role("button",name="抽選結果を確認する")).to_be_visible()
                     expect(tpage.get_by_text("当選です",exact=False)).to_have_count(0)
                     tpage.get_by_role("button",name="抽選結果を確認する").click()
+                    expect(tpage.locator("video")).to_have_attribute("src","/participate/animation/win.mp4")
                     expect(tpage.get_by_text("当選です",exact=False)).to_be_visible()
                     assert tpage.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     tpage.get_by_label("お届け先氏名").fill("Fixture Tumblr recipient")

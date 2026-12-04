@@ -38,6 +38,8 @@ button{width:100%;min-height:48px;padding:12px;border:0;border-radius:10px;font:
 summary{cursor:pointer;font-weight:600;min-height:44px;display:list-item;padding:8px 0}
 .result{padding:18px;border:1px solid #d9e0ea;border-radius:12px;text-align:center}
 .result.win{background:#effaf1;color:#13592a}.result.lose{background:#f3f5f8}
+.result-animation{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:contain;border-radius:10px;background:#100b17;margin:0 auto 14px}
+@media(prefers-reduced-motion:reduce){.result-animation{scroll-behavior:auto}}
 :focus-visible{outline:3px solid #bd7700;outline-offset:3px}
 @media(max-width:480px){body{padding:8px}.participant{border-radius:12px;padding:16px}form,details{padding:12px}}
 """
@@ -142,7 +144,15 @@ def _require_revealed(db,campaign,applicant):
         access=_result_access(db,campaign,applicant)
         if not access or access[0] is None:raise ValueError("campaign_result_not_revealed")
 
-def _result_panel(db,campaign,applicant,now,fields):
+def _animation(initial,autoplay):
+    kind="win" if initial else "lose"
+    label="当選アニメーション" if initial else "落選アニメーション"
+    return ('<video class="result-animation" width="720" height="540" muted playsinline controls '
+            +('autoplay preload="auto" ' if autoplay else 'preload="none" ')
+            +'aria-label="'+label+'" src="/participate/animation/'+kind+'.mp4">'
+            +'動画を再生できない場合は下の結果をご確認ください。</video>')
+
+def _result_panel(db,campaign,applicant,now,fields,autoplay=False):
     row=_entry(db,campaign,applicant)
     access=_result_access(db,campaign,applicant)
     if not row or not access or row[3] not in ("drawn","closed"):raise ValueError("campaign_result_unavailable")
@@ -152,8 +162,8 @@ def _result_panel(db,campaign,applicant,now,fields):
                 '<button type="submit">抽選結果を確認する</button></form></section>')
     initial=bool(db.execute("SELECT 1 FROM campaign_outcomes WHERE campaign_id=? AND applicant_id=? AND state='winner'",(campaign,applicant)).fetchone())
     if not initial:
-        return '<section class="result lose"><h2>残念！今回ははずれです</h2><p>ご応募ありがとうございました。</p></section>'
-    content='<section class="result win"><h2>おめでとうございます！ 当選です</h2><p>賞品：'+_e(row[2])
+        return '<section class="result lose">'+_animation(False,autoplay)+'<h2>残念！今回ははずれです</h2><p>ご応募ありがとうございました。</p></section>'
+    content='<section class="result win">'+_animation(True,autoplay)+'<h2>おめでとうございます！ 当選です</h2><p>賞品：'+_e(row[2])
     award=c.award(db,campaign,applicant)
     content+='（'+str(award["quantity"] if award else 1)+'点）</p></section>'
     if row[0]=="claimed":return content+'<p>受取手続き済みです。</p>'
@@ -168,13 +178,14 @@ def _reveal(db,campaign,applicant,now):
         row=_entry(db,campaign,applicant)
         if not row or row[3] not in ("drawn","closed") or result_mode(db,campaign)!="self_check":
             raise ValueError("campaign_result_unavailable")
-        changed=db.execute("UPDATE campaign_result_access SET revealed_at=COALESCE(revealed_at,?) WHERE campaign_id=? AND applicant_id=?",(now,campaign,applicant)).rowcount
-        if changed!=1:raise ValueError("campaign_result_unavailable")
+        changed=db.execute("UPDATE campaign_result_access SET revealed_at=? WHERE campaign_id=? AND applicant_id=? AND revealed_at IS NULL",(now,campaign,applicant)).rowcount
+        if changed!=1 and not _result_access(db,campaign,applicant):raise ValueError("campaign_result_unavailable")
+        return changed==1
 
-def _result_view(handler,db,token,now):
+def _result_view(handler,db,token,now,autoplay=False):
     campaign,applicant=_result_owner(db,token)
     title=db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()[0]
-    _page(handler,"<h1>"+_e(title)+"</h1>"+_result_panel(db,campaign,applicant,now,_hidden("result",token)))
+    _page(handler,"<h1>"+_e(title)+"</h1>"+_result_panel(db,campaign,applicant,now,_hidden("result",token),autoplay))
 
 def _winner(db,campaign,applicant,now):
     row=_entry(db,campaign,applicant)
@@ -213,7 +224,7 @@ def submit_shipping(db,campaign,applicant,fields,now,*,ticket=None):
                    (now,campaign,applicant))
         owner._outcome(campaign,applicant,"claimed",now)
 
-def _view(handler,db,link,now,notice=""):
+def _view(handler,db,link,now,notice="",autoplay=False):
     campaign,prize,deadline,state=_public_campaign(db,link)
     allocation=c.terms(db,campaign)
     title=db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()
@@ -236,7 +247,7 @@ def _view(handler,db,link,now,notice=""):
         applicant=c.applicant_for_tumblr(db,campaign,session[2])
         row=_entry(db,campaign,applicant) if applicant else None
         if row and result_mode(db,campaign)=="self_check" and state in ("drawn","closed"):
-            page+=_result_panel(db,campaign,applicant,now,_hidden("link",link))
+            page+=_result_panel(db,campaign,applicant,now,_hidden("link",link),autoplay)
         elif row:
             status={"entered":"応募済み","winner":"当選","waitlisted":"補欠","claimed":"受取手続き済み","expired":"受取期限切れ"}.get(row[0],"確認中")
             page+="<p>あなたの結果："+status+"</p>"
@@ -329,7 +340,42 @@ def callback_if_participant(handler,query):
         except (ValueError,TypeError,OSError,PermissionError,sqlite3.Error):_error(handler)
     return True
 
+def handle_animation(handler,parts,head_only=False):
+    # Only the two fixed, non-personal media files are public; no outcome lookup.
+    names={"/participate/animation/win.mp4":"result-win.mp4",
+           "/participate/animation/lose.mp4":"result-lose.mp4"}
+    name=names.get(parts.path)
+    if name is None:return False
+    if parts.query:
+        handler._send(400,"","text/plain",head_only=head_only)
+        return True
+    try:
+        data=(handler.server.release/name).read_bytes()
+    except OSError:
+        handler._send(404,"","text/plain",head_only=head_only)
+        return True
+    total=len(data)
+    headers=[("Accept-Ranges","bytes")]
+    value=handler.headers.get("Range")
+    if value:
+        match=re.fullmatch(r"bytes=([0-9]{0,12})-([0-9]{0,12})",value)
+        start,end=0,total-1
+        if match and match[1]:
+            start=int(match[1])
+            if match[2]:end=min(int(match[2]),end)
+        elif match and match[2] and int(match[2])>0:
+            start=max(0,total-int(match[2]))
+        else:start=total
+        if start>=total or end<start:
+            handler._send(416,"","video/mp4",headers+[("Content-Range","bytes */"+str(total))],head_only=head_only)
+        else:
+            handler._send(206,data[start:end+1],"video/mp4",headers+[("Content-Range",f"bytes {start}-{end}/{total}")],head_only=head_only)
+    else:
+        handler._send(200,data,"video/mp4",headers,head_only=head_only)
+    return True
+
 def handle_get(handler,parts):
+    if handle_animation(handler,parts):return True
     if parts.path=="/participate/style.css":
         handler._send(200,PARTICIPANT_CSS,"text/css; charset=utf-8")
         return True
@@ -376,8 +422,8 @@ def handle_post(handler,parts,same_origin):
                 if raw.startswith("result="):
                     token=_query(raw,{"result"})["result"]
                     campaign,applicant=_result_owner(db,token)
-                    _reveal(db,campaign,applicant,now)
-                    _result_view(handler,db,token,now)
+                    first=_reveal(db,campaign,applicant,now)
+                    _result_view(handler,db,token,now,autoplay=first)
                 else:
                     link=_query(raw,{"link"})["link"]
                     campaign,*_=_public_campaign(db,link)
@@ -385,8 +431,8 @@ def handle_post(handler,parts,same_origin):
                     if not session or session[1]!=campaign or not session[2]:raise ValueError("campaign_identity_unverified")
                     applicant=c.applicant_for_tumblr(db,campaign,session[2])
                     if not applicant:raise ValueError("campaign_identity_unverified")
-                    _reveal(db,campaign,applicant,now)
-                    _view(handler,db,link,now)
+                    first=_reveal(db,campaign,applicant,now)
+                    _view(handler,db,link,now,autoplay=first)
             elif parts.path=="/participate/start":
                 if handler.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/x-www-form-urlencoded":
                     raise ValueError("campaign_request_invalid")
