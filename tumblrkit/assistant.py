@@ -47,7 +47,7 @@ SECRET = re.compile(r"(?i)(bearer\s+[A-Za-z0-9._~+/=-]{8,}|api[_-]?key\s*[:=]\s*
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 TELEGRAM = re.compile(r"(?i)\b(tg://\S+|@[A-Za-z0-9_]{5,})")
 TARGET = re.compile(r"対象(?:[:：]\s*|\s+)([^\r\n]{1,64})")
-GOALS = frozenset(("巡回", "投稿", "キャンペーン", "紹介", "集計", "メディア"))
+GOALS = frozenset(("巡回", "投稿", "キャンペーン", "集計", "メディア"))
 # These are the *currently wired* dispatch actions only. Future catalog IDs
 # must be imported from the exact original 79-ID artifact, not invented here.
 GOAL_ACTIONS = {
@@ -57,7 +57,6 @@ GOAL_ACTIONS = {
              "tumblr.edit_post", "tumblr.delete_post",
              "tumblr.reconcile_post"),
     "キャンペーン": (),
-    "紹介": (),
     "集計": ("analytics.get_summary",),
     "メディア": ("tumblr.discover",),
 }
@@ -86,8 +85,8 @@ CATALOG_GOALS = {
     "巡回": (("engagement.02", "discovery"), ("engagement.07", "engagement_history")),
     "投稿": tuple((action, "drafts") for action in (
         "publisher.01", "publisher.02", "publisher.03", "publisher.04", "publisher.05")),
-    "キャンペーン": (("campaign.02", "campaign"), ("campaign.08", "campaign")),
-    "紹介": (("referral.02", "referral"), ("referral.03", "referral"), ("referral.04", "referral")),
+    "キャンペーン": (("campaign.02", "campaign"), ("campaign.08", "campaign"),
+                 ("referral.02", "campaign"), ("referral.03", "campaign"), ("referral.04", "campaign")),
     "集計": (("analytics.09", "analytics"), ("analytics.10", "analytics")),
 }
 CATALOG_EXTERNAL = frozenset({"engagement.07", "campaign.08"})
@@ -1152,7 +1151,7 @@ class Assistant:
         text = result.get("summary") if isinstance(result.get("summary"), str) else "操作を実行しました。"
         external = (action in CATALOG_EXTERNAL and result.get("queued") is not True) or result.get("external") is True
         # Saved preview text and bounded authoring metadata must not be truncated.
-        limit = 6000 if action == "publisher.06" else 2000
+        limit = 6000 if action in ("publisher.06","campaign.02","referral.02","publisher.01","publisher.02","publisher.03") else 2000
         response = self._pack("completed", text[:limit], external, action=action, provider="conversation")
         context = {}
         for key in ("campaign_id", "draft_id", "candidate_id", "referrer_id", "target", "period"):
@@ -1164,9 +1163,11 @@ class Assistant:
         if action == "discovery.01":
             response["view"] = self._result_view("tumblr.discover", result)
         if isinstance(result.get("view"), dict) and result["view"].get("kind") in (
-                "draft_preview", "library_page", "library_viewer", "library_source",
+                "draft_preview", "draft_cards", "library_page", "library_viewer", "library_source",
                 "media_history", "media_download", "analytics_download", "follow_candidates", "records"): 
-            response["view"] = result["view"]
+            response["view"] = dict(result["view"])
+            if response["view"].get("kind")=="records":
+                response["view"].setdefault("action",action)
         return response
 
     def _note_blogs(self, response):
@@ -1379,6 +1380,11 @@ class Assistant:
             key: result[key] for key in ("verified", "draft_id", "published", "tumblr_upload", "total", "kind", "suggestions", "applied")
             if key in result
         }
+        if isinstance(result.get("view"),dict):
+            response["view"]=result["view"]
+        context={key:result.get(key,payload.get(key)) for key in ("campaign_id","draft_id","candidate_id","referrer_id")}
+        context={key:value for key,value in context.items() if isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_.:\-]{1,150}",value)}
+        if context:response["next_context"]=context
         return response
 
     @staticmethod

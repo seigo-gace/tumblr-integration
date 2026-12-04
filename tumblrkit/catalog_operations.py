@@ -31,6 +31,9 @@ def perform(action, payload, *, drafts, discovery=None, engagement=None,
     if not isinstance(action, str) or not isinstance(payload, dict):
         raise ValueError("catalog_operation_invalid")
     keys = set(payload)
+    if action.startswith("referral."):
+        from tumblrkit.referral_runtime import require_campaign_referral
+        require_campaign_referral(campaign_db,payload.get("campaign_id"))
     if action == "publisher.01" and keys == {"text"}:
         saved = drafts.save(payload["text"])
         drafts.set_meta(saved["id"], saved["text"], {"catalog": "publisher.01"})
@@ -307,17 +310,10 @@ def _share_send(db, telegram, payload):
 def _configure_referral(db, campaign_id, name):
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 150:
         raise ValueError("referral_campaign_invalid")
-    try:
-        create_campaign(db, campaign_id, name.strip(), {})
-    except sqlite3.IntegrityError:
-        row = db.execute("SELECT name,active FROM campaigns WHERE id=?",
-                         (campaign_id,)).fetchone()
-        if row is None:
-            raise
-        return {"verified": True, "campaign_id": campaign_id, "name": row[0],
-                "state": "already_configured", "active": bool(row[1])}
-    return {"verified": True, "campaign_id": campaign_id, "name": name.strip(),
-            "state": "configured", "active": True}
+    from tumblrkit.referral_runtime import require_campaign_referral
+    row=require_campaign_referral(db,campaign_id)
+    # Compatibility ID: resolve existing contest, never create/rename a separate program.
+    return {"verified":True,**row,"state":"already_configured"}
 
 
 def _inflow(analytics, kind):

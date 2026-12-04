@@ -125,7 +125,9 @@ class AppServeTests(unittest.TestCase):
             from tumblrkit.core import connect,create_campaign
             from contextlib import closing
             with closing(connect(str(server.httpd.draft_store.path))) as db:
-                create_campaign(db,"recruit","Campaign",{})
+                from tumblrkit.campaign_runtime import CampaignContest
+                create_campaign(db,"legacy-only","Historical",{})
+                CampaignContest(db,clock=lambda:1000).create("recruit","Campaign",deadline=2000,winners=1)
             request={"action":"issue","campaign_id":"recruit","referrer_id":"alice"}
             self.assertEqual(fetch(base+"/referrals",method="POST",
                                    data=json.dumps(request).encode(),
@@ -134,6 +136,9 @@ class AppServeTests(unittest.TestCase):
                 return fetch(base+"/referrals",TOKEN,method="POST",
                              data=json.dumps(body).encode(),
                              headers={"Content-Type":"application/json"})
+            status,raw,_=submit(dict(request,campaign_id="legacy-only"))
+            self.assertEqual(status,400,raw)
+            self.assertEqual(json.loads(raw)["error"],"referral_campaign_required")
             status,raw,_=submit(request)
             self.assertEqual(status,200,raw)
             result=json.loads(raw)

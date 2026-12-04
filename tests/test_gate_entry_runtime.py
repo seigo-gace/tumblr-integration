@@ -50,7 +50,7 @@ class GateEntryTests(unittest.TestCase):
     def test_referral_assistant_requires_a_real_public_link(self):
         from tumblrkit.conversation_ops import perform
         from tumblrkit.assistant import Assistant
-        create_campaign(self.db, "ref", "紹介", {1: "特典"})
+        CampaignContest(self.db,clock=lambda:1000).create("ref","紹介",deadline=2000,winners=1,gate_topic_id="100")
         payload = {"campaign_id": "ref", "referrer_id": "42"}
         services = {"campaign_db": self.db}
         with self.assertRaisesRegex(ValueError, "referral_gate_not_connected"):

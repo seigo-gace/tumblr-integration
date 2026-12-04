@@ -10,6 +10,19 @@ from tumblrkit.core import issue_referral, confirm_membership, REFERRAL_REVOCATI
 
 SCHEMA=REFERRAL_REVOCATIONS_SCHEMA
 
+
+def require_campaign_referral(db, campaign_id):
+    """Owner-facing referral actions belong to an existing contest, not a standalone program.
+
+    Preserve historical ledgers and internal reconciliation; never manufacture a contest.
+    """
+    if db is None or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_contests'").fetchone():
+        raise ValueError("referral_campaign_required")
+    row=db.execute("SELECT a.name,a.active FROM campaigns a JOIN campaign_contests c ON c.campaign_id=a.id WHERE a.id=?", (campaign_id,)).fetchone()
+    if row is None:
+        raise ValueError("referral_campaign_required")
+    return {"campaign_id":campaign_id,"name":row[0],"active":bool(row[1])}
+
 class ReferralManager:
     def __init__(self, db, *, gate=None, clock=None):
         self.db=db

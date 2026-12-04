@@ -143,6 +143,15 @@ def _catalog(services, action, payload):
         raise ValueError("catalog_operation_invalid")
     result = dict(result)
     result["summary"] = _catalog_summary(action, result)
+    if action in ("publisher.01","publisher.02","publisher.03","publisher.04","publisher.05","engagement.02","campaign.02","referral.02") and result.get("verified") is True:
+        drafts=_need(services,"drafts")
+        cards=[]
+        for key,label in (("draft_id","Tumblr用告知" if action=="campaign.02" else "保存済み下書き"),("telegram_draft_id","Telegram用告知")):
+            if isinstance(result.get(key),str):
+                preview=drafts.preview(result[key])
+                cards.append({"label":label,"data":preview})
+        if cards:
+            result["view"]={"kind":"draft_cards","status":"connected","cards":cards}
     if action in ("analytics.09", "analytics.10") and result.get("verified") is True:
         if result.get("basis") == "campaign_ledger_not_connected":
             raise ValueError("analytics_ledger_not_connected")
@@ -171,11 +180,11 @@ def _catalog_summary(action, result):
         if action in ("campaign.02", "referral.02"):
             text += ("AI生成文と確定条件を保存しました。" if result.get("authoring") == "ai"
                      else "固定文面であり、AI生成ではありません。")
-            text += "\n" + result["text"][:1600]
+            text += "\n" + result["text"]
         else:
-            text += "\n" + result["text"][:400]
+            text += "\n" + result["text"]
     if action=="campaign.02" and isinstance(result.get("telegram_draft_id"),str):
-        text+="\n\nTelegramグループ内告知（下書きID: "+result["telegram_draft_id"]+"）\n"+result["telegram_text"][:1600]
+        text+="\n\nTelegramグループ内告知（下書きID: "+result["telegram_draft_id"]+"）\n"+result["telegram_text"]
     return text
 
 
@@ -659,8 +668,8 @@ def _analytics(services):
 
 def _records_view(title, columns, rows):
     return {"kind": "records", "status": "connected", "title": title,
-            "columns": columns, "rows": rows[:100], "total": len(rows),
-            "truncated": len(rows) > 100}
+            "columns": columns, "rows": rows, "total": len(rows),
+            "truncated": False}
 
 
 def _observed_date(value):
@@ -831,6 +840,9 @@ def perform(action, payload, services):
     if handler is None:
         raise ValueError("catalog_operation_invalid")
     prepared = normalize(action, payload if isinstance(payload, dict) else None)
+    if action.startswith("referral.") or action=="analytics.08":
+        from tumblrkit.referral_runtime import require_campaign_referral
+        require_campaign_referral(_need(services,"campaign_db"),prepared.get("campaign_id"))
     if action in ("publisher.08","publisher.09") and "expected_digest" in payload:
         digest=payload["expected_digest"]
         if not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest):

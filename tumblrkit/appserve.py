@@ -935,6 +935,8 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ValueError("referral_request_invalid")
                 with closing(campaign_connect(str(self.server.draft_store.path))) as db:
                     gate=GateEligibility(db,self.server.assistant.bridge.adapters.get("telegram"))
+                    from tumblrkit.referral_runtime import require_campaign_referral
+                    require_campaign_referral(db,data.get("campaign_id"))
                     owner=ReferralManager(db,gate=gate)
                     if data.get("action")=="issue" and set(data)=={"action","campaign_id","referrer_id"}:
                         response=owner.issue(data["campaign_id"],data["referrer_id"])

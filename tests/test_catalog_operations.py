@@ -84,7 +84,7 @@ class CatalogOperationTests(unittest.TestCase):
         self.assertIn("ぜひご参加ください。",result["text"])
         self.assertIn("当選人数: 1",result["text"])
         self.assertFalse(result["published"])
-        perform("referral.04",{"campaign_id":"ref","name":"紹介"},drafts=self.drafts,campaign_db=self.db)
+        CampaignContest(self.db,clock=lambda:1000).create("ref","紹介",deadline=2000,winners=1)
         result = perform("referral.02",{"campaign_id":"ref","referrer_id":"private-person"},
                          drafts=self.drafts,campaign_db=self.db,author=assistant.author_copy)
         self.assertEqual(result["authoring"],"ai")
@@ -95,7 +95,7 @@ class CatalogOperationTests(unittest.TestCase):
 
     def test_ai_copy_without_provider_does_not_create_draft_or_code(self):
         from tumblrkit.assistant import Assistant
-        perform("referral.04",{"campaign_id":"ref","name":"紹介"},drafts=self.drafts,campaign_db=self.db)
+        CampaignContest(self.db,clock=lambda:1000).create("ref","紹介",deadline=2000,winners=1)
         count = len(self.drafts.list())
         with self.assertRaisesRegex(ValueError,"ai_not_connected"):
             perform("referral.02",{"campaign_id":"ref","referrer_id":"person"},
@@ -128,9 +128,13 @@ class CatalogOperationTests(unittest.TestCase):
         self.assertEqual(contest.pending_notifications("launch")[0]["event_id"],event_id)
 
     def test_referral_share_configuration_and_confirmed_send(self):
+        with self.assertRaisesRegex(ValueError,"referral_campaign_required"):
+            perform("referral.04", {"campaign_id":"ref","name":"紹介"},drafts=self.drafts,campaign_db=self.db)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM campaigns").fetchone()[0],0)
+        CampaignContest(self.db,clock=lambda:1000).create("ref","紹介",deadline=2000,winners=1)
         configured = perform("referral.04", {"campaign_id": "ref", "name": "紹介"},
                              drafts=self.drafts, campaign_db=self.db)
-        self.assertEqual(configured["state"], "configured")
+        self.assertEqual(configured["state"], "already_configured")
         again = perform("referral.04", {"campaign_id": "ref", "name": "別"},
                         drafts=self.drafts, campaign_db=self.db)
         self.assertEqual(again["state"], "already_configured")

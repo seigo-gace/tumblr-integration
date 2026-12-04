@@ -27,11 +27,11 @@ class OperationAppTests(unittest.TestCase):
     def test_safe_text_rendering(self):
         self.assertIn("item.textContent=text",self.js)
         self.assertIn('event.preventDefault()',self.js)
-    def test_six_canonical_goal_buttons_are_visible_and_multiselect(self):
+    def test_five_canonical_goal_buttons_are_visible_and_multiselect(self):
         import re
         labels=re.findall(r'data-goal="([^"]+)"',self.html)
-        self.assertEqual(labels,["巡回","投稿","キャンペーン","紹介","集計","メディア"])
-        self.assertEqual(self.html.count('aria-pressed="false"'),6)
+        self.assertEqual(labels,["巡回","投稿","キャンペーン","集計","メディア"])
+        self.assertEqual(self.html.count('aria-pressed="false"'),5)
         self.assertIn('id="goal-selection"',self.html)
         self.assertIn('id="clear-goals"',self.html)
         self.assertIn('new Set()',self.js)

@@ -65,7 +65,7 @@ def main():
                     page.locator("#token").fill(token)
                     page.get_by_role("button",name="ログイン").click()
                     expect(page.locator("#chat-form")).to_be_visible()
-                    expect(page.locator("#goal-grid button")).to_have_count(6)
+                    expect(page.locator("#goal-grid button")).to_have_count(5)
                     page.locator("#instruction").fill("実ブラウザの保存試験")
                     page.locator("#save-draft").click()
                     expect(page.locator("#draft-list")).to_contain_text("実ブラウザの保存試験")
@@ -307,7 +307,7 @@ def main():
                     mobile.locator("#token").fill(token)
                     mobile.get_by_role("button",name="ログイン").tap()
                     expect(mobile.locator("#chat-form")).to_be_visible()
-                    expect(mobile.locator("#goal-grid button")).to_have_count(6)
+                    expect(mobile.locator("#goal-grid button")).to_have_count(5)
                     assert mobile.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "mobile root overflows"
                     mobile.locator("#instruction").fill("アプリ内の好みの印を付けてください。\n候補ID: candidate-001:1")
                     with mobile.expect_response(lambda res:res.url==base+"/assistant") as reply:

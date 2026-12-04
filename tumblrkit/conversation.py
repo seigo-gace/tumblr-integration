@@ -350,11 +350,10 @@ def operation_field_schema():
                     for action,fields in FIELDS.items())
 
 
-_GOAL_ORDER = ("巡回", "投稿", "キャンペーン", "紹介", "集計", "メディア")
+_GOAL_ORDER = ("巡回", "投稿", "キャンペーン", "集計", "メディア")
 _GOAL_START = {
     "投稿": "publisher.01",
     "キャンペーン": "campaign.04",
-    "紹介": "referral.08",
     "集計": "analytics.01",
     "メディア": "media.01",
 }
