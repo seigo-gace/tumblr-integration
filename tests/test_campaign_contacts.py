@@ -367,3 +367,52 @@ class ContactTests(unittest.TestCase):
         self.assertTrue(contacts.choose_telegram(self.db,"test",subject,base+60,TelegramFixture()).startswith("https://t.me/"))
         self.assertIsNone(contacts.deliver_waiting_confirmation(self.db,mail,base+contacts.MAIL_DAY))
         self.assertEqual(mail.sent,[])
+
+    def test_shipping_manual_delete_and_fourteen_day_campaign_retention(self):
+        from tumblrkit import campaign_retention as retention
+        from tumblrkit.campaign_participant import submit_shipping,_reveal
+        from unittest.mock import patch
+        from contextlib import closing
+        base=2000000
+        mail=MailFixture()
+        for i,subject in enumerate(self.subjects):
+            self.assertEqual(contacts.choose_email(self.db,"test",subject,f"fixture{i}@example.com",base,mail),"code_sent")
+            code=mail.sent[-1][2].split("確認コード：")[1].splitlines()[0]
+            self.assertTrue(contacts.confirm_email(self.db,"test",subject,code,base+1))
+        self.now=base+2
+        result=self.owner.draw("test")
+        winner=result.winners[0]
+        self.assertIsNone(self.db.execute("SELECT claim_deadline FROM campaign_entries WHERE campaign_id='test' AND applicant_id=?",(winner,)).fetchone()[0])
+        _reveal(self.db,"test",winner,base+3)
+        submit_shipping(self.db,"test",winner,{"consent":"yes","recipient":"Fixture name","postal_code":"1234567","address":"Fixture address"},base+3)
+        claim=retention.status(self.db,"test")["claims"][0]
+        self.assertNotIn("address",claim)
+        self.assertFalse(retention.delete_shipping(self.db,"test",winner,base+2)["deleted"])
+        self.assertTrue(retention.delete_shipping(self.db,"test",winner,base+3)["deleted"])
+        self.assertFalse(retention.delete_shipping(self.db,"test",winner,base+3)["deleted"])
+        self.assertEqual(retention.status(self.db,"test")["shipped_count"],1)
+        self.assertEqual(self.db.execute("SELECT status FROM campaign_entries WHERE campaign_id='test' AND applicant_id=?",(winner,)).fetchone()[0],"claimed")
+        preview=self.owner.winner_notice_preview("test",mail=mail)
+        self.owner.authorize_winner_notices("test",preview["notice_ids"],mail=mail)
+        self.assertFalse(retention.tick(self.db,base+4))
+        self.assertIsNone(retention.status(self.db,"test")["expires_at"])
+        with patch("time.time",return_value=base+5):
+            self.assertTrue(deliver_authorized_notice(self.db,None,mail=mail)["verified"])
+        self.assertFalse(retention.tick(self.db,base+5))
+        self.assertIsNone(retention.status(self.db,"test")["expires_at"])
+        with patch("time.time",return_value=base+6):
+            self.assertTrue(deliver_authorized_notice(self.db,None,mail=mail)["verified"])
+        self.assertFalse(retention.tick(self.db,base+6))
+        end=base+6+retention.DAYS
+        self.assertEqual(retention.status(self.db,"test")["expires_at"],end)
+        self.assertFalse(retention.tick(self.db,end-1))
+        self.assertEqual(len(self.owner.entries("test")),2)
+        self.owner.create("other","別企画",deadline=base+100,winners=1)
+        with closing(connect(str(Path(self.tmp.name)/"ledger.sqlite"))) as restarted:
+            self.assertTrue(retention.tick(restarted,end))
+            self.assertFalse(retention.tick(restarted,end+1))
+            for table in ("campaign_entries","campaign_outcomes","campaign_notice_contacts","campaign_shipping_claims","campaign_channel_evidence","campaign_result_access"):
+                self.assertEqual(restarted.execute("SELECT COUNT(*) FROM "+table+" WHERE campaign_id='test'").fetchone()[0],0)
+            self.assertEqual(retention.status(restarted,"test")["entrants_count"],2)
+            self.assertEqual(restarted.execute("SELECT state FROM campaign_contests WHERE campaign_id='other'").fetchone()[0],"open")
+            self.assertEqual(restarted.execute("PRAGMA foreign_key_check").fetchall(),[])

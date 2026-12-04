@@ -1037,6 +1037,42 @@
       shipping.href="/campaigns/shipping?"+new URLSearchParams({campaign:view.shipping_campaign});
       shipping.textContent="発送先を確認（運営者専用）";shipping.rel="noopener noreferrer";
       section.appendChild(shipping);
+      const control=document.createElement("div");control.className="draft-actions";
+      section.appendChild(control);
+      async function shippingControls(){
+        try{
+          const data=await libraryRequest("/campaigns",{action:"shipping_status",campaign_id:view.shipping_campaign});
+          control.replaceChildren();
+          const state=document.createElement("p");
+          state.textContent=data.purged_at?"個人情報削除済み":data.expires_at?"受取期限・削除予定："+new Date(data.expires_at*1000).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}):"結果通知完了後、14日間で受付終了・個人情報削除";
+          control.appendChild(state);
+          for(const claim of data.claims||[]){
+            const row=document.createElement("div");
+            const label=document.createElement("span");label.textContent=claim.applicant_id;
+            const button=document.createElement("button");button.type="button";button.textContent="発送済み・削除";
+            button.addEventListener("click",async function(){
+              if(!window.confirm("発送済みですか？この応募者の氏名・郵便番号・住所を削除します。元に戻せません。"))return;
+              button.disabled=true;
+              try{
+                const result=await libraryRequest("/campaigns",{action:"shipping_delete",campaign_id:view.shipping_campaign,applicant_id:claim.applicant_id,submitted_at:claim.submitted_at});
+                if(result.deleted!==true)throw new Error("shipping_delete_unverified");
+                label.textContent="発送済み・発送先削除済み";button.remove();
+              }catch(error){button.disabled=false;window.alert("削除を確認できませんでした。再表示して状態を確認してください。");}
+            });
+            row.append(label,button);control.appendChild(row);
+          }
+          if(!data.completed_at&&!data.purged_at){
+            const finish=document.createElement("button");finish.type="button";finish.textContent="結果通知完了（14日開始）";
+            finish.addEventListener("click",async function(){
+              if(!window.confirm("結果通知を終了しますか？未完の通知がなければ14日後にキャンペーンの個人情報を削除します。"))return;
+              finish.disabled=true;
+              try{await libraryRequest("/campaigns",{action:"notification_complete",campaign_id:view.shipping_campaign});await shippingControls();}
+              catch(error){finish.disabled=false;window.alert("結果通知が未完了、または対象外です。送信状況を確認してください。");}
+            });control.appendChild(finish);
+          }
+        }catch(error){control.textContent="発送・削除状況を取得できませんでした。";}
+      }
+      shippingControls();
     }
     const rows=view.rows.filter(function(item){return item&&typeof item==="object"&&!Array.isArray(item);});
     const pageSize=25;let pageIndex=0;
