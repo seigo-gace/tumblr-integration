@@ -221,6 +221,11 @@ class ContactTests(unittest.TestCase):
             config.touch(mode=0o600)
             data={"transport":"smtp_ssl","provider":"mailjet","sender":contacts.SENDER,"username":"fixture-user","password":"fixture-secret","privacy_url":"https://tumblr.hentaigay.org/privacy"}
             mail=contacts.SMTPMail({"HOME":folder})
+            config.write_text(json.dumps(data))
+            self.assertFalse(mail.ready())
+            policy=parent/"campaign-privacy-policy.txt"
+            policy.touch(mode=0o600)
+            policy.write_text("Fixture approved policy")
             for provider,host in (("mailjet","in-v3.mailjet.com"),("brevo","smtp-relay.brevo.com")):
                 config.write_text(json.dumps(dict(data,provider=provider)))
                 with patch("tumblrkit.campaign_contacts.smtplib.SMTP_SSL") as smtp,patch("tumblrkit.campaign_contacts.subprocess.run") as run:
@@ -245,3 +250,32 @@ class ContactTests(unittest.TestCase):
             config.write_text(json.dumps(data))
             config.chmod(0o644)
             self.assertFalse(mail.ready())
+
+    def test_approved_privacy_public_route_and_owner_file(self):
+        from urllib.parse import urlsplit
+        from unittest.mock import Mock,patch
+        from tumblrkit.campaign_participant import handle_get
+        with tempfile.TemporaryDirectory() as folder:
+            parent=Path(folder)/".config/tgtumbler/tumblr-operation-app"
+            parent.mkdir(parents=True,mode=0o700)
+            policy=parent/"campaign-privacy-policy.txt"
+            with patch.dict("os.environ",{"HOME":folder}):
+                handler=Mock()
+                self.assertTrue(handle_get(handler,urlsplit("/privacy")))
+                self.assertEqual(handler._send.call_args.args[0],404)
+                self.assertNotIn('href="/privacy"',_contact_panel(self.db,"test",self.subjects[0],self.url[-24:],1001))
+                policy.touch(mode=0o600)
+                policy.write_text("Fixture <script>alert(1)</script>\nApproved text")
+                handler.reset_mock()
+                self.assertTrue(handle_get(handler,urlsplit("/privacy")))
+                self.assertEqual(handler._send.call_args.args[0],200)
+                self.assertIn("&lt;script&gt;",handler._send.call_args.args[1])
+                self.assertNotIn("<script>",handler._send.call_args.args[1])
+                self.assertIn('href="/privacy"',_contact_panel(self.db,"test",self.subjects[0],self.url[-24:],1001))
+                self.assertTrue(handle_get(handler,urlsplit("/privacy?x=1")))
+                self.assertEqual(handler._send.call_args.args[0],404)
+                policy.chmod(0o644)
+                self.assertIsNone(contacts.approved_privacy_text())
+                policy.unlink()
+                policy.symlink_to(parent)
+                self.assertIsNone(contacts.approved_privacy_text())
