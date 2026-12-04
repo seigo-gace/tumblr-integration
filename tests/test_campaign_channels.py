@@ -80,7 +80,7 @@ class IntegratedChannelTests(unittest.TestCase):
     def test_tumblr_result_notice_reuses_outbox_with_verified_recipient_and_no_fake_delivery(self):
         from tumblrkit.gate_entry_runtime import deliver_authorized_notice,tumblr_notice_context
         self.owner.create("self-tumblr","検証賞品",deadline=self.deadline,winners=1,claim_seconds=60,
-                          entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":0,"both":0},
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":0,"both":0},
                           result_mode="self_check")
         link=public_url(self.db,"self-tumblr")
         for subject,blog in zip(UUIDS[:2],("example-one","example-two")):
