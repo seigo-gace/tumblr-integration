@@ -305,7 +305,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(process.argv[1], "utf8");
-const start = source.indexOf("  function showAssist(");
+const start = source.indexOf("  let patrolTimer=");
 const end = source.indexOf("  // Real app-owned drafts", start);
 assert.ok(start >= 0 && end > start, "production send block missing");
 function harness() {
