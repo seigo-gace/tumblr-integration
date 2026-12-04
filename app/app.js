@@ -997,7 +997,23 @@
           finally{edit.disabled=false;}
         });
         controls.append(copy,edit);
-        section.append(heading,state,body,controls);messages.appendChild(section);
+        section.append(heading,state,body);
+        if(Array.isArray(data.tags)&&data.tags.length){
+          const tags=document.createElement("p");tags.className="draft-result-tags";
+          tags.textContent=data.tags.map(tag=>"#"+String(tag).replace(/^#/,"")).join(" ");section.appendChild(tags);
+        }
+        if(Array.isArray(card.buttons)&&card.buttons.length){
+          const buttons=document.createElement("div");buttons.className="draft-button-preview";
+          const label=document.createElement("p");label.textContent="Telegramボタン（プレビュー）";buttons.appendChild(label);
+          for(const row of card.buttons){if(!Array.isArray(row))continue;
+            const line=document.createElement("div");line.className="draft-button-preview-row";
+            for(const item of row){if(!item||typeof item.text!=="string")continue;
+              const cell=document.createElement("span");cell.textContent=item.text;line.appendChild(cell);}
+            buttons.appendChild(line);
+          }
+          section.appendChild(buttons);
+        }
+        section.appendChild(controls);messages.appendChild(section);
         renderDraftMedia(data);
       }
       return;
@@ -1522,7 +1538,14 @@
     if(nav.children.length>1)messages.appendChild(nav);
   }
   function apply(turn){
-    display(turn.text||"応答を表示できません。実行していません。","system");
+    let summary=turn.text||"応答を表示できません。実行していません。";
+    // A full draft is rendered in its own card, not duplicated in the chat bubble.
+    for(const view of (Array.isArray(turn.views)&&turn.views.length?turn.views:[turn.view])){
+      if(view?.kind!=="draft_cards"||!Array.isArray(view.cards))continue;
+      for(const card of view.cards){const body=card?.data?.text;
+        if(card?.data?.verified===true&&typeof body==="string"&&body.length&&/^[0-9a-f]{32}$/.test(card.data.draft_id))summary=summary.replace(body,"（下の全文カードを参照）");}
+    }
+    display(summary,"system");
     if(Array.isArray(turn.views)&&turn.views.length)turn.views.forEach(renderView);
     else renderView(turn.view);
     renderPlan(turn.plan);

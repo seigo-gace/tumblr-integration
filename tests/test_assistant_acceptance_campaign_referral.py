@@ -39,7 +39,10 @@ class CampaignReferralAcceptance(unittest.TestCase):
             terms={"campaign_id":"fixture","deadline":now+3600,"winners":1,
                    "claim_seconds":60,"gate_topic_id":"100","entry_mode":"既存会員も対象"}
             execute(self,server,"campaign.01",prize="検証用賞品",**terms)
-            execute(self,server,"campaign.02",campaign_id="fixture")
+            copy=execute(self,server,"campaign.02",campaign_id="fixture")
+            self.assertEqual(copy["view"]["kind"],"draft_cards")
+            card=copy["view"]["cards"][0]["data"]
+            self.assertEqual(card["text"],server.httpd.draft_store.get(card["draft_id"])["text"])
             self.assertTrue(any("架空の検証用案内" in d["text"] for d in server.httpd.draft_store.list()))
             terms["deadline"]=now+7200
             execute(self,server,"campaign.03",**terms)

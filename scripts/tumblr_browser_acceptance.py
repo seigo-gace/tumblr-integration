@@ -72,6 +72,21 @@ def main():
                     page.locator("#draft-list").get_by_role("button",name="プレビュー",exact=True).click()
                     expect(page.locator("#messages")).to_contain_text("実ブラウザの保存試験")
                     assert any(d["text"]=="実ブラウザの保存試験" for d in server.httpd.draft_store.list())
+                    # The actual assistant result includes the complete persisted body and editing controls.
+                    body="長文表示の検証"+"あ"*1700+"末尾確認"
+                    page.locator("#instruction").fill("投稿文をゼロから作る\n本文: "+body)
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as authored:
+                        page.locator("#send").click()
+                    data=authored.value.json()
+                    assert data["state"]=="completed",data
+                    expect(page.locator(".draft-result").last.locator(".draft-result-text")).to_have_text(body)
+                    page.locator(".draft-result").last.get_by_role("button",name="編集する").click()
+                    expect(page.locator("#instruction")).to_have_value(body)
+                    # Cancel editing via original reset path before the existing browser checks.
+                    page.locator("#instruction").fill("")
+                    page.reload()
+                    expect(page.locator("#chat-form")).to_be_visible()
+                    print("CHROMIUM_COMPLETE_DRAFT_RESULT=PASS",flush=True)
                     with page.expect_response(lambda res: "/library?" in res.url) as lib:
                         page.locator("#show-library").click()
                     assert lib.value.status==200, f"library HTTP {lib.value.status}"

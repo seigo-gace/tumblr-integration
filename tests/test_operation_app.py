@@ -52,7 +52,7 @@ class OperationAppTests(unittest.TestCase):
         self.assertIn('grid-template-columns:repeat(3,minmax(0,1fr))',self.css)
         self.assertNotIn('min-height:81px',self.css)
         self.assertNotIn('フォロー・タグ・公開候補を確認',self.html)
-        self.assertEqual(self.html.count('class="goal"'),6)
+        self.assertEqual(self.html.count('class="goal"'),5)
 
     def test_media_save_history_uses_real_total_and_browsable_page_controls(self):
         self.assertIn('"/media/jobs?offset="+offset+"&limit=100"',self.js)

@@ -149,7 +149,9 @@ def _catalog(services, action, payload):
         for key,label in (("draft_id","Tumblr用告知" if action=="campaign.02" else "保存済み下書き"),("telegram_draft_id","Telegram用告知")):
             if isinstance(result.get(key),str):
                 preview=drafts.preview(result[key])
-                cards.append({"label":label,"data":preview})
+                card={"label":label,"data":preview}
+                if key=="telegram_draft_id":card["buttons"]=result.get("telegram_buttons",[])
+                cards.append(card)
         if cards:
             result["view"]={"kind":"draft_cards","status":"connected","cards":cards}
     if action in ("analytics.09", "analytics.10") and result.get("verified") is True:
