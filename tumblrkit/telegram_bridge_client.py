@@ -43,6 +43,19 @@ class LocalTelegramOwner:
         return (isinstance(result,dict) and result.get("verified") is True
                 and result.get("contract")=="tumblr-gate-v1")
 
+    def supports_notification_contact(self,topic):
+        result=self.transport({"action":"campaign_capabilities","destination":topic})
+        return isinstance(result,dict) and result.get("verified") is True and result.get("notification_contact") is True
+
+    def prepare_notification(self,topic,link):
+        return self.transport({"action":"notification_link","destination":topic,"link_id":link})
+
+    def notification_contact(self,topic,link):
+        return self.transport({"action":"notification_contact","destination":topic,"link_id":link})
+
+    def notification_dm(self,topic,user,link,event,text):
+        return self.transport({"action":"notification_dm","destination":topic,"user_id":user,"link_id":link,"operation_key":event,"text":text})
+
     def supports_account_link(self,topic):
         result=self.transport({"action":"campaign_capabilities","destination":topic})
         return isinstance(result,dict) and result.get("verified") is True and result.get("account_link") is True

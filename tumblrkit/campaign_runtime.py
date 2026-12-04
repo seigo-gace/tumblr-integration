@@ -189,7 +189,8 @@ class CampaignContest:
         self.eligibility = eligibility
         self.db.execute("PRAGMA foreign_keys=ON")
         with self.db:
-            self.db.executescript(SCHEMA + channels.SCHEMA)
+            from tumblrkit.campaign_contacts import SCHEMA as CONTACT_SCHEMA
+            self.db.executescript(SCHEMA + channels.SCHEMA + CONTACT_SCHEMA)
         from tumblrkit.core import ensure_optional_column
         ensure_optional_column(self.db, "campaign_channel_evidence", "blog_name")
         channels.migrate_award_quantities(self.db)
@@ -780,7 +781,7 @@ class CampaignContest:
                 (campaign_id,)).fetchall()
         ]
 
-    def winner_notice_preview(self,campaign_id):
+    def winner_notice_preview(self,campaign_id,*,mail=None):
         """Actual current winners and delivery state, without sending anything."""
         self._ident(campaign_id)
         if not self.db.execute("SELECT 1 FROM campaign_contests WHERE campaign_id=?",
@@ -798,18 +799,23 @@ class CampaignContest:
             (campaign_id,"result" if result_mode(self.db,campaign_id)=="self_check" else "winner")).fetchall()
         selectable=[]
         progress=[]
+        from tumblrkit.campaign_contacts import for_applicant,SMTPMail
+        mail=mail if mail is not None else SMTPMail()
         for event,user,state,approved,checked,status,deadline,contest_state in rows:
+            contact=None
             if channels.terms(self.db,campaign_id) and user.startswith("tumblr:"):
-                progress.append({"event_id":event,"applicant_id":user,"state":state,
-                    "label":"Tumblr認証で結果確認・DM未接続","selectable":False})
-                continue
+                contact=for_applicant(self.db,campaign_id,user)
+                if state!="verified" and (not contact or contact["verified_at"] is None or (contact["method"]=="email" and not mail.ready()) or result_mode(self.db,campaign_id)!="self_check"):
+                    label=("メール送信基盤未接続" if contact and contact["method"]=="email" and not mail.ready() else "通知先未登録・未確認")
+                    progress.append({"event_id":event,"applicant_id":user,"state":state,"label":label,"selectable":False})
+                    continue
             active=(contest_state=="drawn" if result_mode(self.db,campaign_id)=="self_check" else
                     status=="winner" and deadline is not None and deadline>now and contest_state=="drawn")
             select=active and state!="verified" and (
                 approved is None or (state=="needs_reconcile" and checked!=0))
             if select:
                 selectable.append(event)
-            label=("送信確認済み" if state=="verified" else
+            label=(("メールサーバー受付済み（到達未確認）" if contact and contact["method"]=="email" else "送信確認済み") if state=="verified" else
                    "送信対象外・受取終了" if not active else
                    "結果不明・再照合可能" if state in ("sending","needs_reconcile") and select else
                    "送信待ち" if approved is not None else "未送信")
@@ -819,7 +825,7 @@ class CampaignContest:
                 "queued":sum(x["label"]=="送信待ち" for x in progress),
                 "verified":sum(x["state"]=="verified" for x in progress)}
 
-    def authorize_winner_notices(self,campaign_id,notice_ids):
+    def authorize_winner_notices(self,campaign_id,notice_ids,*,mail=None):
         """Persist only the owner-confirmed exact snapshot."""
         if (not isinstance(notice_ids,list) or not notice_ids or len(notice_ids)>10000
                 or any(not isinstance(x,str) or len(x)!=64
@@ -829,7 +835,7 @@ class CampaignContest:
         with self.db:
             if not self.db.in_transaction:
                 self.db.execute("BEGIN IMMEDIATE")
-            if self.winner_notice_preview(campaign_id)["notice_ids"]!=notice_ids:
+            if self.winner_notice_preview(campaign_id,mail=mail)["notice_ids"]!=notice_ids:
                 raise ValueError("campaign_notice_selection_changed")
             now=int(self.clock())
             self.db.executemany(
