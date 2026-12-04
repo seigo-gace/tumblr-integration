@@ -37,16 +37,17 @@ def _completion(db,campaign,now,manual=False):
     # must be included in the final batch before the clock starts.
     row=tracked(db,campaign)
     if row is None or row[0] is not None:return False
-    state=db.execute("SELECT state FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+    state=db.execute("SELECT c.state FROM campaign_contests c JOIN campaign_result_modes m ON m.campaign_id=c.campaign_id JOIN campaign_channel_terms t ON t.campaign_id=c.campaign_id WHERE c.campaign_id=? AND m.mode='self_check'",(campaign,)).fetchone()
     if not state or state[0]!="drawn":return False
     if db.execute("SELECT 1 FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id LEFT JOIN campaign_notification_authorizations a ON a.event_id=n.event_id WHERE o.campaign_id=? AND o.state='result' AND n.state!='verified' AND (a.event_id IS NOT NULL OR o.applicant_id NOT LIKE 'tumblr:%' OR EXISTS(SELECT 1 FROM campaign_channel_evidence v JOIN campaign_notice_contacts k ON k.campaign_id=v.campaign_id AND k.subject=v.subject WHERE v.campaign_id=o.campaign_id AND v.applicant_id=o.applicant_id AND v.channel='tumblr' AND k.verified_at IS NOT NULL)) LIMIT 1",(campaign,)).fetchone():return False
     if db.execute("SELECT 1 FROM campaign_notice_contacts k LEFT JOIN campaign_email_wait w ON w.campaign_id=k.campaign_id AND w.subject=k.subject WHERE k.campaign_id=? AND k.verified_at IS NULL AND (w.subject IS NOT NULL OR k.expires_at>?) LIMIT 1",(campaign,now)).fetchone():return False
     last=db.execute("SELECT MAX(n.updated_at) FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id WHERE o.campaign_id=? AND o.state='result' AND n.state='verified'",(campaign,)).fetchone()[0]
     if last is None and not manual:return False
-    # Use the actual completion time when all remaining requirements are met.
-    # A delayed verification/confirmation window must not shorten the 14 days.
-    end=now+DAYS
-    db.execute("UPDATE campaign_retention SET completed_at=?,expires_at=? WHERE campaign_id=? AND completed_at IS NULL",(now,end,campaign))
+    # A late timer/restart cannot extend retention beyond the final actual
+    # recorded submission. For a no-recipient contest use the owner action.
+    completed=min(now,last) if last is not None else now
+    end=completed+DAYS
+    db.execute("UPDATE campaign_retention SET completed_at=?,expires_at=? WHERE campaign_id=? AND completed_at IS NULL",(completed,end,campaign))
     db.execute("UPDATE campaign_entries SET claim_deadline=? WHERE campaign_id=? AND status='winner'",(end,campaign))
     return True
 
@@ -62,6 +63,7 @@ def complete_manually(db,campaign,now):
 def status(db,campaign):
     row=db.execute("SELECT completed_at,expires_at,purged_at,shipped_count,entrants_count,winners_count,claims_count FROM campaign_retention WHERE campaign_id=?",(campaign,)).fetchone()
     result=dict(zip(("completed_at","expires_at","purged_at","shipped_count","entrants_count","winners_count","claims_count"),row)) if row else {}
+    result["supported"]=bool(db.execute("SELECT 1 FROM campaign_contests c JOIN campaign_result_modes m ON m.campaign_id=c.campaign_id JOIN campaign_channel_terms t ON t.campaign_id=c.campaign_id WHERE c.campaign_id=? AND m.mode='self_check'",(campaign,)).fetchone())
     result["claims"]=[{"applicant_id":r[0],"submitted_at":r[1]} for r in db.execute("SELECT applicant_id,submitted_at FROM campaign_shipping_claims WHERE campaign_id=? ORDER BY submitted_at,applicant_id",(campaign,))]
     return result
 
@@ -73,7 +75,8 @@ def delete_shipping(db,campaign,applicant,submitted_at):
         db.execute("BEGIN IMMEDIATE")
         deleted=db.execute("DELETE FROM campaign_shipping_claims WHERE campaign_id=? AND applicant_id=? AND submitted_at=?",(campaign,applicant,submitted_at)).rowcount
         if deleted:
-            db.execute("INSERT INTO campaign_retention(campaign_id,shipped_count) VALUES(?,1) ON CONFLICT(campaign_id) DO UPDATE SET shipped_count=shipped_count+1",(campaign,))
+            prepare(db,campaign)
+            db.execute("UPDATE campaign_retention SET shipped_count=shipped_count+1 WHERE campaign_id=?",(campaign,))
     return {"deleted":deleted==1}
 
 def _purge(db,campaign,now):
@@ -99,6 +102,8 @@ def _purge(db,campaign,now):
     db.execute("DELETE FROM campaign_links WHERE campaign_id=? AND source_post_id!='campaign-tumblr-entry'",(campaign,))
     remaining={hashlib.sha256(r[0].casefold().encode()).hexdigest() for r in db.execute("SELECT DISTINCT email FROM campaign_notice_contacts WHERE email IS NOT NULL")}
     db.executemany("DELETE FROM campaign_email_challenge_limits WHERE email_digest=?",[(digest,) for digest in addresses-remaining])
+    # Old address hashes are only used for the 120s abuse-prevention window.
+    db.execute("DELETE FROM campaign_email_challenge_limits WHERE requested_at<=?",(now-120,))
     db.execute("UPDATE campaign_retention SET purged_at=?,entrants_count=?,winners_count=?,claims_count=? WHERE campaign_id=? AND purged_at IS NULL",(now,*counts,campaign))
 
 def tick(db,now=None):

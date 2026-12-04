@@ -402,7 +402,7 @@ class ContactTests(unittest.TestCase):
         self.assertIsNone(retention.status(self.db,"test")["expires_at"])
         with patch("time.time",return_value=base+6):
             self.assertTrue(deliver_authorized_notice(self.db,None,mail=mail)["verified"])
-        self.assertFalse(retention.tick(self.db,base+6))
+        self.assertFalse(retention.tick(self.db,base+60))
         end=base+6+retention.DAYS
         self.assertEqual(retention.status(self.db,"test")["expires_at"],end)
         self.assertFalse(retention.tick(self.db,end-1))
@@ -416,3 +416,22 @@ class ContactTests(unittest.TestCase):
             self.assertEqual(retention.status(restarted,"test")["entrants_count"],2)
             self.assertEqual(restarted.execute("SELECT state FROM campaign_contests WHERE campaign_id='other'").fetchone()[0],"open")
             self.assertEqual(restarted.execute("PRAGMA foreign_key_check").fetchall(),[])
+
+    def test_retention_purge_removes_unshipped_claims_and_preserves_other_campaign(self):
+        from tumblrkit import campaign_retention as retention
+        from tumblrkit.campaign_participant import submit_shipping,_reveal
+        base=2000000
+        self.now=base
+        result=self.owner.draw("test")
+        winner=result.winners[0]
+        _reveal(self.db,"test",winner,base)
+        submit_shipping(self.db,"test",winner,{"consent":"yes","recipient":"Fixture name","postal_code":"1234567","address":"Fixture address"},base)
+        self.owner.create("other","別企画",deadline=base+100,winners=1,entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":0,"both":0},result_mode="self_check")
+        c.record_tumblr(self.db,"other",{"subject":self.subjects[0],"blog_name":"other","followed":True,"earliest_follow_at":base+1,"observed_at":base+1},base+1)
+        self.assertEqual(retention.complete_manually(self.db,"test",base)["expires_at"],base+retention.DAYS)
+        self.assertFalse(retention.tick(self.db,base+retention.DAYS-1))
+        self.assertEqual(len(retention.status(self.db,"test")["claims"]),1)
+        self.assertTrue(retention.tick(self.db,base+retention.DAYS))
+        self.assertEqual(retention.status(self.db,"test")["claims"],[])
+        self.assertEqual(len(self.owner.entries("other")),1)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])

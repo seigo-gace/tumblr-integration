@@ -1061,7 +1061,7 @@
             });
             row.append(label,button);control.appendChild(row);
           }
-          if(!data.completed_at&&!data.purged_at){
+          if(data.supported===true&&!data.completed_at&&!data.purged_at){
             const finish=document.createElement("button");finish.type="button";finish.textContent="結果通知完了（14日開始）";
             finish.addEventListener("click",async function(){
               if(!window.confirm("結果通知を終了しますか？未完の通知がなければ14日後にキャンペーンの個人情報を削除します。"))return;

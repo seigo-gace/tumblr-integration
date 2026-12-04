@@ -162,6 +162,8 @@ def _animation(initial,autoplay):
             +'動画を再生できない場合は下の結果をご確認ください。</video>')
 
 def _result_panel(db,campaign,applicant,now,fields,autoplay=False):
+    if retention.expired(db,campaign,now):
+        return '<p>結果通知から14日が経過し、受取受付は終了しました。</p>'
     row=_entry(db,campaign,applicant)
     access=_result_access(db,campaign,applicant)
     if not row or not access or row[3] not in ("drawn","closed"):raise ValueError("campaign_result_unavailable")
@@ -185,6 +187,7 @@ def _result_panel(db,campaign,applicant,now,fields,autoplay=False):
     return content+'<p>受取受付は終了しました。繰り上げ抽選はありません。</p>'
 
 def _reveal(db,campaign,applicant,now):
+    if retention.expired(db,campaign,now):raise ValueError("campaign_result_unavailable")
     with db:
         row=_entry(db,campaign,applicant)
         if not row or row[3] not in ("drawn","closed") or result_mode(db,campaign)!="self_check":
