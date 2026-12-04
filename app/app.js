@@ -1513,7 +1513,7 @@
   function renderFollowups(turn){
     for(const old of messages.querySelectorAll(".next-actions"))old.remove();
     if(!turn||turn.state!=="completed")return;
-    const action=followAliases[turn.action]||turn.action||"";
+    const action=turn.next_action_id||followAliases[turn.action]||turn.action||"";
     const [domain,num]=action.split(".");
     const choices=followOrder[domain]?.[Number(num)-1];
     if(!choices)return;
@@ -1540,6 +1540,7 @@
       if(area==="publisher"&&["02","03","04","05","06","07","08"].includes(n))append("draft_id","下書きID");
       if((area==="library"&&["02","03","04","05","08"].includes(n))||(area==="media"&&n==="06")||(area==="analytics"&&n==="06"))append("candidate_id","候補ID");
       if(area==="referral"&&["01","02","09"].includes(n))append("referrer_id","紹介者");
+      if(area==="analytics"&&["04","11"].includes(n)&&["today","week","month"].includes(ctx.period))append("period","期間");
       const link=document.createElement("a");link.href="#";link.textContent=label;
       link.addEventListener("click",event=>{
         event.preventDefault();

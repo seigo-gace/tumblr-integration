@@ -305,8 +305,18 @@ def main():
                     assert reply.value.json()["state"]=="completed"
                     item=server.httpd.library.selected(["candidate-001:1"])["items"][0]
                     assert item["seen"] and not item["favorite"] and not item["watch_later"]
-                    page.locator("#instruction").fill("レポートを出す\n期間: week")
-                    page.locator("#send").click()
+                    page.locator("#instruction").fill("今週の集計")
+                    with page.expect_response(lambda res: res.url==base+"/assistant") as reply:
+                        page.locator("#send").click()
+                    turn=reply.value.json()
+                    assert turn["next_action_id"]=="analytics.02" and turn["next_context"]=={"period":"week"},turn
+                    follow=page.locator(".next-actions")
+                    expect(follow.get_by_role("link",name="今月の集計",exact=True)).to_be_visible()
+                    expect(follow.get_by_role("link",name="今週の集計",exact=True)).to_have_count(0)
+                    with page.expect_response(lambda res: res.url==base+"/assistant") as reply:
+                        follow.get_by_role("link",name="レポートを出す",exact=True).click()
+                    turn=reply.value.json()
+                    assert turn["action"]=="analytics.11" and turn["view"]["period"]=="week",turn
                     report=page.get_by_role("link",name="CSVレポートを取得")
                     expect(report).to_be_visible()
                     with page.expect_download() as downloaded:

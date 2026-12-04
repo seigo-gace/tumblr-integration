@@ -1540,7 +1540,7 @@ class Assistant:
                 result["view"]=edit_view
             return result
         result = self.bridge.dispatch(ActionRequest(uuid.uuid4().hex, action, target))
-        return self._from_bridge(result, provider)
+        return self._from_bridge(result, provider, target=target)
 
     def _confirm(self, request_id):
         item = self.pending.pop(request_id or "", None)
@@ -1587,12 +1587,21 @@ class Assistant:
         result = self.bridge.dispatch(ActionRequest(request_id, action, target,
                                                     payload=payload,confirmed=True))
         self.pending.pop(request_id, None)
-        return self._from_bridge(result, "confirmed", confirmed=True)
+        return self._from_bridge(result, "confirmed", confirmed=True, target=target)
 
-    def _from_bridge(self, result, provider, confirmed=False):
+    def _from_bridge(self, result, provider, confirmed=False, target=None):
         if result.state == "completed":
             response = self._pack("completed", "取得結果を表示します。", True, action=result.action, provider=provider)
             response["view"] = self._result_view(result.action, result.detail)
+            if result.action == "analytics.get_summary" and target in ("today", "week", "month"):
+                response["next_action_id"] = {"today": "analytics.01", "week": "analytics.02", "month": "analytics.03"}[target]
+                response["next_context"] = {"period": target}
+            elif result.action == "tumblr.discover" and isinstance(target, str):
+                action_id = {"followers": "discovery.02", "following": "discovery.03"}.get(target)
+                if action_id is None:
+                    action_id = "discovery.04" if target.startswith("related:") else "discovery.05" if target.startswith("tag:") else None
+                if action_id:
+                    response["next_action_id"] = action_id
             return response
         if result.state == "confirmation_required":
             return self._pack("confirmation_required", "まだ実行していません。", False, action=result.action, provider=provider)
