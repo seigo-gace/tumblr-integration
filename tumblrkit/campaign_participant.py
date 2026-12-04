@@ -471,7 +471,7 @@ def handle_post(handler,parts,same_origin):
                     notice="Telegram通知先を連携しました。" if ok else "Telegram連携が未確認です。Botを開いてからもう一度確認してください。"
                 elif data["method"]=="email":
                     outcome=contacts.choose_email(db,campaign,subject,data["email"],now,mail)
-                    notice={"verified":"メール通知先確認済みです。","unconfigured":"メールアドレスを登録しました。現在メール送信設定が未接続のため、通知先は未確認です。","code_sent":"確認コードを送信しました。","send_unknown":"確認メールの送信結果が不明です。時間をおいて再登録してください。"}[outcome]
+                    notice={"verified":"メール通知先確認済みです。","unconfigured":"メールアドレスを登録しました。現在メール送信設定が未接続のため、通知先は未確認です。","code_sent":"確認メールを送信サーバーが受け付けました（到達未確認）。届いた確認コードを入力してください。","send_unknown":"確認メールの送信結果が不明です。時間をおいて再登録してください。"}[outcome]
                 elif data["method"]=="telegram":
                     url=contacts.choose_telegram(db,campaign,subject,now,telegram)
                     if url:

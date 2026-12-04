@@ -489,6 +489,7 @@ def main():
                             p.get_by_role("radio",name="メールで受け取る").check()
                             p.get_by_label("メールアドレス").fill("fixture@example.com")
                             p.get_by_role("button",name="通知方法を登録する").click()
+                            expect(p.get_by_text("確認メールを送信サーバーが受け付けました（到達未確認）。届いた確認コードを入力してください。",exact=True)).to_be_visible()
                             code=mail.sent[0][2].split("確認コード：")[1].splitlines()[0]
                             p.get_by_label("メール確認コード").fill(code)
                             p.get_by_role("button",name="メール通知先を確認する").click()
