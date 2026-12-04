@@ -279,3 +279,91 @@ class ContactTests(unittest.TestCase):
                 policy.unlink()
                 policy.symlink_to(parent)
                 self.assertIsNone(contacts.approved_privacy_text())
+
+    def test_daily_rollover_shared_quota_and_durable_result(self):
+        from unittest.mock import patch
+        from contextlib import closing
+        base=2000000
+        subject=self.subjects[0]
+        mail=MailFixture()
+        self.assertEqual(contacts.choose_email(self.db,"test",subject,"fixture@example.com",base,mail),"code_sent")
+        code=mail.sent[0][2].split("確認コード：")[1].splitlines()[0]
+        self.assertTrue(contacts.confirm_email(self.db,"test",subject,code,base+1))
+        self.now=base+2
+        self.owner.draw("test")
+        preview=self.owner.winner_notice_preview("test",mail=mail)
+        self.assertEqual(len(preview["notice_ids"]),1)
+        self.owner.authorize_winner_notices("test",preview["notice_ids"],mail=mail)
+        event=preview["notice_ids"][0]
+        with self.db:
+            self.db.executemany("INSERT INTO campaign_mail_attempts(reserved_at) VALUES(?)",[(base,)]*199)
+        self.assertEqual(contacts.quota_available_at(self.db,base+2),base+contacts.MAIL_DAY)
+        with patch("time.time",return_value=base+2):
+            self.assertIsNone(deliver_authorized_notice(self.db,None,mail=mail))
+            result=deliver_notice(self.db,None,"test",event,mail=mail)
+            self.assertEqual(result["state"],"pending")
+            self.assertEqual(self.db.execute("SELECT COUNT(*) FROM campaign_mail_receipts").fetchone()[0],0)
+            self.assertEqual(len(mail.sent),1)
+        self.assertIn("翌日以降の送信待ち（無料枠）",[x["label"] for x in self.owner.winner_notice_preview("test",mail=mail)["items"]])
+        with closing(connect(str(Path(self.tmp.name)/"ledger.sqlite"))) as restarted:
+            with patch("time.time",return_value=base+contacts.MAIL_DAY):
+                result=deliver_authorized_notice(restarted,None,mail=mail)
+                self.assertTrue(result["verified"])
+                self.assertTrue(deliver_notice(restarted,None,"test",event,mail=mail)["verified"])
+        self.assertEqual(len(mail.sent),2)
+
+    def test_verification_wait_generates_fresh_code_after_day_boundary(self):
+        base=2000000
+        subject=self.subjects[0]
+        mail=MailFixture()
+        with self.db:
+            self.db.executemany("INSERT INTO campaign_mail_attempts(reserved_at) VALUES(?)",[(base,)]*200)
+        self.assertEqual(contacts.choose_email(self.db,"test",subject,"fixture@example.com",base,mail),"quota_wait")
+        self.assertIsNone(contacts.get(self.db,"test",subject)["challenge"])
+        self.assertEqual(mail.sent,[])
+        self.assertIsNone(contacts.deliver_waiting_confirmation(self.db,mail,base+contacts.MAIL_DAY-1))
+        self.assertEqual(contacts.deliver_waiting_confirmation(self.db,mail,base+contacts.MAIL_DAY),"code_sent")
+        code=mail.sent[0][2].split("確認コード：")[1].splitlines()[0]
+        self.assertEqual(contacts.get(self.db,"test",subject)["expires_at"],base+contacts.MAIL_DAY+600)
+        self.assertTrue(contacts.confirm_email(self.db,"test",subject,code,base+contacts.MAIL_DAY+1))
+        self.assertIsNone(contacts.deliver_waiting_confirmation(self.db,mail,base+contacts.MAIL_DAY+2))
+        self.assertEqual(len(mail.sent),1)
+
+    def test_monthly_limit_and_explicit_provider_quota_rejection(self):
+        from unittest.mock import patch
+        base=4000000
+        with self.db:
+            self.db.executemany("INSERT INTO campaign_mail_attempts(reserved_at) VALUES(?)",[(base-i*432,) for i in range(6000)])
+        self.assertEqual(contacts.quota_available_at(self.db,base),base-5999*432+contacts.MAIL_MONTH)
+        with self.db:self.db.execute("DELETE FROM campaign_mail_attempts")
+        self.assertTrue(contacts._quota_rejection(451,b"Daily sending limit reached"))
+        self.assertFalse(contacts._quota_rejection(452,b"mailbox quota exceeded"))
+        subject=self.subjects[0]
+        mail=MailFixture()
+        self.assertEqual(contacts.choose_email(self.db,"test",subject,"fixture@example.com",base,mail),"code_sent")
+        code=mail.sent[0][2].split("確認コード：")[1].splitlines()[0]
+        self.assertTrue(contacts.confirm_email(self.db,"test",subject,code,base+1))
+        self.now=base+2
+        self.owner.draw("test")
+        ids=self.owner.winner_notice_preview("test",mail=mail)["notice_ids"]
+        self.owner.authorize_winner_notices("test",ids,mail=mail)
+        event=ids[0]
+        with patch("time.time",return_value=base+2),patch.object(mail,"send",side_effect=contacts.MailQuotaDeferred(base+contacts.MAIL_DAY,True)) as send:
+            result=deliver_notice(self.db,None,"test",event,mail=mail)
+            self.assertEqual(result["state"],"pending")
+            self.assertEqual(self.db.execute("SELECT COUNT(*) FROM campaign_mail_receipts").fetchone()[0],0)
+            self.assertIsNone(deliver_authorized_notice(self.db,None,mail=mail))
+            send.assert_called_once()
+        with patch("time.time",return_value=base+contacts.MAIL_DAY):
+            self.assertTrue(deliver_authorized_notice(self.db,None,mail=mail)["verified"])
+
+    def test_queued_confirmation_cancelled_on_telegram_switch(self):
+        base=2000000
+        subject=self.subjects[0]
+        mail=MailFixture()
+        with self.db:
+            self.db.executemany("INSERT INTO campaign_mail_attempts(reserved_at) VALUES(?)",[(base,)]*200)
+        self.assertEqual(contacts.choose_email(self.db,"test",subject,"fixture@example.com",base,mail),"quota_wait")
+        self.assertTrue(contacts.choose_telegram(self.db,"test",subject,base+60,TelegramFixture()).startswith("https://t.me/"))
+        self.assertIsNone(contacts.deliver_waiting_confirmation(self.db,mail,base+contacts.MAIL_DAY))
+        self.assertEqual(mail.sent,[])
