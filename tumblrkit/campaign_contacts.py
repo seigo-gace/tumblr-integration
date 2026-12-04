@@ -118,6 +118,50 @@ class SMTPMail:
             smtp.login(user,password)
             if smtp.send_message(msg):raise OSError("campaign_mail_not_accepted")
 
+    def lookup_queued(self,address,message_id):
+        """Confirm only a unique, exact, still-observable local queue acceptance."""
+        if not isinstance(message_id,str) or not re.fullmatch(r"<result-[0-9a-f]{64}@hentaigay\.org>",message_id):return False
+        try:
+            address=normalize_email(address)
+            if _local_mail_config(self.env)!="docker_sendmail":return False
+            import time
+            deadline=time.monotonic()+10
+            prefix=[DOCKER,"exec",MAIL_CONTAINER]
+            def read(args):
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise TimeoutError
+                return subprocess.run(prefix+args,capture_output=True,timeout=remaining,check=True).stdout
+            output=read(["/usr/sbin/postqueue","-j"])
+            if len(output)>4*1024*1024:return False
+            matched=0
+            seen=set()
+            for line in output.splitlines():
+                row=json.loads(line)
+                if not isinstance(row,dict):return False
+                if row.get("sender")!=SENDER:continue
+                recipients=row.get("recipients")
+                if not isinstance(recipients,list):return False
+                if len(recipients)!=1 or not isinstance(recipients[0],dict) or recipients[0].get("address")!=address:continue
+                qid=row.get("queue_id")
+                if not isinstance(qid,str) or not re.fullmatch(r"[A-Za-z0-9]{5,64}",qid) or qid in seen:return False
+                seen.add(qid)
+                headers=read(["/usr/sbin/postcat","-q","-h",qid])
+                if len(headers)>65536:return False
+                lines=headers.splitlines()
+                values=[]
+                for i,header in enumerate(lines):
+                    if header.lower().startswith(b"message-id:"):
+                        parts=[header.split(b":",1)[1].strip()]
+                        for continuation in lines[i+1:]:
+                            if not continuation.startswith((b" ",b"\t")):break
+                            parts.append(continuation.strip())
+                        values.append(b" ".join(parts).strip())
+                if values==[message_id.encode("ascii")]:matched+=1
+                elif message_id.encode("ascii") in values:return False
+                if matched>1:return False
+            return matched==1
+        except (OSError,subprocess.SubprocessError,ValueError,TypeError):return False
+
 def get(db,campaign,subject):
     row=db.execute("SELECT method,email,telegram_user,telegram_link,verified_at,challenge,expires_at,attempts,requested_at FROM campaign_notice_contacts WHERE campaign_id=? AND subject=?",(campaign,subject)).fetchone()
     return dict(zip(("method","email","telegram_user","telegram_link","verified_at","challenge","expires_at","attempts","requested_at"),row)) if row else None
@@ -230,6 +274,17 @@ class EmailResultNotice:
         with self.db:self.db.execute("UPDATE campaign_mail_receipts SET accepted_at=? WHERE event_id=? AND address_digest=?",(int(time.time()),event,self.digest))
         return {"message_ref":message_id}
     def lookup(self,event):
+        row=self.db.execute("SELECT message_id,accepted_at FROM campaign_mail_receipts WHERE event_id=? AND address_digest=?",(event,self.digest)).fetchone()
+        if not row:return None
+        message_id,accepted=row
+        if accepted is not None:return message_id
+        # A lost submit response is not permission to send again. Confirm only
+        # an exact existing Postfix entry; absence never proves non-delivery.
+        lookup=getattr(self.mail,"lookup_queued",None)
+        if not callable(lookup) or lookup(self.address,message_id) is not True:return None
+        import time
+        with self.db:
+            self.db.execute("UPDATE campaign_mail_receipts SET accepted_at=? WHERE event_id=? AND address_digest=? AND message_id=? AND accepted_at IS NULL",(int(time.time()),event,self.digest,message_id))
         row=self.db.execute("SELECT message_id FROM campaign_mail_receipts WHERE event_id=? AND address_digest=? AND accepted_at IS NOT NULL",(event,self.digest)).fetchone()
         return row[0] if row else None
     def readback(self,event,reference):return self.lookup(event)==reference

@@ -150,3 +150,62 @@ class ContactTests(unittest.TestCase):
     def test_invalid_email_rejected(self):
         for value in ("name\\n@example.com","name@","a..b@example.com","a@example..com"):
             with self.assertRaises(ValueError):contacts.normalize_email(value)
+
+
+    def test_exact_queue_lookup_and_ambiguous_or_missing_receipt(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        address="fixture@example.com"
+        mid="<result-"+("a"*64)+"@hentaigay.org>"
+        row={"sender":contacts.SENDER,"recipients":[{"address":address}],"queue_id":"ABCDEF123"}
+        good=b"*** MESSAGE CONTENTS ***\nMessage-ID:\n "+mid.encode()+b"\n"
+        def output(value):return SimpleNamespace(stdout=value)
+        cases=[
+            ([row],[good],True),
+            ([dict(row,recipients=[{"address":"other@example.com"}])],[],False),
+            ([dict(row,sender="other@example.com")],[],False),
+            ([row],[b"Message-ID: <other@example.com>\n"],False),
+            ([row,dict(row,queue_id="ABCDEF456")],[good,good],False),
+            ([row],[good+b"Message-ID: <other@example.com>\n"],False),
+            ([],[],False),
+            ([dict(row,queue_id="--bad")],[],False),
+        ]
+        for rows,headers,expected in cases:
+            with self.subTest(rows=rows,expected=expected),patch("tumblrkit.campaign_contacts._local_mail_config",return_value="docker_sendmail"),patch("tumblrkit.campaign_contacts.subprocess.run") as run:
+                run.side_effect=[output(b"\n".join(json.dumps(v).encode() for v in rows))]+[output(h) for h in headers]
+                self.assertIs(contacts.SMTPMail({}).lookup_queued(address,mid),expected)
+                self.assertEqual(run.call_args_list[0].args[0],["/usr/bin/docker","exec",contacts.MAIL_CONTAINER,"/usr/sbin/postqueue","-j"])
+                for call in run.call_args_list[1:]:
+                    self.assertEqual(call.args[0][:6],["/usr/bin/docker","exec",contacts.MAIL_CONTAINER,"/usr/sbin/postcat","-q","-h"])
+                    self.assertNotIn("shell",call.kwargs)
+        with patch("tumblrkit.campaign_contacts._local_mail_config",return_value="docker_sendmail"),patch("tumblrkit.campaign_contacts.subprocess.run",side_effect=OSError("unavailable")):
+            self.assertFalse(contacts.SMTPMail({}).lookup_queued(address,mid))
+
+    def test_ambiguous_send_recovers_exact_queue_without_resending(self):
+        from unittest.mock import Mock
+        mail=MailFixture()
+        subject=self.subjects[0]
+        self.assertEqual(contacts.choose_email(self.db,"test",subject,"fixture@example.com",1001,mail),"code_sent")
+        code=mail.sent[-1][2].split("確認コード：")[1].splitlines()[0]
+        self.assertTrue(contacts.confirm_email(self.db,"test",subject,code,1003))
+        self.now=1101
+        self.owner.draw("test")
+        ids=self.owner.winner_notice_preview("test",mail=mail)["notice_ids"]
+        self.assertEqual(len(ids),1)
+        event=ids[0]
+        self.owner.authorize_winner_notices("test",ids,mail=mail)
+        mail.send=Mock(side_effect=OSError("lost submit result"))
+        mail.lookup_queued=Mock(return_value=False)
+        self.assertEqual(deliver_notice(self.db,None,"test",event,mail=mail)["state"],"needs_reconcile")
+        self.assertEqual(deliver_notice(self.db,None,"test",event,mail=mail)["state"],"needs_reconcile")
+        mail.send.assert_called_once()
+        self.assertIsNone(self.db.execute("SELECT accepted_at FROM campaign_mail_receipts WHERE event_id=?",(event,)).fetchone()[0])
+        mail.lookup_queued.return_value=True
+        result=deliver_notice(self.db,None,"test",event,mail=mail)
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["message_ref"],"<result-"+event+"@hentaigay.org>")
+        mail.lookup_queued.assert_called_with("fixture@example.com",result["message_ref"])
+        mail.send.assert_called_once()
+        self.assertIsNotNone(self.db.execute("SELECT accepted_at FROM campaign_mail_receipts WHERE event_id=?",(event,)).fetchone()[0])
+        self.assertIn("メールサーバー受付済み（到達未確認）",[v["label"] for v in self.owner.winner_notice_preview("test",mail=mail)["items"]])
