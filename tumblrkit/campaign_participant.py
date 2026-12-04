@@ -32,6 +32,8 @@ PARTICIPANT_CSS = """
 .participant{width:100%;max-width:640px;margin:0 auto;background:#fff;padding:clamp(16px,4vw,32px);border-radius:16px;overflow-wrap:anywhere}
 h1{font-size:clamp(22px,5.5vw,30px);line-height:1.35;margin:0 0 18px}h2{font-size:21px;line-height:1.4}p{margin:12px 0}
 a{color:#1955a8;text-underline-offset:3px}
+.policy-text,pre{white-space:pre-wrap;overflow-wrap:anywhere}
+select{display:block;width:100%;min-width:0;min-height:48px;margin:6px 0 12px;padding:10px;border:1px solid #9ba9ba;border-radius:8px;background:#fff;color:#182331;font:inherit}
 form,details{margin:16px 0;padding:14px;border:1px solid #d9e0ea;border-radius:12px}
 label{display:block;margin:8px 0}input:not([type=checkbox]):not([type=hidden]):not([type=radio]),textarea{display:block;width:100%;min-width:0;min-height:48px;margin:6px 0 12px;padding:12px;border:1px solid #9ba9ba;border-radius:8px;background:#fff;color:#182331;font:inherit}
 textarea{min-height:110px;resize:vertical}input[type=checkbox]{width:21px;height:21px;vertical-align:middle;margin:0 6px 2px 0;accent-color:#245bc0}
@@ -130,7 +132,8 @@ def _telegram_only(db,campaign):
 
 def _shipping_form(fields):
     return ('<form method="post" action="/participate/claim">'+fields+
-            '<p>賞品発送のための情報です。運営者だけが確認します。</p>'
+            '<p>賞品発送のための情報です。運営者だけが確認します。</p>'+
+            ('<p><a href="/privacy">プライバシーポリシー</a></p>' if contacts.approved_privacy_text() is not None else '')+
             '<label>お届け先氏名 <input name="recipient" required maxlength="100" autocomplete="name"></label><p>'
             '<label>郵便番号 <input name="postal_code" required maxlength="20" autocomplete="postal-code"></label></p>'
             '<label>住所 <textarea name="address" required maxlength="500" autocomplete="street-address"></textarea></label>'
@@ -432,7 +435,7 @@ def handle_get(handler,parts):
         if policy is None:
             handler._send(404,"not found\n","text/plain; charset=utf-8")
         else:
-            _page(handler,'<h1>プライバシーポリシー</h1><div style="white-space:pre-wrap">'+_e(policy)+'</div><p><a href="/privacy/request">個人情報に関する法定請求・苦情の受付</a></p>')
+            _page(handler,'<h1>プライバシーポリシー</h1><div class="policy-text">'+_e(policy)+'</div><p><a href="/privacy/request">個人情報に関する法定請求・苦情の受付</a></p>')
         return True
     if handle_animation(handler,parts):return True
     if parts.path=="/participate/style.css":
