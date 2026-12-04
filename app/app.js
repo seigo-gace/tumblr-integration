@@ -350,9 +350,9 @@
           }else{unknown++;line.append("結果未確認");}
           break;
         }
-        const job=data.job||data;
-        if(data.verified!==true||job.state!=="completed"||!(/^[0-9a-f]{32}$/.test(job.id||"")))throw new Error("unverified");
-        const link=document.createElement("a");link.href="/media/file/"+job.id;
+        const job=data.job||data,ident=job.id||job.job_id;
+        if(data.verified!==true||job.state!=="completed"||!(/^[0-9a-f]{32}$/.test(ident||"")))throw new Error("unverified");
+        const link=document.createElement("a");link.href="/media/file/"+ident;
         link.textContent=data.from_cache===true?"保存済みファイルを取得":"保存完了・ファイルを取得";
         line.appendChild(link);done++;
       }catch(error){unknown++;line.append("結果未確認・自動再送なし");break;}
@@ -381,9 +381,11 @@
       const data=await libraryRequest("/media/save",{
         candidate_id:item.candidate_id,media_index:index,rights_confirmed:true
       });
-      if(data.verified!==true)throw new Error("save_unverified");
-      display(kind+"保存結果："+(data.state||data.job?.state||"completed")+
-        "。メディア保存履歴から確認してください。","system");
+      const job=data.job||data,ident=job.id||job.job_id;
+      if(data.verified!==true||job.state!=="completed"||!(/^[0-9a-f]{32}$/.test(ident||"")))throw new Error("save_unverified");
+      display(kind+"：保存先サーバーでファイル確認済み。","system");
+      const link=document.createElement("a");link.href="/media/file/"+ident;link.textContent="保存済みファイルを取得";
+      messages.appendChild(link);messages.scrollTop=messages.scrollHeight;
     }catch(error){
       display(kind+"保存できませんでした。権限・動画形式・空き容量・処理上限を確認してください。保存履歴に成否を記録しています。","system");
     }finally{mediaSaving=false;button.disabled=false;button.textContent=old;}
