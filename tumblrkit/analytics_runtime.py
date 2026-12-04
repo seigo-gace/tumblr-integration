@@ -355,7 +355,7 @@ class AnalyticsAdapter:
                           "channel":channel,
                           "linked_post":source_post or ""})
         return {"verified":True,"kind":kind,"total":sum(item["count"] for item in items),
-                "items":items[:100],"basis":"owner_private_event_ledger",
+                "items":items,"basis":"owner_private_event_ledger",
                 "not_measured":["転換率","表示回数","未計測の外部流入"]}
 
     @staticmethod
