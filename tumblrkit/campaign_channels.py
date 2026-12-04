@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS campaign_draw_slots(
 );
 CREATE TABLE IF NOT EXISTS campaign_reblog_terms(
  campaign_id TEXT PRIMARY KEY REFERENCES campaign_channel_terms(campaign_id),
- target_post_id TEXT NOT NULL
+ target_post_id TEXT NOT NULL,
+ follow_policy TEXT NOT NULL DEFAULT 'new' CHECK(follow_policy IN ('new','current'))
 );
 CREATE TABLE IF NOT EXISTS campaign_reblog_evidence(
  campaign_id TEXT NOT NULL REFERENCES campaign_channel_terms(campaign_id),
@@ -273,10 +274,33 @@ def reblog_input(value):
     if not match:raise ValueError("campaign_reblog_input_invalid")
     return match[1]
 
+def migrate_reblog_follow_policy(db):
+    """Preserve historical campaign terms; new reblog campaigns accept current followers."""
+    def exists():
+        return any(row[1]=="follow_policy" for row in db.execute("PRAGMA table_info(campaign_reblog_terms)"))
+    if not exists():
+        with db:
+            if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+            if not exists():
+                db.execute("ALTER TABLE campaign_reblog_terms ADD COLUMN follow_policy TEXT NOT NULL DEFAULT 'new' CHECK(follow_policy IN ('new','current'))")
+
+
 def set_reblog_target(db,campaign,target):
-    db.execute("INSERT INTO campaign_reblog_terms VALUES(?,?) "
+    # The initial rule is frozen when a reblog condition is established.
+    # Resolving a pending target never changes an existing campaign's eligibility.
+    db.execute("INSERT INTO campaign_reblog_terms(campaign_id,target_post_id,follow_policy) VALUES(?,?,'current') "
                "ON CONFLICT(campaign_id) DO UPDATE SET target_post_id=excluded.target_post_id",
                (campaign,reblog_target(target)))
+
+
+def current_follow_allowed(allocation):
+    return bool(allocation.get("reblog_post_id") and allocation.get("tumblr_follow_policy")=="current")
+
+
+def tumblr_condition(allocation, reblog_label="対象投稿のリブログ"):
+    if current_follow_allowed(allocation):
+        return "対象ブログをフォロー済み（未フォローの方はフォロー）＋期間内の"+reblog_label
+    return "期間内の新規フォロー"+("＋"+reblog_label if allocation.get("reblog_post_id") else "")
 
 def terms(db,campaign):
     # Older referral-only connections may not have initialized the contest schema.
@@ -295,7 +319,13 @@ def terms(db,campaign):
         if mode:result["draw_mode"]=mode[0]
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_reblog_terms'").fetchone():
         target=db.execute("SELECT target_post_id FROM campaign_reblog_terms WHERE campaign_id=?",(campaign,)).fetchone()
-        if target:result["reblog_post_id"]=target[0]
+        if target:
+            result["reblog_post_id"]=target[0]
+            if any(col[1]=="follow_policy" for col in db.execute("PRAGMA table_info(campaign_reblog_terms)")):
+                policy=db.execute("SELECT follow_policy FROM campaign_reblog_terms WHERE campaign_id=?",(campaign,)).fetchone()
+                result["tumblr_follow_policy"]=policy[0]
+            else:
+                result["tumblr_follow_policy"]="new"
     return result
 
 def open_window(db,campaign,now):
@@ -410,16 +440,25 @@ def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
         observed=evidence.get("observed_at"); earliest=evidence.get("earliest_follow_at")
         if evidence.get("followed") is not True:
             return {"qualified":False,"reason":"follow_missing"}
-        if type(observed) is not int or type(earliest) is not int or not earliest<=observed<=now<deadline:
+        allocation=terms(db,campaign)
+        target=allocation.get("reblog_post_id")
+        current_follow=current_follow_allowed(allocation)
+        if type(observed) is not int or not starts<=observed<=now<deadline:
             return {"qualified":False,"reason":"follow_time_unknown"}
-        if earliest<starts:
-            return {"qualified":False,"reason":"existing_follower"}
-        target=terms(db,campaign).get("reblog_post_id")
+        if not current_follow:
+            if type(earliest) is not int or not earliest<=observed:
+                return {"qualified":False,"reason":"follow_time_unknown"}
+            if earliest<starts:
+                return {"qualified":False,"reason":"existing_follower"}
+        evidence_at=earliest
         if target:
             rid=evidence.get("reblog_id"); at=evidence.get("reblog_at")
             if (target=="pending" or evidence.get("reblog_target")!=target or not isinstance(rid,str)
                     or not POST_ID.fullmatch(rid) or rid==target or type(at) is not int or not starts<=at<=observed):
                 return {"qualified":False,"reason":"campaign_reblog_not_verified"}
+            # The verified in-window reblog time is the admission evidence
+            # for current-follow campaigns, not a fabricated follow start.
+            if current_follow:evidence_at=at
             db.execute("INSERT INTO campaign_reblog_evidence VALUES(?,?,?,?,?) "
                        "ON CONFLICT(campaign_id,subject) DO UPDATE SET reblog_id=excluded.reblog_id,reblog_at=excluded.reblog_at",
                        (campaign,subject,target,rid,at))
@@ -445,9 +484,9 @@ def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
             blog=normalize_blog(blog)
         db.execute("INSERT INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at,blog_name) VALUES(?,'tumblr',?,?,?,?,?) "
                    "ON CONFLICT(campaign_id,channel,subject) DO UPDATE SET observed_at=excluded.observed_at,evidence_at=excluded.evidence_at,blog_name=COALESCE(excluded.blog_name,blog_name)",
-                   (campaign,subject,applicant,observed,earliest,blog))
+                   (campaign,subject,applicant,observed,evidence_at,blog))
         _entry(db,campaign,applicant,now)
-        return {"qualified":True,"reason":"new_follow_and_reblog_verified" if target else "new_follow_verified"}
+        return {"qualified":True,"reason":"current_follow_and_reblog_verified" if current_follow else ("new_follow_and_reblog_verified" if target else "new_follow_verified")}
 
 def bind_link(db,campaign,link,subject,expires,now):
     # Only a verified participant session may call this after explicit consent.

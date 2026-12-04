@@ -118,6 +118,67 @@ class IntegratedChannelTests(unittest.TestCase):
         with self.assertRaises(ValueError):c.reblog_input("https://example.com/post/456")
         with self.assertRaises(ValueError):self.owner.configure_entry_terms("reblog",deadline=self.deadline,winners=3,claim_seconds=60,gate_topic_id="100",reblog_post_id="124")
 
+    def test_current_follower_reblog_admission_and_legacy_isolation(self):
+        self.owner.create("current","賞品",deadline=self.deadline,winners=3,gate_topic_id="100",
+                          entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,reblog_post_id="123")
+        self.assertEqual(c.terms(self.db,"current")["tumblr_follow_policy"],"current")
+        # The reblog must occur after this campaign was created, not before.
+        self.now+=2
+        evidence={"subject":UUIDS[0],"followed":True,"earliest_follow_at":self.start-100,
+                  "observed_at":self.now,"reblog_target":"123","reblog_id":"456","reblog_at":self.now-1}
+        for change,reason in (
+                ({"followed":False},"follow_missing"),
+                ({"reblog_target":"124"},"campaign_reblog_not_verified"),
+                ({"reblog_at":self.start-1},"campaign_reblog_not_verified"),
+                ({"reblog_id":None},"campaign_reblog_not_verified")):
+            result=c.record_tumblr(self.db,"current",dict(evidence,**change),self.now)
+            self.assertEqual(result,{"qualified":False,"reason":reason})
+        self.assertEqual(self.owner.entries("current"),[])
+        self.assertEqual(c.record_tumblr(self.db,"current",evidence,self.now),
+                         {"qualified":True,"reason":"current_follow_and_reblog_verified"})
+        # Provider's optional follow duration may be missing; a verified current
+        # follow plus an in-window reblog is sufficient, without inventing time.
+        second=dict(evidence,subject=UUIDS[1],earliest_follow_at=None,reblog_id="457")
+        self.assertTrue(c.record_tumblr(self.db,"current",second,self.now)["qualified"])
+        self.assertEqual(len(self.owner.entries("current")),2)
+        self.assertEqual(self.db.execute("SELECT DISTINCT evidence_at FROM campaign_channel_evidence WHERE campaign_id='current'").fetchall(),
+                         [(self.now-1,)])
+        self.assertTrue(c.record_tumblr(self.db,"current",evidence,self.now)["qualified"])
+        self.assertEqual(len(self.owner.entries("current")),2)
+        # A historical reblog campaign keeps its original new-follow rule.
+        self.owner.create("legacy","賞品",deadline=self.deadline,winners=3,gate_topic_id="100",
+                          entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,reblog_post_id="123")
+        self.db.execute("UPDATE campaign_reblog_terms SET follow_policy='new' WHERE campaign_id='legacy'")
+        self.db.commit()
+        self.assertEqual(c.record_tumblr(self.db,"legacy",evidence,self.now)["reason"],"existing_follower")
+        self.assertFalse(c.record_tumblr(self.db,"multi",evidence,self.now)["qualified"])
+
+    def test_reblog_migration_preserves_historical_rows_and_copy_matches_rules(self):
+        from tumblrkit.catalog_operations import perform
+        from tumblrkit.drafts import DraftStore
+        from tumblrkit.campaign_participant import _reblog_field
+        self.owner.create("copy","賞品",deadline=self.deadline,winners=2,gate_topic_id="100",
+                          entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":1,"telegram":1,"both":0},
+                          channel_draw_mode="channel_bonus",reblog_post_id="123")
+        self.assertIn("フォロー済み",_reblog_field(c.terms(self.db,"copy")))
+        result=perform("campaign.02",{"campaign_id":"copy"},drafts=DraftStore(Path(self.tmp.name)/"copy.sqlite"),
+                       campaign_db=self.db,telegram=self.tg)
+        for copy in (result["text"],result["telegram_text"]):
+            self.assertIn("フォロー済み",copy)
+            self.assertIn("リブログ",copy)
+            self.assertIn("片方だけでも応募",copy)
+            self.assertNotIn("新規フォロー",copy)
+        self.assertIn("既存フォロワー",result["text"])
+        self.assertIn("既存グループ会員",result["telegram_text"])
+        # Simulate the old two-column table, with historical rows.
+        self.db.execute("ALTER TABLE campaign_reblog_terms DROP COLUMN follow_policy")
+        c.migrate_reblog_follow_policy(self.db)
+        self.assertEqual(c.terms(self.db,"copy")["tumblr_follow_policy"],"new")
+        self.assertIn("新規フォロー",_reblog_field(c.terms(self.db,"copy")))
+        c.set_reblog_target(self.db,"copy","123")
+        self.assertEqual(c.terms(self.db,"copy")["tumblr_follow_policy"],"new")
+
     def test_complete_channel_draw_and_claim_without_duplicate_or_old_follower(self):
         self.assertFalse(self.tumblr(UUIDS[7],duration=100)["qualified"])
         self.assertFalse(self.tumblr(UUIDS[6],duration=None)["qualified"])

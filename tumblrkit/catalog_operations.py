@@ -178,8 +178,8 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
     if row["entry_mode"]=="channels":
         from tumblrkit.campaign_participant import public_url
         counts=row["channel_counts"]
-        tumblr_condition="Tumblr新規フォロー＋この告知投稿のリブログ" if row.get("reblog_post_id") else "Tumblr新規フォロー"
-        text+="\n応募条件：期間内の"+tumblr_condition+"、Telegram新規参加、または両方。"
+        from tumblrkit.campaign_channels import tumblr_condition
+        text+="\n応募条件：Tumblr "+tumblr_condition(row,"この告知投稿のリブログ")+"、Telegram新規参加、または両方。"
         quantities=row["channel_quantities"]
         labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
         if row.get("channel_draw_mode")=="channel_bonus":
@@ -216,24 +216,27 @@ def _channel_campaign_copy(db,drafts,row,intro,authoring,telegram):
     apply=public_url(db,campaign)
     gate=GateEntry(db,telegram).prepare(campaign,"campaign-entry",local_only=False)["public_url"]
     member=GateEntry(db,telegram).prepare(campaign,"campaign-member",local_only=False)["public_url"]
-    condition="新規フォロー＋この告知投稿のリブログ" if row.get("reblog_post_id") else "新規フォロー"
-    bonus=f"両方の新規応募条件を達成して当選すると、賞品は合計{qty['both']}点！ 重複当選はありません。"
+    from tumblrkit.campaign_channels import current_follow_allowed, tumblr_condition
+    condition=tumblr_condition(row,"この告知投稿のリブログ")
+    existing=("既存フォロワーの方は期間内のリブログでTumblr枠に応募できます。Telegramへの新規参加でダブルチャンス！"
+              if current_follow_allowed(row) else "既存フォロワーの方もTelegramへの新規参加で応募できます。")
+    bonus=f"両方の応募条件を達成して当選すると、賞品は合計{qty['both']}点！ 重複当選はありません。"
     tumblr=(f"🎁 {title}\n\n{intro}\n賞品：{row['prize']}\n"
             f"Tumblr枠：抽選で{counts['tumblr']}名（単独応募当選：{qty['tumblr']}点）\n"
-            f"応募方法：当ブログを{condition}し、本人認証・応募へ。\n{apply}\n"
+            f"応募条件：{condition}。本人認証・応募へ。\n{apply}\n"
             f"──────────\n🎁 ダブルチャンス！\nTelegram新規参加枠も{counts['telegram']}名（単独応募当選：{qty['telegram']}点）。\n{bonus}\n"
-            "既存フォロワーの方もTelegramへの新規参加で応募できます。アカウントをお持ちでない方は登録からご案内します。\n"
+            +existing+"アカウントをお持ちでない方は登録からご案内します。片方だけでも応募できます。\n"
             +("Telegramから応募："+gate if gate else "Telegram応募リンク：未発行")+
             f"\n締切：{when}\n運営")
     target=row.get("reblog_post_id")
     post_url=("https://"+row["owner_blog"]+".tumblr.com/post/"+target) if target and target!="pending" else None
-    tg_condition="新規フォロー＋対象キャンペーン投稿のリブログ" if target else "新規フォロー"
+    tg_condition=tumblr_condition(row,"対象キャンペーン投稿のリブログ")
     tg=(f"🎁 {title}\n\nTumblrでもプレゼントキャンペーンを開催中！\n賞品：{row['prize']}\n"
         f"Tumblr枠：抽選で{counts['tumblr']}名（単独応募当選：{qty['tumblr']}点）。\n"
-        f"応募方法：Tumblrの当ブログを{tg_condition}し、本人認証・応募へ。\n"
+        f"応募条件：Tumblrの{tg_condition}。本人認証・応募へ。\n"
         "アカウントをお持ちでない方も無料登録から応募できます。\n"
         f"──────────\nキャンペーン対象のTelegram新規参加者はダブルチャンス！\n{bonus}\n"
-        "既存グループ会員の方も、Tumblrの新規応募条件を満たせばTumblr枠へ応募できます。\n"
+        "既存グループ会員の方も、Tumblrの応募条件を満たせばTumblr枠へ応募できます。片方だけでも応募できます。\n"
         f"締切：{when}\n運営")
     buttons=[[{"text":"Tumblrから応募する","url":member}]] if member else []
     if not member:tg+="\n応募リンク：GATE未接続のため未発行"

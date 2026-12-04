@@ -163,6 +163,7 @@ class CampaignContest:
         ensure_optional_column(self.db, "campaign_channel_evidence", "blog_name")
         channels.migrate_award_quantities(self.db)
         channels.migrate_reverse_readback(self.db)
+        channels.migrate_reblog_follow_policy(self.db)
 
     @staticmethod
     def _ident(value):
@@ -925,7 +926,9 @@ class CampaignContest:
                 item["channel_counts"]=allocation["counts"]
                 item["channel_quantities"]=allocation["quantities"]
                 item["owner_blog"]=allocation["owner_blog"]
-                if "reblog_post_id" in allocation:item["reblog_post_id"]=allocation["reblog_post_id"]
+                if "reblog_post_id" in allocation:
+                    item["reblog_post_id"]=allocation["reblog_post_id"]
+                    item["tumblr_follow_policy"]=allocation["tumblr_follow_policy"]
                 if "draw_mode" in allocation:item["channel_draw_mode"]=allocation["draw_mode"]
         return result
 

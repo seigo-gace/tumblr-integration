@@ -69,7 +69,9 @@ def _reblog_field(allocation):
     if not target:return ""
     if target=="pending":return "<p>対象投稿の公開準備中です。</p>"
     url="https://"+allocation["owner_blog"]+".tumblr.com/post/"+target
-    return ('<p>新規フォローと<a href="'+_e(url)+'">対象投稿のリブログ</a>の両方が必要です。</p>'
+    condition=('対象ブログをフォロー済みの方はリブログだけで条件達成。未フォローの方は先にフォローしてください。期間内の'
+               if c.current_follow_allowed(allocation) else '新規フォローと')
+    return ('<p>'+condition+'<a href="'+_e(url)+'">対象投稿のリブログ</a>が必要です。</p>'
             '<label>あなたのリブログ投稿URLまたは投稿ID <input name="reblog" maxlength="500"></label>')
 
 def _public_gate(db,campaign):
@@ -155,7 +157,7 @@ def _view(handler,db,link,now,notice=""):
     from datetime import datetime, timezone, timedelta
     page+="<p>応募締切："+datetime.fromtimestamp(deadline-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")+"</p>"
     if notice:page+="<p>"+_e(notice)+"</p>"
-    page+="<p>"+("Tumblrの新規フォロー＋対象投稿のリブログ" if allocation.get("reblog_post_id") else "Tumblrの新規フォロー")+"・Telegram新規参加の条件を満たした応募者が対象です。</p>"
+    page+="<p>Tumblr枠："+_e(c.tumblr_condition(allocation))+"。Telegram枠：新規参加。片方だけでも応募できます。</p>"
     labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
     if allocation.get("draw_mode")=="channel_bonus":
         counts=allocation["counts"];qty=allocation["quantities"]
