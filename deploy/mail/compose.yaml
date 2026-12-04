@@ -1,0 +1,12 @@
+services:
+  mail:
+    build: .
+    image: tgtumbler-send-only-mail:local
+    container_name: tgtumbler-send-only-mail
+    restart: unless-stopped
+    volumes:
+      - queue:/var/spool/postfix
+      - dkim:/var/lib/tgtumbler-mail/dkim
+volumes:
+  queue:
+  dkim:

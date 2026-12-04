@@ -91,6 +91,42 @@ class ContactTests(unittest.TestCase):
             run.side_effect=CalledProcessError(1,args[0])
             with self.assertRaises(OSError):mail.send("fixture@example.com","通知","結果案内","<fixture@hentaigay.org>")
 
+    def test_docker_send_only_uses_fixed_container_and_unprivileged_submitter(self):
+        from unittest.mock import patch
+        from email import message_from_bytes
+        with patch("tumblrkit.campaign_contacts._local_mail_config",return_value="docker_sendmail"),patch("tumblrkit.campaign_contacts.subprocess.run") as run:
+            mail=contacts.SMTPMail({})
+            mail.send("fixture@example.com","通知","結果案内","<fixture@hentaigay.org>")
+            args,kw=run.call_args
+            self.assertEqual(args[0],["/usr/bin/docker","exec","-i","--user","nobody:nogroup","tgtumbler-send-only-mail","/usr/sbin/sendmail","-i","-f","campaign@hentaigay.org","--","fixture@example.com"])
+            self.assertNotIn("shell",kw)
+            self.assertEqual(message_from_bytes(kw["input"])["From"],contacts.SENDER)
+            run.side_effect=OSError("docker absent")
+            with self.assertRaises(OSError):mail.send("fixture@example.com","通知","結果案内","<fixture@hentaigay.org>")
+
+    def test_docker_config_fail_closed_on_unhealthy_or_wrong_service(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from subprocess import CalledProcessError
+        import json,os
+        with tempfile.TemporaryDirectory() as folder:
+            parent=Path(folder)/".config/tgtumbler/tumblr-operation-app"
+            parent.mkdir(parents=True,mode=0o700)
+            config=parent/"mail-runtime.json"
+            config.write_text(json.dumps({"transport":"docker_sendmail","sender":contacts.SENDER}))
+            config.chmod(0o600)
+            env={"HOME":folder}
+            with patch("tumblrkit.campaign_contacts.subprocess.run") as run:
+                for value in ("unhealthy tgtumbler-send-only-mail","healthy wrong-service","starting tgtumbler-send-only-mail"):
+                    run.return_value=SimpleNamespace(stdout=value)
+                    self.assertFalse(contacts.SMTPMail(env).ready())
+                run.return_value=SimpleNamespace(stdout="healthy tgtumbler-send-only-mail")
+                self.assertTrue(contacts.SMTPMail(env).ready())
+                run.side_effect=CalledProcessError(1,["docker"])
+                self.assertFalse(contacts.SMTPMail(env).ready())
+                config.chmod(0o644)
+                self.assertFalse(contacts.SMTPMail(env).ready())
+
     def test_invalid_email_rejected(self):
         for value in ("name\\n@example.com","name@","a..b@example.com","a@example..com"):
             with self.assertRaises(ValueError):contacts.normalize_email(value)
