@@ -29,6 +29,21 @@ class BudgetTests(unittest.TestCase):
         self.clock[0] += 61
         self.budget().reserve()
 
+    def test_only_local_gap_exposes_short_retry_delay(self):
+        from tumblrkit.api_safety import TumblrBudgetCooldown
+        self.budget().reserve(1)
+        with self.assertRaises(TumblrBudgetCooldown) as e:
+            self.budget().reserve(1)
+        self.assertEqual(e.exception.retry_after_seconds,60)
+        self.clock[0]+=19
+        with self.assertRaises(TumblrBudgetCooldown) as e:
+            self.budget().reserve(1)
+        self.assertEqual(e.exception.retry_after_seconds,41)
+        self.budget().pause_after_limit()
+        with self.assertRaisesRegex(ValueError,"tumblr_budget_cooldown") as e:
+            self.budget().reserve(1)
+        self.assertNotIsInstance(e.exception,TumblrBudgetCooldown)
+
     def test_hourly_limit_fails_closed(self):
         for n in range(6):
             self.clock[0] += 61

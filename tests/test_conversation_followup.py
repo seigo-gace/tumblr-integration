@@ -305,11 +305,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(process.argv[1], "utf8");
-const start = source.indexOf("  function showAssist(");
+const start = source.indexOf("  let patrolTimer=");
 const end = source.indexOf("  // Real app-owned drafts", start);
 assert.ok(start >= 0 && end > start, "production send block missing");
 function harness() {
   const calls = [], notices = [], replies = [];
+  const timers=new Map();let timerID=0;
   const nodes = new Map();
   function node(id) {
     if (!nodes.has(id)) nodes.set(id, {
@@ -338,6 +339,8 @@ function harness() {
   }
   const context = vm.createContext({
     document: {getElementById: node, createElement: element},
+    setTimeout(fn,ms){assert.ok(ms>=1100&&ms<=60100);timers.set(++timerID,fn);return timerID;},
+    clearTimeout(id){timers.delete(id);},
     messages,
     form: node("form"), confirm: node("confirm"), assist: node("assist"),
     connection: node("connection"), instruction: node("instruction"),
@@ -376,7 +379,12 @@ function harness() {
   const waiting = id => ({state: "input_required", request_id: id,
                           text: "本文を書いてください", recovery: true});
   const done = {state: "completed", text: "完了", executed: false};
-  return {calls, notices, replies, node, context, click, send, waiting, done, rendered};
+  async function fireTimers(){
+    const callbacks=[...timers.values()];timers.clear();
+    for(const callback of callbacks)callback();
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  return {calls, notices, replies, node, context, click, send, waiting, done, rendered,timers,fireTimers};
 }
 (async () => {
   {
@@ -447,6 +455,36 @@ function harness() {
     await h.send("登録タグを巡回して",{...h.waiting("blocked"),continue_patrol:false});
     assert.equal(h.calls.length,1);
     assert.equal(h.node("confirm").hidden,true);
+  }
+  {
+    const h=harness();
+    await h.send("登録タグを巡回して",{...h.waiting("paced"),patrol_resume_after_seconds:59});
+    assert.equal(h.calls.length,1);
+    assert.equal(h.timers.size,1);
+    h.replies.push({state:"confirmation_required",request_id:"follow-paced",recovery:true,text:"確認"});
+    await h.fireTimers();
+    assert.equal(h.calls.length,2);
+    assert.deepEqual(h.calls[1],{message:"続ける",request_id:"paced"});
+    h.replies.push({state:"confirmation_required",request_id:"follow-paced",recovery:true,retry_after_seconds:58,text:"待機"});
+    await h.click("confirm");
+    assert.equal(h.node("confirm").disabled,true);
+    await h.click("confirm");
+    assert.equal(h.calls.length,3);
+    await h.fireTimers();
+    assert.equal(h.calls.length,3);
+    assert.equal(h.node("confirm").disabled,false);
+    h.replies.push(h.done);
+    await h.click("confirm");
+    assert.deepEqual(h.calls[3],{confirm:true,request_id:"follow-paced"});
+  }
+  {
+    const h=harness();
+    await h.send("登録タグを巡回して",{...h.waiting("paced"),patrol_resume_after_seconds:59});
+    h.replies.push({state:"aborted",text:"中断"});
+    await h.click("abort");
+    assert.equal(h.timers.size,0);
+    await h.fireTimers();
+    assert.equal(h.calls.length,2);
   }
   for (const id of ["confirm", "abort", "draft"]) {
     const h = harness();

@@ -1525,10 +1525,25 @@
   function renderPlan(){
     // 79操作は会話が選ぶ。目的ボタン、プレビュー、確認、結果表示は別の箇所に残す。
   }
+  let patrolTimer=null, followWaitTimer=null;
+  function cancelPatrolTimer(){
+    if(patrolTimer!==null){clearTimeout(patrolTimer);patrolTimer=null;}
+  }
   function showAssist(turn){
     const open=Boolean(turn&&turn.recovery);
     assist.hidden=!open;
     confirm.hidden=!(turn&&turn.state==="confirmation_required"&&turn.request_id);
+    if(followWaitTimer!==null){clearTimeout(followWaitTimer);followWaitTimer=null;}
+    confirm.disabled=false;
+    const seconds=turn?.retry_after_seconds;
+    if(!confirm.hidden&&Number.isInteger(seconds)&&seconds>=1&&seconds<=60){
+      const id=turn.request_id;
+      confirm.disabled=true;
+      followWaitTimer=setTimeout(()=>{
+        followWaitTimer=null;
+        if(pending===id&&pendingState==="confirmation_required")confirm.disabled=false;
+      },seconds*1000+100);
+    }
   }
   // Bounded, task-specific predictions from the existing 79-operation vocabulary.
   // Link clicks enter the same conversation parser; no speculative AI request or mutation.
@@ -1640,6 +1655,7 @@
   }
   async function post(payload, fromForm=false){
     if(assistantBusy||(sending&&!fromForm))return;
+    cancelPatrolTimer();
     assistantBusy=true;
     document.getElementById("operation-status").textContent="AI応答を処理中";
     let sent=JSON.parse(JSON.stringify(payload));
@@ -1665,6 +1681,17 @@
         showAssist({state:pendingState,request_id:pending,recovery:true});
       }else{
         apply(turn);
+      }
+      const delay=turn.patrol_resume_after_seconds;
+      if(turn.state==="input_required"&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(delay)&&delay>=1&&delay<=60){
+        const id=turn.request_id;
+        document.getElementById("operation-status").textContent="巡回再開まで："+delay+"秒";
+        patrolTimer=setTimeout(()=>{
+          patrolTimer=null;
+          if(pending===id&&pendingState==="input_required"&&!assistantBusy&&!sending)
+            post({message:"続ける",request_id:id});
+        },delay*1000+100);
+        break;
       }
       if(turn.continue_patrol!==true||turn.state!=="input_required"||
          typeof turn.request_id!=="string"||!turn.request_id||continued.has(turn.request_id))break;
@@ -1723,7 +1750,7 @@
     post(payload);
   });
   confirm.addEventListener("click",function(){
-    if(!pending||pendingState!=="confirmation_required"||assistantBusy||sending)return;
+    if(!pending||pendingState!=="confirmation_required"||confirm.disabled||assistantBusy||sending)return;
     post({confirm:true,request_id:pending});
   });
   // Real app-owned drafts: server-side SQLite, not browser storage or AI.

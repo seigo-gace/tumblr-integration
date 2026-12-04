@@ -482,6 +482,35 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(done["state"],"completed")
         self.assertEqual(calls,[("tumblr.discover","refresh:tag:a"),("engagement.follow","first"),("engagement.follow","second")])
 
+    def test_registered_patrol_paces_and_preserves_exact_follow_confirmation(self):
+        from tumblrkit.api_safety import TumblrBudgetCooldown
+        probe=Probe()
+        probe.preview=lambda action,target:{"blog":target,"title":target,"url":"https://"+target+".tumblr.com"}
+        calls=[]
+        def scan(action,target,payload):
+            calls.append((action,target))
+            if calls==[("tumblr.discover","refresh:tag:a"),("tumblr.discover","refresh:tag:b")]:
+                raise TumblrBudgetCooldown(59)
+            if action=="engagement.follow" and calls.count((action,target))==1:
+                raise TumblrBudgetCooldown(58)
+            return {"verified":True,"rows":[],"page_blogs":["demo"]}
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["a","b"]})
+        first=assistant.turn("登録タグを巡回してフォローして",session_id="owner")
+        self.assertEqual(first["state"],"input_required")
+        self.assertEqual(first["patrol_resume_after_seconds"],59)
+        self.assertEqual(first["error_code"],"tumblr_budget_cooldown")
+        second=assistant.turn("続ける",request_id=first["request_id"],session_id="owner")
+        self.assertEqual(second["state"],"confirmation_required")
+        self.assertIn("取得確認 2件、失敗 0件、未巡回 0件",second["text"])
+        blocked=assistant.turn(confirm=True,request_id=second["request_id"],session_id="owner")
+        self.assertEqual(blocked["state"],"confirmation_required")
+        self.assertEqual(blocked["request_id"],second["request_id"])
+        self.assertEqual(blocked["retry_after_seconds"],58)
+        done=assistant.turn(confirm=True,request_id=blocked["request_id"],session_id="owner")
+        self.assertEqual(done["state"],"completed")
+
     def test_registered_patrol_budget_preflight_preserves_unprocessed_tag(self):
         probe=Probe()
         def scan(action,target,payload):

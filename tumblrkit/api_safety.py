@@ -10,6 +10,13 @@ import stat
 import sqlite3
 import time
 
+class TumblrBudgetCooldown(ValueError):
+    """Only a local preflight gap; no request has been issued."""
+    def __init__(self, seconds):
+        super().__init__("tumblr_budget_cooldown")
+        self.retry_after_seconds=seconds
+
+
 class TumblrReadBudget:
     # One intentional read fetches owner identity plus posts (2 API calls).
     MAX_HOURLY_CALLS = 12
@@ -59,7 +66,12 @@ class TumblrReadBudget:
                            "(id INTEGER PRIMARY KEY CHECK(id=1), last_attempt INTEGER NOT NULL, "
                            "blocked_until INTEGER NOT NULL)")
                 last = db.execute("SELECT last_attempt,blocked_until FROM tumblr_api_read_control WHERE id=1").fetchone()
-                if last and (now < last[1] or now-last[0] < self.MIN_OPERATION_GAP):
+                if last and now < last[1]:
+                    raise ValueError("tumblr_budget_cooldown")
+                if last and now-last[0] < self.MIN_OPERATION_GAP:
+                    delay=last[0]+self.MIN_OPERATION_GAP-now
+                    if 1<=delay<=self.MIN_OPERATION_GAP:
+                        raise TumblrBudgetCooldown(delay)
                     raise ValueError("tumblr_budget_cooldown")
                 for period,bucket,max_calls in (("hour",hour,self.MAX_HOURLY_CALLS),
                                                 ("day",day,self.MAX_DAILY_CALLS)):
