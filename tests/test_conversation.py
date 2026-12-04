@@ -457,6 +457,7 @@ class ConversationTests(unittest.TestCase):
 
     def test_registered_patrol_existing_observation_and_failed_follow_keeps_queue(self):
         probe=Probe()
+        probe.preview=lambda action,target:{"blog":target,"title":target,"url":"https://"+target+".tumblr.com"}
         calls=[]
         def scan(action,target,payload):
             calls.append((action,target))

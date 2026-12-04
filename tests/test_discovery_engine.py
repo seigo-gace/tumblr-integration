@@ -45,6 +45,20 @@ class DiscoveryEngineTests(unittest.TestCase):
         stub=FakePages(pages)
         return TumblrReadAdapter("owner",self.token,transport=stub),stub
 
+    def test_repeated_verified_tag_page_remains_follow_candidate(self):
+        post={"blog_name":"candidate","id_string":"123","post_url":"https://candidate.tumblr.com/post/123",
+              "timestamp":1700000000,"type":"text","tags":["fixture"],"summary":"Fixture"}
+        own={"blog_name":"owner","id_string":"456","post_url":"https://owner.tumblr.com/post/456",
+             "timestamp":1699999999,"type":"text","tags":["fixture"],"summary":"Owner"}
+        adapter,transport=self.scanner([envelope([post,own]),envelope([post,own])])
+        first=adapter.perform("tumblr.discover","refresh:tag:fixture",{})
+        second=adapter.perform("tumblr.discover","refresh:tag:fixture",{})
+        self.assertEqual(first["new_count"],2)
+        self.assertEqual(second["new_count"],0)
+        self.assertEqual(second["fresh_blogs"],[])
+        self.assertEqual(second["page_blogs"],["candidate"])
+        self.assertEqual(len(transport.calls),2)
+
     def test_more_than_hundred_saved_posts_are_all_reachable_without_provider(self):
         store=DiscoveryStore(self.root/"discovery.sqlite3")
         posts=[{
