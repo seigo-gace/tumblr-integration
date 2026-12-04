@@ -430,7 +430,6 @@ class EmailResultNotice:
                 self.db.execute("INSERT INTO campaign_mail_receipts VALUES(?,?,?,NULL)",(event,self.digest,message_id))
         if existing is not None:return {"message_ref":self.lookup(event)}
         self.mail.send(self.address,"プレゼントキャンペーン抽選結果のお知らせ",neutral_message(self.db,campaign),message_id)
-        import time
         with self.db:self.db.execute("UPDATE campaign_mail_receipts SET accepted_at=? WHERE event_id=? AND address_digest=?",(int(time.time()),event,self.digest))
         return {"message_ref":message_id}
     def lookup(self,event):
