@@ -16,7 +16,7 @@ from tumblrkit.analytics_runtime import AnalyticsAdapter
 import csv
 
 def main():
-    faulthandler.dump_traceback_later(45, repeat=True)
+    faulthandler.dump_traceback_later(90, exit=True)
     print("CHROMIUM_ADMIN_START", flush=True)
     with tempfile.TemporaryDirectory() as work:
         root=Path(work)
@@ -95,6 +95,7 @@ def main():
                     print("CHROMIUM_ADMIN_RELOAD_START",flush=True)
                     page.reload()
                     expect(page.locator("#chat-form")).to_be_visible()
+                    faulthandler.cancel_dump_traceback_later()
                     print("CHROMIUM_COMPLETE_DRAFT_RESULT=PASS",flush=True)
                     with page.expect_response(lambda res: "/library?" in res.url) as lib:
                         page.locator("#show-library").click()
