@@ -68,6 +68,8 @@ class AccountLibraryAnalyticsAcceptance(unittest.TestCase):
             self.assertEqual(failed["state"],"failed")
             for action in ("analytics.01","analytics.02","analytics.03"):
                 result=execute(self,server,action)
+                self.assertEqual(result["next_action_id"],action)
+                self.assertEqual(result["next_context"],{"period":{"analytics.01":"today","analytics.02":"week","analytics.03":"month"}[action]})
                 self.assertTrue(result["view"]["rows"])
                 self.assertEqual(result["view"]["rows"][0]["value"],"1")
             compare=execute(self,server,"analytics.04",period="week")
