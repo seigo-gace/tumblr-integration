@@ -367,7 +367,12 @@ def main():
                         expect(clip).to_have_attribute("src","/participate/animation/"+expected_clip+".mp4")
                         expect(clip).to_have_attribute("autoplay","")
                         expect(clip).to_have_attribute("playsinline","")
-                        mobile_page.wait_for_function("document.querySelector('video').readyState >= 2 && document.querySelector('video').currentTime > 0",timeout=10000)
+                        # Keep the production CSP; inspect native media state via the test driver.
+                        deadline=time.monotonic()+10
+                        while not clip.evaluate("(v) => v.readyState >= 2 && v.currentTime > 0"):
+                            if time.monotonic()>=deadline:
+                                raise AssertionError(clip.evaluate("(v) => ({ready:v.readyState,time:v.currentTime,error:v.error?.code,paused:v.paused})"))
+                            time.sleep(0.1)
                         assert abs(clip.evaluate("(v) => v.duration")-5)<0.1
                         assert clip.bounding_box()["width"]<=320
                         if user in winners:
