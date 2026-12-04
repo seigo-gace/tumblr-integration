@@ -126,7 +126,7 @@ LABELS = (
     ("登録解除", "mode"), ("添付ID", "attachment_ids"),
     ("動画ジョブ", "media_job_ids"), ("適用タグ", "apply"),
 )
-_NAMES = tuple(sorted(((item.name, item.action_id) for item in CATALOG), key=lambda item: len(item[0]), reverse=True))
+_NAMES = tuple(sorted([(item.name,item.action_id) for item in CATALOG]+[("結果確認の案内を送る","campaign.08"),("期限切れを処理する","campaign.10")], key=lambda item: len(item[0]), reverse=True))
 
 
 def blank_dialog():
@@ -207,7 +207,7 @@ def _required(action,fields=None):
     multi=action in ("campaign.01","campaign.03") and fields.get("entry_mode") in ("channels","Tumblr・Telegramの条件別")
     return tuple(field for field in _wanted(action)
                  if not (action=="campaign.08" and field=="event_id")
-                 and field not in ("entry_mode","channel_quantities","reblog_post_id","channel_draw_mode","campaign_title")
+                 and field not in ("entry_mode","channel_quantities","reblog_post_id","channel_draw_mode","campaign_title","result_mode")
                  and not (field=="channel_counts" and not multi)
                  and not (field=="winners" and multi))
 

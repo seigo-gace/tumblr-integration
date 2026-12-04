@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from tumblrkit.action_catalog import BRIDGE_ROUTES, BY_ID, CATALOG
 from tumblrkit.assistant import Assistant, ScriptedProvider
 from tumblrkit.bridge import CONFIRM, Bridge
-from tumblrkit.conversation import FIELDS, LOCAL_CONFIRM, blank_dialog, find_actions
+from tumblrkit.conversation import FIELDS, LOCAL_CONFIRM, blank_dialog, find_actions, _required, extract
 from tumblrkit.conversation_ops import HANDLERS, perform
 from tumblrkit.drafts import DraftStore
 from tumblrkit.discovery_store import DiscoveryStore
@@ -34,6 +34,7 @@ SAMPLES = {
     "reblog_post_id": "リブログ対象投稿ID: なし",
     "channel_draw_mode": "抽選方式: なし",
     "campaign_title": "企画名: なし",
+    "result_mode": "結果発表方式: なし",
     "event_id": "通知ID: event-1",
     "referrer_id": "紹介者: user-1",
     "source_post_id": "投稿ID: post-1",
@@ -78,6 +79,13 @@ class Probe:
 
 
 class ConversationTests(unittest.TestCase):
+    def test_campaign_result_mode_is_optional_and_new_labels_resolve(self):
+        self.assertNotIn("result_mode",_required("campaign.01"))
+        self.assertNotIn("result_mode",_required("campaign.03"))
+        self.assertEqual(extract("結果発表方式: 本人確認"),{"result_mode":"本人確認"})
+        self.assertEqual(find_actions("結果確認の案内を送る"),["campaign.08"])
+        self.assertEqual(find_actions("期限切れを処理する"),["campaign.10"])
+
     def test_discovery_checkpoint_uses_canonical_saved_source_without_provider(self):
         with tempfile.TemporaryDirectory() as directory:
             store = DiscoveryStore(Path(directory) / "discovery.sqlite3")
