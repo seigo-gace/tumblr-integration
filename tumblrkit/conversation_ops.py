@@ -265,6 +265,14 @@ def _discovery_membership(services, payload):
     mode=payload["mode"]
     if mode not in ("登録","登録する","解除","解除する"):
         raise ValueError("discovery_mode_invalid")
+    target=payload["target"]
+    if isinstance(target,str) and target.startswith(("#","tag:")):
+        # Tag registration is not a blog exclusion. Preserve existing blog behavior.
+        parts=[part.strip() for part in re.split(r"[,、\n]",target) if part.strip()]
+        tags=[part[4:].strip() if part.startswith("tag:") else part[1:].strip() if part.startswith("#") else part for part in parts]
+        registered=store.set_registered_tags(tags,mode in ("登録","登録する"))
+        return _done("巡回タグの登録を更新しました。現在 "+str(len(registered))+"件。Tumblr側の登録は変更していません。",
+                     tags=registered)
     if mode in ("解除","解除する"):
         result = store.include_blog(payload["target"])
         return _done("対象の登録を解除しました。再取得するまで古い投稿は戻しません。", **result)

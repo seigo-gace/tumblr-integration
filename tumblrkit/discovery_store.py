@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS discovery_sources(
   updated_at INTEGER NOT NULL DEFAULT 0,
   last_delta_json TEXT
 );
+CREATE TABLE IF NOT EXISTS discovery_tag_registration(
+  tag TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+  updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS discovery_blogs(
   name TEXT PRIMARY KEY,
   url TEXT NOT NULL,
@@ -107,16 +112,44 @@ class DiscoveryStore:
         if limit is not None and (type(limit) is not int or not 1 <= limit <= 20):
             raise ValueError("discovery_limit_invalid")
         with closing(self._open()) as db:
-            sql = ("SELECT source_key FROM discovery_sources WHERE source_key LIKE 'tag:%' "
-                   "ORDER BY updated_at DESC,source_key ASC")
-            rows = db.execute(sql if limit is None else sql+" LIMIT ?",
+            # Legacy saved tags remain included unless the owner explicitly removes them.
+            # An explicit registration is independent of successful provider retrieval.
+            sql = ("SELECT tag,updated_at FROM discovery_tag_registration WHERE enabled=1 "
+                   "UNION ALL SELECT substr(source_key,5),updated_at FROM discovery_sources "
+                   "WHERE source_key LIKE 'tag:%' AND substr(source_key,5) NOT IN "
+                   "(SELECT tag FROM discovery_tag_registration) ORDER BY updated_at DESC,tag ASC")
+            rows = db.execute("SELECT tag FROM ("+sql+")"+("" if limit is None else " LIMIT ?"),
                               () if limit is None else (limit,)).fetchall()
         tags = []
-        for (key,) in rows:
-            name = key[4:]
+        for (name,) in rows:
             if name and len(name) <= 64 and name not in tags:
                 tags.append(name)
         return tags
+
+    def set_registered_tags(self, tags, enabled):
+        from tumblrkit.discovery import DiscoveryEngine
+        if not isinstance(tags,list) or not tags or type(enabled) is not bool:
+            raise ValueError("discovery_tag_invalid")
+        clean=[]
+        for raw in tags:
+            if not isinstance(raw,str):
+                raise ValueError("discovery_tag_invalid")
+            mode,tag=DiscoveryEngine.source_spec("tag:"+raw)
+            if mode!="tag":
+                raise ValueError("discovery_tag_invalid")
+            if tag not in clean:
+                clean.append(tag)
+        with closing(self._open()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.executemany("INSERT INTO discovery_tag_registration(tag,enabled,updated_at) VALUES(?,?,?) "
+                               "ON CONFLICT(tag) DO UPDATE SET enabled=excluded.enabled,updated_at=excluded.updated_at",
+                               [(tag,int(enabled),int(self.clock())) for tag in clean])
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+        return self.registered_tags()
 
     def saved_checkpoint(self, source):
         """Return the actual saved checkpoint, or None if no scan was recorded."""

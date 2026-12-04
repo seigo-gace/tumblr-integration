@@ -307,7 +307,13 @@ class DiscoveryEngine:
                                   for p in unique.values()],list(unique.values()),
                                  next_cursor,complete=complete,
                                  watermark=str(max(timestamps)) if timestamps else checkpoint["watermark"])
-        return self._result(source,mode,self.store.checkpoint(source))
+        result=self._result(source,mode,self.store.checkpoint(source))
+        if mode in ("tag","related"):
+            # Every visible blog on this verified provider page, including
+            # previously saved posts. Distinguish observed from newly saved.
+            result["page_blogs"]=list(dict.fromkeys(
+                p["blog"] for p in unique.values() if p["blog"]!=self.blog))
+        return result
 
     def _result(self,source,mode,checkpoint,from_cache=False,offset=0):
         if mode in ("following","followers"):
