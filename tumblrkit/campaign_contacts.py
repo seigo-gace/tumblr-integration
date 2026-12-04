@@ -60,6 +60,24 @@ def _local_mail_config(env):
         if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600 or not 1<=info.st_size<=1024 or parent.st_uid!=os.getuid() or parent.st_mode&0o077:
             raise ValueError("campaign_mail_config_unsafe")
         data=json.loads(stream.read(1025))
+    if isinstance(data,dict) and data.get("transport")=="smtp_ssl":
+        # Explicit private opt-in only. Use the already implemented authenticated
+        # SMTP submission path; fixed official endpoints, no arbitrary hosts.
+        hosts={"mailjet":"in-v3.mailjet.com","brevo":"smtp-relay.brevo.com"}
+        if set(data)!={"transport","sender","provider","username","password","privacy_url"} or data.get("sender")!=SENDER:
+            raise ValueError("campaign_mail_config_invalid")
+        provider=data.get("provider");user=data.get("username");password=data.get("password");privacy=data.get("privacy_url")
+        if (not isinstance(provider,str) or provider not in hosts
+                or not isinstance(user,str) or not 1<=len(user)<=256 or any(ch.isspace() or ord(ch)<33 or ord(ch)>126 for ch in user)
+                or not isinstance(password,str) or not 1<=len(password)<=512 or any(ch.isspace() or ord(ch)<33 or ord(ch)>126 for ch in password)
+                or not isinstance(privacy,str) or not 1<=len(privacy)<=256):
+            raise ValueError("campaign_mail_config_invalid")
+        from urllib.parse import urlsplit
+        parsed=urlsplit(privacy)
+        if (parsed.scheme!="https" or parsed.netloc not in ("hentaigay.org","tumblr.hentaigay.org") or not parsed.path.startswith("/") or parsed.path=="/"
+                or parsed.query or parsed.fragment or any(ch.isspace() or ord(ch)<32 for ch in privacy)):
+            raise ValueError("campaign_mail_privacy_url_invalid")
+        return {"host":hosts[provider],"user":user,"password":password,"privacy_url":privacy}
     if data=={"transport":"docker_sendmail","sender":SENDER}:
         # Existing Gserver account already owns Docker access. No Docker socket
         # is mounted into the mail service; no new host privilege is granted.
@@ -101,8 +119,11 @@ class SMTPMail:
         msg=EmailMessage()
         msg["From"]=SENDER;msg["To"]=normalize_email(address)
         msg["Subject"]=subject;msg["Message-ID"]=message_id
+        relay=local if isinstance(local,dict) else None
+        if relay:
+            text=text+"\n\nプライバシーポリシー："+relay["privacy_url"]
         msg.set_content(text)
-        if local:
+        if local and not relay:
             # Fixed binary and envelope sender; no shell, no user-controlled args.
             # Return code 0 means local queue acceptance, not remote delivery.
             command=["/usr/sbin/sendmail","-i","-f",SENDER,"--",normalize_email(address)]
@@ -113,7 +134,7 @@ class SMTPMail:
                                stderr=subprocess.DEVNULL,timeout=15,check=True)
             except (OSError,subprocess.SubprocessError):raise OSError("campaign_mail_not_accepted") from None
             return
-        host,user,password=self._settings()
+        host,user,password=(relay["host"],relay["user"],relay["password"]) if relay else self._settings()
         with smtplib.SMTP_SSL(host,465,timeout=10,context=ssl.create_default_context()) as smtp:
             smtp.login(user,password)
             if smtp.send_message(msg):raise OSError("campaign_mail_not_accepted")
