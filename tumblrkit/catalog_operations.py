@@ -31,6 +31,9 @@ def perform(action, payload, *, drafts, discovery=None, engagement=None,
     if not isinstance(action, str) or not isinstance(payload, dict):
         raise ValueError("catalog_operation_invalid")
     keys = set(payload)
+    if action.startswith("referral."):
+        from tumblrkit.referral_runtime import require_campaign_referral
+        require_campaign_referral(campaign_db,payload.get("campaign_id"))
     if action == "publisher.01" and keys == {"text"}:
         saved = drafts.save(payload["text"])
         drafts.set_meta(saved["id"], saved["text"], {"catalog": "publisher.01"})
@@ -175,6 +178,8 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
             f"受取期限: {row['claim_seconds']}秒\n"
             "この文面は保存済みの企画条件から作成した下書きです。"
             "公開と当選通知は別の操作です。")
+    if row.get("result_mode")=="self_check":
+        text+="\n抽選結果は本人が確認。抽選後"+str(row["claim_seconds"])+"秒以内に受取手続きを完了しない場合は失効し、繰り上げはありません。"
     if row["entry_mode"]=="channels":
         from tumblrkit.campaign_participant import public_url
         counts=row["channel_counts"]
@@ -238,6 +243,10 @@ def _channel_campaign_copy(db,drafts,row,intro,authoring,telegram):
         f"──────────\nキャンペーン対象のTelegram新規参加者はダブルチャンス！\n{bonus}\n"
         "既存グループ会員の方も、Tumblrの応募条件を満たせばTumblr枠へ応募できます。片方だけでも応募できます。\n"
         f"締切：{when}\n運営")
+    if row.get("result_mode")=="self_check":
+        rule="\n抽選結果は本人が確認。抽選後"+str(row["claim_seconds"])+"秒以内に受取手続きを完了しない場合は失効し、繰り上げはありません。"
+        tumblr=tumblr.removesuffix("\n運営")+rule+"\n運営"
+        tg=tg.removesuffix("\n運営")+rule+"\n運営"
     buttons=[[{"text":"Tumblrから応募する","url":member}]] if member else []
     if not member:tg+="\n応募リンク：GATE未接続のため未発行"
     if post_url:buttons.append([{"text":"キャンペーン投稿を開く","url":post_url}])
@@ -307,17 +316,10 @@ def _share_send(db, telegram, payload):
 def _configure_referral(db, campaign_id, name):
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 150:
         raise ValueError("referral_campaign_invalid")
-    try:
-        create_campaign(db, campaign_id, name.strip(), {})
-    except sqlite3.IntegrityError:
-        row = db.execute("SELECT name,active FROM campaigns WHERE id=?",
-                         (campaign_id,)).fetchone()
-        if row is None:
-            raise
-        return {"verified": True, "campaign_id": campaign_id, "name": row[0],
-                "state": "already_configured", "active": bool(row[1])}
-    return {"verified": True, "campaign_id": campaign_id, "name": name.strip(),
-            "state": "configured", "active": True}
+    from tumblrkit.referral_runtime import require_campaign_referral
+    row=require_campaign_referral(db,campaign_id)
+    # Compatibility ID: resolve existing contest, never create/rename a separate program.
+    return {"verified":True,**row,"state":"already_configured"}
 
 
 def _inflow(analytics, kind):

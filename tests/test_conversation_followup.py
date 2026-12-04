@@ -385,6 +385,8 @@ function harness() {
     assert.equal(h.calls.length,1,"suggestions must not dispatch");
     const nav=h.rendered.find(x=>x.className==="next-actions");
     assert.ok(nav);
+    const referral=nav.children.find(x=>x.textContent==="企画の紹介リンクを発行");
+    assert.ok(referral,"campaign result must expose the bound referral action");
     const next=nav.children.find(x=>x.textContent==="企画結果を見る");
     assert.ok(next);
     h.replies.push(h.done);

@@ -313,6 +313,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _read_body(self, max_bytes=4096):
         length = int(self.headers.get("Content-Length", "0") or "0")
         if length < 0 or length > max_bytes:
+            self.close_connection = True
             raise ValueError("body")
         return self.rfile.read(length)
 
@@ -935,6 +936,8 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ValueError("referral_request_invalid")
                 with closing(campaign_connect(str(self.server.draft_store.path))) as db:
                     gate=GateEligibility(db,self.server.assistant.bridge.adapters.get("telegram"))
+                    from tumblrkit.referral_runtime import require_campaign_referral
+                    require_campaign_referral(db,data.get("campaign_id"))
                     owner=ReferralManager(db,gate=gate)
                     if data.get("action")=="issue" and set(data)=={"action","campaign_id","referrer_id"}:
                         response=owner.issue(data["campaign_id"],data["referrer_id"])
@@ -985,12 +988,12 @@ class _Handler(BaseHTTPRequestHandler):
                     if action in ("create","configure") and "channel_counts" in data and "winners" not in data:
                         data["winners"]=sum(channels.counts(data["channel_counts"]))
                     create_fields={"action","campaign_id","prize","deadline","winners","claim_seconds"}
-                    if action=="create" and create_fields<=set(data)<=create_fields|{"gate_topic_id","entry_mode","channel_counts","channel_quantities","reblog_post_id","channel_draw_mode","campaign_title"}:
+                    if action=="create" and create_fields<=set(data)<=create_fields|{"gate_topic_id","entry_mode","channel_counts","channel_quantities","reblog_post_id","channel_draw_mode","campaign_title","result_mode"}:
                         response=owner.create(data["campaign_id"],data["prize"],
                                               deadline=data["deadline"],winners=data["winners"],
                                               claim_seconds=data["claim_seconds"],
                                               gate_topic_id=data.get("gate_topic_id"),entry_mode=data.get("entry_mode","member"),
-                                              channel_counts=data.get("channel_counts"),channel_quantities=data.get("channel_quantities"),reblog_post_id=data.get("reblog_post_id"),channel_draw_mode=data.get("channel_draw_mode"),campaign_title=data.get("campaign_title"),
+                                              channel_counts=data.get("channel_counts"),channel_quantities=data.get("channel_quantities"),reblog_post_id=data.get("reblog_post_id"),channel_draw_mode=data.get("channel_draw_mode"),campaign_title=data.get("campaign_title"),result_mode=data.get("result_mode"),
                                               owner_blog=getattr(self.server.assistant.bridge.adapters.get("tumblr"),"blog",None))
                     elif action=="enter" and set(data)=={"action","campaign_id","applicant_id"}:
                         response={"state":owner.enter(data["campaign_id"],data["applicant_id"])}
@@ -999,12 +1002,12 @@ class _Handler(BaseHTTPRequestHandler):
                         response={"campaign_id":result.campaign_id,"commitment":result.commitment,
                                   "winners":list(result.winners),"participants":result.participants,
                                   "winner_count":result.winner_count}
-                    elif action=="configure" and {"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id"}<=set(data)<={"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id","entry_mode","channel_counts","channel_quantities","reblog_post_id","channel_draw_mode","campaign_title"}:
+                    elif action=="configure" and {"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id"}<=set(data)<={"action","campaign_id","deadline","winners","claim_seconds","gate_topic_id","entry_mode","channel_counts","channel_quantities","reblog_post_id","channel_draw_mode","campaign_title","result_mode"}:
                         response=owner.configure_entry_terms(
                             data["campaign_id"],deadline=data["deadline"],
                             winners=data["winners"],claim_seconds=data["claim_seconds"],
                             gate_topic_id=data["gate_topic_id"],entry_mode=data.get("entry_mode"),
-                            channel_counts=data.get("channel_counts"),channel_quantities=data.get("channel_quantities"),reblog_post_id=data.get("reblog_post_id"),channel_draw_mode=data.get("channel_draw_mode"),campaign_title=data.get("campaign_title"))
+                            channel_counts=data.get("channel_counts"),channel_quantities=data.get("channel_quantities"),reblog_post_id=data.get("reblog_post_id"),channel_draw_mode=data.get("channel_draw_mode"),campaign_title=data.get("campaign_title"),result_mode=data.get("result_mode"))
                     elif action=="reschedule" and set(data)=={"action","campaign_id","deadline"}:
                         response=owner.change_deadline(data["campaign_id"],data["deadline"])
                     elif action=="entries" and set(data)=={"action","campaign_id"}:
@@ -1366,7 +1369,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(403, "origin rejected\n", "text/plain; charset=utf-8")
                 return
             try:
-                data = json.loads(self._read_body().decode("utf-8"))
+                data = json.loads(self._read_body(16384).decode("utf-8"))
                 if not isinstance(data, dict) or set(data) != {"text"}:
                     raise ValueError("payload")
                 record = self.server.draft_store.save(data["text"])
@@ -1437,7 +1440,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if self.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/json":
                 raise ValueError("INVALID_DRAFT")
-            data=json.loads(self._read_body().decode("utf-8"))
+            data=json.loads(self._read_body(32768).decode("utf-8"))
             if not isinstance(data,dict) or set(data)!={"text","expected_text"}:
                 raise ValueError("INVALID_DRAFT")
             result=self.server.draft_store.update(
@@ -1504,7 +1507,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._unauthorized()
             return
         try:
-            payload = json.loads(self._read_body().decode("utf-8"))
+            payload = json.loads(self._read_body(32768).decode("utf-8"))
         except (ValueError, json.JSONDecodeError, UnicodeError):
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return

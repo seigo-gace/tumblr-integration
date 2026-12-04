@@ -242,16 +242,16 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(no_body["state"],"unclear")
         self.assertIsNone(no_body["request_id"])
 
-    def test_six_goals_not_flattened_into_single_action_or_omitted(self):
+    def test_five_goals_not_flattened_into_single_action_or_omitted(self):
         adapter=RecordingAdapter()
         assistant=Assistant(bridge=Bridge({"tumblr":adapter}),providers=[])
         result=assistant.turn(goals=[
-            "巡回","投稿","キャンペーン","紹介","集計","メディア"])
+            "巡回","投稿","キャンペーン","集計","メディア"])
         self.assertEqual(result["state"],"guidance")
         self.assertFalse(result["executed"])
         self.assertIn("どれを実行しますか", result["text"])
         self.assertEqual(result["plan"]["goals"],[
-            "巡回","投稿","キャンペーン","紹介","集計","メディア"])
+            "巡回","投稿","キャンペーン","集計","メディア"])
         self.assertEqual(result["plan"]["not_connected_goals"],[])
         self.assertEqual(result["plan"]["recommendations"],[])
         self.assertEqual(result["plan"]["all_actions_count"],0)
@@ -294,7 +294,7 @@ class AssistantTests(unittest.TestCase):
                 return {"verified": True, "kind": "telegram", "total": 0}
             raise ValueError("catalog_operation_invalid")
         assistant=Assistant(providers=[], catalog_perform=perform)
-        goals=assistant.turn(goals=["キャンペーン","紹介","集計"])
+        goals=assistant.turn(goals=["キャンペーン","集計"])
         self.assertEqual(goals["plan"]["not_connected_goals"], [])
         self.assertEqual(goals["plan"]["recommendations"], [])
         self.assertIn("どれを実行しますか", goals["text"])
@@ -315,7 +315,7 @@ class AssistantTests(unittest.TestCase):
 
     def test_unconfigured_goals_do_not_claim_an_action_is_implemented(self):
         assistant=Assistant(providers=[])
-        result=assistant.turn(goals=["キャンペーン","紹介"])
+        result=assistant.turn(goals=["キャンペーン","集計"])
         self.assertEqual(result["plan"]["recommendations"],[])
         self.assertEqual(result["plan"]["not_connected_goals"],[])
         self.assertIn("どれを実行しますか", result["text"])

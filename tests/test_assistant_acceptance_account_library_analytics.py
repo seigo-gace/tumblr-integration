@@ -83,7 +83,7 @@ class AccountLibraryAnalyticsAcceptance(unittest.TestCase):
             self.assertEqual(status,200)
             self.assertGreater(len(raw),20)
 
-    def test_six_goal_shortcuts_reach_real_operations_and_clear(self):
+    def test_five_goal_shortcuts_and_campaign_bound_referral(self):
         from contextlib import closing
         from tumblrkit.core import connect,create_campaign
         from tumblrkit.campaign_runtime import CampaignContest
@@ -102,7 +102,6 @@ class AccountLibraryAnalyticsAcceptance(unittest.TestCase):
             for goal,answer,action in (("巡回","フォロワー","tumblr.discover"),
                 ("投稿","ショートカット下書き","publisher.01"),
                 ("キャンペーン","shortcut-campaign","campaign.04"),
-                ("紹介","shortcut-referral","referral.08"),
                 ("集計",None,"analytics.get_summary"),("メディア",None,"media.01")):
                 first=request(server,goals=[goal])
                 if answer is not None:
@@ -110,6 +109,12 @@ class AccountLibraryAnalyticsAcceptance(unittest.TestCase):
                     first=request(server,message=answer,request_id=first["request_id"])
                 self.assertEqual(first["state"],"completed",(goal,first))
                 self.assertEqual(first["action"],action)
+            self.assertEqual(request(server,goals=["紹介"])["state"],"invalid_goals")
+            scoped=execute(self,server,"referral.08",campaign_id="shortcut-campaign")
+            self.assertEqual(scoped["next_context"]["campaign_id"],"shortcut-campaign")
+            rejected=request(server,message="付与履歴を見る\n企画ID: shortcut-referral")
+            self.assertEqual(rejected["state"],"failed",rejected)
+            self.assertIn("referral_campaign_required",rejected["text"])
             self.assertEqual(server.httpd.draft_store.list()[0]["text"],"ショートカット下書き")
             self.assertEqual(store.count_blogs("followers:followers"),1)
             pending=request(server,goals=["投稿"])

@@ -27,11 +27,11 @@ class OperationAppTests(unittest.TestCase):
     def test_safe_text_rendering(self):
         self.assertIn("item.textContent=text",self.js)
         self.assertIn('event.preventDefault()',self.js)
-    def test_six_canonical_goal_buttons_are_visible_and_multiselect(self):
+    def test_five_canonical_goal_buttons_are_visible_and_multiselect(self):
         import re
         labels=re.findall(r'data-goal="([^"]+)"',self.html)
-        self.assertEqual(labels,["巡回","投稿","キャンペーン","紹介","集計","メディア"])
-        self.assertEqual(self.html.count('aria-pressed="false"'),6)
+        self.assertEqual(labels,["巡回","投稿","キャンペーン","集計","メディア"])
+        self.assertEqual(self.html.count('aria-pressed="false"'),5)
         self.assertIn('id="goal-selection"',self.html)
         self.assertIn('id="clear-goals"',self.html)
         self.assertIn('new Set()',self.js)
@@ -52,7 +52,7 @@ class OperationAppTests(unittest.TestCase):
         self.assertIn('grid-template-columns:repeat(3,minmax(0,1fr))',self.css)
         self.assertNotIn('min-height:81px',self.css)
         self.assertNotIn('フォロー・タグ・公開候補を確認',self.html)
-        self.assertEqual(self.html.count('class="goal"'),6)
+        self.assertEqual(self.html.count('class="goal"'),5)
 
     def test_media_save_history_uses_real_total_and_browsable_page_controls(self):
         self.assertIn('"/media/jobs?offset="+offset+"&limit=100"',self.js)

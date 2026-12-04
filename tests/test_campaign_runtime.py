@@ -57,6 +57,37 @@ class CampaignRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"campaign_closed"):
             second.draw("launch")
 
+    def test_self_check_preserves_draw_and_disables_promotion(self):
+        from tumblrkit.campaign_runtime import result_mode,result_token
+        from tumblrkit.campaign_participant import _result_owner,_result_panel,_reveal,_require_revealed
+        self.owner.create("self","賞品",deadline=1100,winners=1,claim_seconds=60,result_mode="self_check")
+        for applicant in ("alice","bob"):
+            self.owner.enter("self",applicant)
+        self.now=1101
+        draw=self.owner.draw("self")
+        winner=draw.winners[0]
+        loser=next(x for x in ("alice","bob") if x!=winner)
+        self.assertEqual(self.owner.draw("self"),draw)
+        self.assertEqual(result_mode(self.db,"launch"),"notify")
+        self.assertEqual([x["outcome"] for x in self.owner.pending_notifications("self")],["result","result"])
+        with self.assertRaises(ValueError):_require_revealed(self.db,"self",winner)
+        for applicant in (winner,loser):
+            token=result_token(self.db,"self",applicant)
+            self.assertEqual(_result_owner(self.db,token),("self",applicant))
+            self.assertIn("抽選結果を確認する",_result_panel(self.db,"self",applicant,self.now,""))
+            self.assertNotIn("当選です",_result_panel(self.db,"self",applicant,self.now,""))
+            _reveal(self.db,"self",applicant,self.now)
+            _reveal(self.db,"self",applicant,self.now+1)
+            self.assertEqual(self.db.execute("SELECT revealed_at FROM campaign_result_access WHERE campaign_id='self' AND applicant_id=?",(applicant,)).fetchone()[0],self.now)
+        self.assertIn("当選です",_result_panel(self.db,"self",winner,self.now,""))
+        self.assertIn("はずれ",_result_panel(self.db,"self",loser,self.now,""))
+        self.now=1162
+        self.assertEqual(self.owner.promote_expired("self"),[])
+        self.assertEqual(self.owner.draw("self"),draw)
+        self.assertEqual({x["status"] for x in self.owner.entries("self")},{"expired","not_selected"})
+        self.assertIn("受取受付は終了",_result_panel(self.db,"self",winner,self.now,""))
+        with self.assertRaises(ValueError):_result_owner(self.db,"x"*64)
+
     def test_calendar_deadlines_persist_in_existing_campaign_ledger(self):
         from tumblrkit.conversation import operation_timestamp
         from tumblrkit.conversation_ops import perform

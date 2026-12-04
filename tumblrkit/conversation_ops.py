@@ -12,7 +12,7 @@ from tumblrkit.conversation import FIELDS, operation_timestamp
 _BLANK = frozenset({"なし", "なし。", "ない", "-"})
 _INTS = frozenset({"deadline", "winners", "claim_seconds", "publish_at", "media_index", "threshold"})
 _LISTS = frozenset({"attachment_ids", "media_job_ids", "apply"})
-_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities", "reblog_post_id", "channel_draw_mode", "campaign_title"})
+_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities", "reblog_post_id", "channel_draw_mode", "campaign_title", "result_mode"})
 
 
 def _need(services, name):
@@ -74,6 +74,9 @@ def normalize(action, payload):
                 if len(parts)!=3:raise ValueError("campaign_channel_counts_invalid")
                 value=dict(zip(COHORTS,(_integer(x) for x in parts)))
             (counts if key=="channel_counts" else quantities)(value)
+        elif key == "result_mode":
+            value={"本人確認":"self_check","従来通知":"notify"}.get(value,value)
+            if value not in ("notify","self_check"):raise ValueError("campaign_result_mode_invalid")
         elif key == "channel_draw_mode":
             value={"独立3区分":"exclusive","2枠＋両方応募特典":"channel_bonus"}.get(value,value)
             if value not in ("exclusive","channel_bonus"):raise ValueError("campaign_draw_mode_invalid")
@@ -143,6 +146,17 @@ def _catalog(services, action, payload):
         raise ValueError("catalog_operation_invalid")
     result = dict(result)
     result["summary"] = _catalog_summary(action, result)
+    if action in ("publisher.01","publisher.02","publisher.03","publisher.04","publisher.05","engagement.02","campaign.02","referral.02") and result.get("verified") is True:
+        drafts=_need(services,"drafts")
+        cards=[]
+        for key,label in (("draft_id","Tumblr用告知" if action=="campaign.02" else "保存済み下書き"),("telegram_draft_id","Telegram用告知")):
+            if isinstance(result.get(key),str):
+                preview=drafts.preview(result[key])
+                card={"label":label,"data":preview}
+                if key=="telegram_draft_id":card["buttons"]=result.get("telegram_buttons",[])
+                cards.append(card)
+        if cards:
+            result["view"]={"kind":"draft_cards","status":"connected","cards":cards}
     if action in ("analytics.09", "analytics.10") and result.get("verified") is True:
         if result.get("basis") == "campaign_ledger_not_connected":
             raise ValueError("analytics_ledger_not_connected")
@@ -171,11 +185,11 @@ def _catalog_summary(action, result):
         if action in ("campaign.02", "referral.02"):
             text += ("AI生成文と確定条件を保存しました。" if result.get("authoring") == "ai"
                      else "固定文面であり、AI生成ではありません。")
-            text += "\n" + result["text"][:1600]
+            text += "\n" + result["text"]
         else:
-            text += "\n" + result["text"][:400]
+            text += "\n" + result["text"]
     if action=="campaign.02" and isinstance(result.get("telegram_draft_id"),str):
-        text+="\n\nTelegramグループ内告知（下書きID: "+result["telegram_draft_id"]+"）\n"+result["telegram_text"][:1600]
+        text+="\n\nTelegramグループ内告知（下書きID: "+result["telegram_draft_id"]+"）\n"+result["telegram_text"]
     return text
 
 
@@ -191,7 +205,11 @@ def _account_view(services, payload, kind):
         text += " OAuthクライアント設定: " + ("確認済み。" if configured is True else
             "不足または無効。" if configured is False else "未確認。")
     text += " 公式APIの現在の接続・権限は未検証です。"
-    return _done(text, connected=connected, configured=configured, provider_verified=False)
+    return _done(text, connected=connected, configured=configured, provider_verified=False,
+                 view=_metric_view("アカウント状態",[("Tumblr認可情報","保存済み" if connected else "未連携"),
+                     ("OAuth設定","確認済み" if configured is True else "未確認・無効"),
+                     ("保存済み投稿権限","承諾あり" if status.get("can_publish") is True else "未確認・未承諾"),
+                     ("公式APIの現在状態","未検証")]))
 
 
 def _account_start(services, payload):
@@ -483,23 +501,46 @@ def _contest(services):
     return CampaignContest(db, eligibility=GateEligibility(db, telegram) if telegram is not None else None)
 
 
+def _campaign_terms_view(contest,campaign_id):
+    row=next((item for item in contest.list_campaigns() if item["campaign_id"]==campaign_id),None)
+    if row is None:raise ValueError("campaign_missing")
+    from datetime import datetime,timezone,timedelta
+    deadline=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y/%m/%d %H:%M JST")
+    pairs=[("企画名",row.get("campaign_title",row["prize"])),("景品",row["prize"]),("締切",deadline),("当選人数",row["winner_count"]),("受取期限（秒）",row["claim_seconds"])]
+    if row.get("entry_mode")=="channels":
+        from tumblrkit.campaign_channels import tumblr_condition
+        pairs.append(("Tumblr応募条件",tumblr_condition(row)))
+        pairs.append(("Telegram応募条件","GATE承認・新規参加"))
+        counts=row["channel_counts"];qty=row["channel_quantities"]
+        pairs.extend([("Tumblr枠",counts["tumblr"]),("Telegram枠",counts["telegram"])])
+        if row.get("channel_draw_mode")=="channel_bonus":pairs.append(("両方達成当選時の賞品個数",qty["both"]))
+        else:pairs.append(("両方枠",counts["both"]))
+    else:pairs.append(("応募条件","新規参加" if row.get("entry_mode")=="new_join" else "既存会員も対象"))
+    pairs.append(("結果発表方式","本人確認・繰り上げなし" if row["result_mode"]=="self_check" else "従来通知"))
+    view=_metric_view("キャンペーン設定",pairs)
+    view["metrics"]=[{"label":"応募者","value":row["entries"]},{"label":"当選枠","value":row["winner_count"]},{"label":"締切","value":deadline}]
+    return view
+
+
 def _campaign_create(services, payload):
-    result = _contest(services).create(
+    contest=_contest(services)
+    result = contest.create(
         payload["campaign_id"], payload["prize"], deadline=payload["deadline"],
         winners=payload["winners"], claim_seconds=payload["claim_seconds"],
         gate_topic_id=payload.get("gate_topic_id"),entry_mode=payload.get("entry_mode","member"),
-        channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),reblog_post_id=payload.get("reblog_post_id"),channel_draw_mode=payload.get("channel_draw_mode"),campaign_title=payload.get("campaign_title"),owner_blog=getattr(services.get("tumblr"),"blog",None))
-    return _done("企画を台帳に作成しました。公開と抽選は別の操作です。", **{
+        channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),reblog_post_id=payload.get("reblog_post_id"),channel_draw_mode=payload.get("channel_draw_mode"),campaign_title=payload.get("campaign_title"),result_mode=payload.get("result_mode"),owner_blog=getattr(services.get("tumblr"),"blog",None))
+    return _done("企画を台帳に作成しました。公開と抽選は別の操作です。", view=_campaign_terms_view(contest,payload["campaign_id"]), **{
         key: result[key] for key in ("campaign_id", "deadline", "winners") if key in result
     })
 
 
 def _campaign_terms(services, payload):
-    _contest(services).configure_entry_terms(
+    contest=_contest(services)
+    contest.configure_entry_terms(
         payload["campaign_id"], deadline=payload["deadline"], winners=payload["winners"],
         claim_seconds=payload["claim_seconds"], gate_topic_id=payload.get("gate_topic_id"),
-        entry_mode=payload.get("entry_mode"),channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),reblog_post_id=payload.get("reblog_post_id"),channel_draw_mode=payload.get("channel_draw_mode"),campaign_title=payload.get("campaign_title"))
-    return _done("応募条件を保存しました。応募者へは通知していません。")
+        entry_mode=payload.get("entry_mode"),channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),reblog_post_id=payload.get("reblog_post_id"),channel_draw_mode=payload.get("channel_draw_mode"),campaign_title=payload.get("campaign_title"),result_mode=payload.get("result_mode"))
+    return _done("応募条件を保存しました。応募者へは通知していません。",view=_campaign_terms_view(contest,payload["campaign_id"]))
 
 
 def _campaign_entry_view(title, entries, *, selected=None):
@@ -523,11 +564,20 @@ def _campaign_entry_view(title, entries, *, selected=None):
                        quantity=entry["quantity"])
         rows.append(row)
     columns = ["name", "status", "rank"]
+    if any("result_checked" in entry for entry in entries):
+        columns.append("result_checked")
+        for row,entry in zip(rows,[e for e in entries if selected is None or e["applicant_id"] in selected]):
+            row["result_checked"]="確認済み" if entry.get("result_checked") else "未確認"
     if named:
         columns.insert(1,"account_names")
     if grouped:
         columns += ["cohort", "quantity"]
-    return _records_view(title, columns, rows)
+    view=_records_view(title,columns,rows)
+    view["metrics"]=[{"label":"表示対象","value":len(rows)}]
+    if grouped:
+        for label in ("Tumblrのみ","Telegramのみ","両方"):
+            view["metrics"].append({"label":label,"value":sum(row.get("cohort")==label for row in rows)})
+    return view
 
 
 def _campaign_rows(services, payload, method, label):
@@ -563,7 +613,7 @@ def _campaign_draw(services, payload):
     result = contest.draw(payload["campaign_id"])
     winners = set(result.winners)
     return _done("初回抽選の確定当選者数: " + str(len(winners)) +
-                 "。状態は現在の台帳です。当選通知は別の操作です。",
+                 "。状態は現在の台帳です。結果案内は別の操作です。",
                  view=_campaign_entry_view("初回抽選の当選者", contest.entries(payload["campaign_id"]),
                                            selected=winners))
 
@@ -571,6 +621,8 @@ def _campaign_draw(services, payload):
 def _campaign_promote(services, payload):
     contest = _contest(services)
     promoted = contest.promote_expired(payload["campaign_id"])
+    if not contest.expiry_preview(payload["campaign_id"])["promotion_enabled"]:
+        return _done("受取期限切れを失効処理しました。本人確認方式のため繰り上げは行いません。")
     return _done("期限切れの繰り上げを台帳で実行しました。繰り上げ件数: " + str(len(promoted)) +
                  "。通知は別の操作です。",
                  view=_campaign_entry_view("今回の繰り上げ当選者", contest.entries(payload["campaign_id"]),
@@ -659,8 +711,8 @@ def _analytics(services):
 
 def _records_view(title, columns, rows):
     return {"kind": "records", "status": "connected", "title": title,
-            "columns": columns, "rows": rows[:100], "total": len(rows),
-            "truncated": len(rows) > 100}
+            "columns": columns, "rows": rows, "total": len(rows),
+            "truncated": False}
 
 
 def _observed_date(value):
@@ -731,7 +783,7 @@ def _campaign_outcome(services, payload):
     view = _records_view("企画結果", columns, display)
     # No shipping address flows through the conversational/AI layer.
     view["shipping_campaign"]=payload["campaign_id"]
-    return _done("企画結果の台帳です。件数: " + str(len(rows)) + "。当選通知は実際の配送記録と区別して表示します。",view=view)
+    return _done("企画結果の台帳です。件数: " + str(len(rows)) + "。結果案内は実際の配送記録と区別して表示します。",view=view)
 
 
 def _report_csv(services, payload):
@@ -815,15 +867,15 @@ def perform(action, payload, services):
         if not isinstance(payload,dict) or set(payload)!={"campaign_id"}:
             raise ValueError("campaign_notice_selection_invalid")
         preview=_contest(services).winner_notice_preview(payload["campaign_id"])
-        return _done("現在の当選通知を確認しました。", notice_ids=preview["notice_ids"],
+        return _done("現在の結果案内を確認しました。", notice_ids=preview["notice_ids"],
                      queued_count=preview["queued"], verified_count=preview["verified"],
-                     view=_records_view("当選通知",["name","status"],[
+                     view=_records_view("結果案内",["name","status"],[
                          {"name":x["applicant_id"],"status":x["label"]} for x in preview["items"]]))
     if action == "campaign.08" and isinstance(payload,dict) and "notice_ids" in payload:
         if set(payload)!={"campaign_id","notice_ids"}:
             raise ValueError("campaign_notice_selection_invalid")
         count=_contest(services).authorize_winner_notices(payload["campaign_id"],payload["notice_ids"])
-        return _done(str(count)+"件の当選DMを送信待ちに登録しました。到達確認は企画結果で確認できます。まだ送信完了ではありません。",
+        return _done(str(count)+"件の結果確認DMを送信待ちに登録しました。到達確認は企画結果で確認できます。まだ送信完了ではありません。",
                      queued=True,queued_count=count)
     if action == "discovery.registered_tags":
         return _registered_tags(services, payload if isinstance(payload, dict) else {})
@@ -831,6 +883,9 @@ def perform(action, payload, services):
     if handler is None:
         raise ValueError("catalog_operation_invalid")
     prepared = normalize(action, payload if isinstance(payload, dict) else None)
+    if action.startswith("referral.") or action=="analytics.08":
+        from tumblrkit.referral_runtime import require_campaign_referral
+        require_campaign_referral(_need(services,"campaign_db"),prepared.get("campaign_id"))
     if action in ("publisher.08","publisher.09") and "expected_digest" in payload:
         digest=payload["expected_digest"]
         if not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest):

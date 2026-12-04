@@ -968,15 +968,65 @@
         a.textContent="保存済みファイルを取得";messages.appendChild(a);return;
       }
     }
+    if(view&&view.kind==="draft_cards"&&view.status==="connected"&&Array.isArray(view.cards)){
+      for(const card of view.cards){
+        if(!card||!card.data)continue;
+        const data=card.data;
+        if(data.verified!==true||typeof data.text!=="string"||!(/^[0-9a-f]{32}$/.test(data.draft_id)))continue;
+        const section=document.createElement("section");section.className="result-view draft-result";
+        const heading=document.createElement("h3");heading.textContent=String(card.label||"下書き");
+        const state=document.createElement("p");state.textContent="保存済み原稿・公開は別の操作";
+        const body=document.createElement("div");body.className="draft-result-text";body.textContent=data.text;
+        const controls=document.createElement("div");controls.className="draft-actions";
+        const copy=document.createElement("button");copy.type="button";copy.textContent="コピー";
+        copy.addEventListener("click",async()=>{
+          try{await navigator.clipboard.writeText(data.text);copy.textContent="コピー済み";}
+          catch(error){display("コピーできませんでした。原稿を選択してコピーしてください。","system");}
+        });
+        const edit=document.createElement("button");edit.type="button";edit.textContent="編集する";edit.disabled=data.locked===true;
+        edit.addEventListener("click",async()=>{
+          if(sending||assistantBusy||saveDraft.disabled||pendingState)return;
+          edit.disabled=true;
+          try{
+            const fresh=await draftRequest("/drafts/"+encodeURIComponent(data.draft_id)+"/preview","GET");
+            if(fresh.verified!==true||fresh.draft_id!==data.draft_id||fresh.locked===true||typeof fresh.text!=="string")throw new Error("draft_changed");
+            resetDraftEdit();editingDraftId=fresh.draft_id;editingOriginalText=fresh.text;
+            instruction.value=fresh.text;saveDraft.textContent="変更を保存";instruction.focus();
+            display("保存済み原稿を編集します。公開はしていません。","system");
+          }catch(error){display("下書きの現在状態を確認できません。編集は開始していません。","system");}
+          finally{edit.disabled=false;}
+        });
+        controls.append(copy,edit);
+        section.append(heading,state,body);
+        if(Array.isArray(data.tags)&&data.tags.length){
+          const tags=document.createElement("p");tags.className="draft-result-tags";
+          tags.textContent=data.tags.map(tag=>"#"+String(tag).replace(/^#/,"")).join(" ");section.appendChild(tags);
+        }
+        if(Array.isArray(card.buttons)&&card.buttons.length){
+          const buttons=document.createElement("div");buttons.className="draft-button-preview";
+          const label=document.createElement("p");label.textContent="Telegramボタン（プレビュー）";buttons.appendChild(label);
+          for(const row of card.buttons){if(!Array.isArray(row))continue;
+            const line=document.createElement("div");line.className="draft-button-preview-row";
+            for(const item of row){if(!item||typeof item.text!=="string")continue;
+              const cell=document.createElement("span");cell.textContent=item.text;line.appendChild(cell);}
+            buttons.appendChild(line);
+          }
+          section.appendChild(buttons);
+        }
+        section.appendChild(controls);messages.appendChild(section);
+        renderDraftMedia(data);
+      }
+      return;
+    }
     if(view&&view.kind==="draft_preview"&&view.status==="connected"){
       renderDraftMedia(view);return;
     }
     if(!view||view.kind!=="records"||view.status!=="connected"||
        !Array.isArray(view.columns)||!Array.isArray(view.rows))return;
-    const allowed=new Set(["title","type","date","url","label","value","period","name","status","thumbnail_url","rank","cohort","quantity","account_names"]);
-    const columns=view.columns.filter(function(key){return typeof key==="string"&&allowed.has(key);}).slice(0,6);
+    const allowed=new Set(["title","type","date","url","label","value","period","name","status","thumbnail_url","rank","cohort","quantity","account_names","result_checked"]);
+    const columns=Array.from(new Set(view.columns.filter(function(key){return typeof key==="string"&&allowed.has(key);})));
     if(!columns.length)return;
-    const labels={title:"タイトル",type:"種類",date:"日付",url:"リンク",label:"項目",value:"値",period:"期間",name:"名前",status:"状態",thumbnail_url:"画像",rank:"抽選順位（0始まり）",account_names:"アカウント名（応募時）",cohort:"応募区分",quantity:"賞品個数"};
+    const labels={title:"タイトル",type:"種類",date:"日付",url:"リンク",label:"項目",value:"値",period:"期間",name:"名前",status:"状態",thumbnail_url:"画像",rank:"抽選順位（0始まり）",account_names:"アカウント名（応募時）",cohort:"応募区分",quantity:"賞品個数",result_checked:"結果確認"};
     const section=document.createElement("section");
     section.className="result-view";
     const heading=document.createElement("h3");
@@ -988,7 +1038,18 @@
       shipping.textContent="発送先を確認（運営者専用）";shipping.rel="noopener noreferrer";
       section.appendChild(shipping);
     }
-    const rows=view.rows.slice(0,100).filter(function(item){return item&&typeof item==="object"&&!Array.isArray(item);});
+    const rows=view.rows.filter(function(item){return item&&typeof item==="object"&&!Array.isArray(item);});
+    const pageSize=25;let pageIndex=0;
+    const visibleRows=()=>rows.slice(pageIndex*pageSize,(pageIndex+1)*pageSize);
+    if(Array.isArray(view.metrics)&&view.metrics.length){
+      const summary=document.createElement("div");summary.className="result-metrics";
+      for(const metric of view.metrics){
+        if(!metric||typeof metric.label!=="string"||!(typeof metric.value==="string"||typeof metric.value==="number"))continue;
+        const card=document.createElement("div"),label=document.createElement("small"),value=document.createElement("strong");
+        label.textContent=metric.label;value.textContent=String(metric.value);card.append(label,value);summary.appendChild(card);
+      }
+      if(summary.children.length)section.appendChild(summary);
+    }
     if(!rows.length){
       const empty=document.createElement("p");
       empty.textContent="取得できた表示項目はありません。";
@@ -1000,10 +1061,14 @@
       columns.forEach(function(key){const th=document.createElement("th");th.textContent=labels[key];header.appendChild(th);});
       head.appendChild(header);table.appendChild(head);
       const body=document.createElement("tbody");
-      rows.forEach(function(record){
+      function paintRows(){
+      body.replaceChildren();
+      visibleRows().forEach(function(record){
         const tr=document.createElement("tr");
         columns.forEach(function(key){
-          const td=document.createElement("td"),value=String(record[key]??"").slice(0,500);
+          const td=document.createElement("td"),value=String(record[key]??"");
+          td.dataset.label=labels[key]||key;
+          if(key==="status")td.className="result-status";
           if(key==="thumbnail_url"&&value){
             try{
               const thumb=new URL(value);
@@ -1151,10 +1216,19 @@
         });
         body.appendChild(tr);
       });
+      }
       table.appendChild(body);scroll.appendChild(table);section.appendChild(scroll);
+      const pager=document.createElement("div");pager.className="result-pager";
+      const prev=document.createElement("button"),next=document.createElement("button"),count=document.createElement("span");
+      prev.type=next.type="button";prev.textContent="前へ";next.textContent="次へ";count.setAttribute("role","status");
+      function paint(){paintRows();prev.disabled=pageIndex===0;next.disabled=(pageIndex+1)*pageSize>=rows.length;
+        count.textContent=(pageIndex*pageSize+1)+"〜"+Math.min(rows.length,(pageIndex+1)*pageSize)+" / "+rows.length+"件"+(view.truncated?"（取得範囲のみ）":"");}
+      prev.addEventListener("click",()=>{if(pageIndex>0){pageIndex--;paint();}});
+      next.addEventListener("click",()=>{if((pageIndex+1)*pageSize<rows.length){pageIndex++;paint();}});
+      pager.append(prev,count,next);section.appendChild(pager);paint();
     }
     // Data-derived chart, not AI-generated media. Only verified numeric analytics rows.
-    if(view.action==="analytics.get_summary"&&rows.length){
+    if((view.action==="analytics.get_summary"||view.action==="analytics.04"||view.action==="analytics.06"||view.action==="analytics.07"||view.action==="analytics.09")&&rows.length){
       const numeric=rows.slice(0,20).map(function(record){
         const raw=String(record.value??"").replace(/,/g,"");
         return {label:String(record.label??"").slice(0,60),value:/^-?\d+(?:\.\d+)?$/.test(raw)?Number(raw):NaN};
@@ -1248,7 +1322,10 @@
     }
     if(view.action==="tumblr.discover"){
       const ids=rows.map(r=>r.candidate_id).filter(id=>typeof id==="string"&&/^[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}$/.test(id));
-      if(ids.length)appendBatchButton(section,"表示中の投稿を一括保存",async()=>mediaTargets(await selectedMediaItems(ids)));
+      if(ids.length){
+        appendBatchButton(section,"表示中の投稿を一括保存",async()=>mediaTargets(await selectedMediaItems(visibleRows().map(r=>r.candidate_id).filter(id=>ids.includes(id)))));
+        if(rows.length>pageSize)appendBatchButton(section,"今回取得した投稿をすべて保存",async()=>mediaTargets(await selectedMediaItems(ids)));
+      }
     }
     if(view.action==="engagement.06"){
       const history=document.createElement("button");
@@ -1414,7 +1491,7 @@
     media:["保存候補を見る","動画をMP4で保存","画像を保存","保存状況を見る","保存失敗を再試行","保存済みを探す","容量を確認"],
     engagement:["スキを付ける","リブログ下書きを作る","リブログする","フォロー候補を見る","フォローする","交流履歴を見る","操作を取り消す"],
     publisher:["投稿文をゼロから作る","元文を手直しする","過去文から作り直す","画像・動画を添付","タグを提案","プレビューする","今すぐ投稿","予約投稿","予約を変更","投稿を編集","投稿を削除","投稿結果を見る"],
-    campaign:["新規企画を作る","企画文を作る","応募条件を設定","応募状況を見る","重複・無効候補を見る","応募締切を変更","抽選を実行","当選者へ通知","期限切れを確認","繰り上げを行う","企画を終了","企画結果を見る"],
+    campaign:["新規企画を作る","企画文を作る","応募条件を設定","応募状況を見る","重複・無効候補を見る","応募締切を変更","抽選を実行","結果確認の案内を送る","期限切れを確認","期限切れを処理する","企画を終了","企画結果を見る"],
     referral:["紹介リンクを発行","ワンタッチ共有文を作る","リンクを共有","紹介キャンペーンを設定","紹介成立を確認","段階特典を設定","特典達成を確認","付与履歴を見る","紹介リンクを停止"],
     analytics:["今日の集計","今週の集計","今月の集計","期間比較","フォロワー推移","投稿別反応","キャンペーン成果","紹介成果","Telegram流入経路","未分類流入を見る","レポートを出す"]
   };
@@ -1438,25 +1515,31 @@
     if(!turn||turn.state!=="completed")return;
     const action=followAliases[turn.action]||turn.action||"";
     const [domain,num]=action.split(".");
-    const options=followOrder[domain]?.[Number(num)-1];
-    if(!options)return;
+    const choices=followOrder[domain]?.[Number(num)-1];
+    if(!choices)return;
     const ctx=turn.next_context||{};
+    const campaignBound=typeof ctx.campaign_id==="string"&&/^[A-Za-z0-9_.:\-]{1,150}$/.test(ctx.campaign_id);
+    const options=choices.slice();
+    if(domain==="campaign"&&campaignBound&&["01","02","03","04","12"].includes(num))options.push("referral.01","referral.07","referral.08");
     const nav=document.createElement("nav");nav.className="next-actions";
     nav.setAttribute("aria-label","次に何をしますか？");
     const heading=document.createElement("strong");heading.textContent="次に何をしますか？";nav.appendChild(heading);
     for(const option of options){
       const id=typeof option==="number"?domain+"."+String(option).padStart(2,"0"):option;
       const [area,n]=id.split(".");
-      const label=followNames[area]?.[Number(n)-1];
-      if(!label)continue;
-      let command=label;
+      if((area==="referral"||id==="analytics.08")&&!campaignBound)continue;
+      if(id==="referral.04")continue; // existing campaign settings are the only setup entry
+      const rawLabel=followNames[area]?.[Number(n)-1];
+      if(!rawLabel)continue;
+      const label=area==="referral"?"企画の"+rawLabel:rawLabel;
+      let command=rawLabel;
       const append=(key,caption)=>{
         if(typeof ctx[key]==="string"&&/^[A-Za-z0-9_.:\-]{1,150}$/.test(ctx[key]))command+="\n"+caption+": "+ctx[key];
       };
       if((area==="campaign"&&n!=="01")||(area==="referral"&&n!=="04")||(area==="analytics"&&["07","08"].includes(n)))append("campaign_id","企画ID");
       if(area==="publisher"&&["02","03","04","05","06","07","08"].includes(n))append("draft_id","下書きID");
       if((area==="library"&&["02","03","04","05","08"].includes(n))||(area==="media"&&n==="06")||(area==="analytics"&&n==="06"))append("candidate_id","候補ID");
-      if(area==="referral"&&["02","09"].includes(n))append("referrer_id","紹介者");
+      if(area==="referral"&&["01","02","09"].includes(n))append("referrer_id","紹介者");
       const link=document.createElement("a");link.href="#";link.textContent=label;
       link.addEventListener("click",event=>{
         event.preventDefault();
@@ -1465,10 +1548,17 @@
       });
       nav.appendChild(link);
     }
-    messages.appendChild(nav);
+    if(nav.children.length>1)messages.appendChild(nav);
   }
   function apply(turn){
-    display(turn.text||"応答を表示できません。実行していません。","system");
+    let summary=turn.text||"応答を表示できません。実行していません。";
+    // A full draft is rendered in its own card, not duplicated in the chat bubble.
+    for(const view of (Array.isArray(turn.views)&&turn.views.length?turn.views:[turn.view])){
+      if(view?.kind!=="draft_cards"||!Array.isArray(view.cards))continue;
+      for(const card of view.cards){const body=card?.data?.text;
+        if(card?.data?.verified===true&&typeof body==="string"&&body.length&&/^[0-9a-f]{32}$/.test(card.data.draft_id))summary=summary.replace(body,"（下の全文カードを参照）");}
+    }
+    display(summary,"system");
     if(Array.isArray(turn.views)&&turn.views.length)turn.views.forEach(renderView);
     else renderView(turn.view);
     renderPlan(turn.plan);
