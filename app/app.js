@@ -1039,6 +1039,17 @@
       section.appendChild(shipping);
     }
     const rows=view.rows.filter(function(item){return item&&typeof item==="object"&&!Array.isArray(item);});
+    const pageSize=25;let pageIndex=0;
+    const visibleRows=()=>rows.slice(pageIndex*pageSize,(pageIndex+1)*pageSize);
+    if(Array.isArray(view.metrics)&&view.metrics.length){
+      const summary=document.createElement("div");summary.className="result-metrics";
+      for(const metric of view.metrics){
+        if(!metric||typeof metric.label!=="string"||!(typeof metric.value==="string"||typeof metric.value==="number"))continue;
+        const card=document.createElement("div"),label=document.createElement("small"),value=document.createElement("strong");
+        label.textContent=metric.label;value.textContent=String(metric.value);card.append(label,value);summary.appendChild(card);
+      }
+      if(summary.children.length)section.appendChild(summary);
+    }
     if(!rows.length){
       const empty=document.createElement("p");
       empty.textContent="取得できた表示項目はありません。";
@@ -1050,10 +1061,9 @@
       columns.forEach(function(key){const th=document.createElement("th");th.textContent=labels[key];header.appendChild(th);});
       head.appendChild(header);table.appendChild(head);
       const body=document.createElement("tbody");
-      const pageSize=25;let pageIndex=0;
       function paintRows(){
       body.replaceChildren();
-      rows.slice(pageIndex*pageSize,(pageIndex+1)*pageSize).forEach(function(record){
+      visibleRows().forEach(function(record){
         const tr=document.createElement("tr");
         columns.forEach(function(key){
           const td=document.createElement("td"),value=String(record[key]??"");
@@ -1312,7 +1322,10 @@
     }
     if(view.action==="tumblr.discover"){
       const ids=rows.map(r=>r.candidate_id).filter(id=>typeof id==="string"&&/^[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}$/.test(id));
-      if(ids.length)appendBatchButton(section,"表示中の投稿を一括保存",async()=>mediaTargets(await selectedMediaItems(ids)));
+      if(ids.length){
+        appendBatchButton(section,"表示中の投稿を一括保存",async()=>mediaTargets(await selectedMediaItems(visibleRows().map(r=>r.candidate_id).filter(id=>ids.includes(id)))));
+        if(rows.length>pageSize)appendBatchButton(section,"今回取得した投稿をすべて保存",async()=>mediaTargets(await selectedMediaItems(ids)));
+      }
     }
     if(view.action==="engagement.06"){
       const history=document.createElement("button");

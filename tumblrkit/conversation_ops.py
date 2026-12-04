@@ -202,7 +202,11 @@ def _account_view(services, payload, kind):
         text += " OAuthクライアント設定: " + ("確認済み。" if configured is True else
             "不足または無効。" if configured is False else "未確認。")
     text += " 公式APIの現在の接続・権限は未検証です。"
-    return _done(text, connected=connected, configured=configured, provider_verified=False)
+    return _done(text, connected=connected, configured=configured, provider_verified=False,
+                 view=_metric_view("アカウント状態",[("Tumblr認可情報","保存済み" if connected else "未連携"),
+                     ("OAuth設定","確認済み" if configured is True else "未確認・無効"),
+                     ("保存済み投稿権限","承諾あり" if status.get("can_publish") is True else "未確認・未承諾"),
+                     ("公式APIの現在状態","未検証")]))
 
 
 def _account_start(services, payload):
@@ -494,23 +498,45 @@ def _contest(services):
     return CampaignContest(db, eligibility=GateEligibility(db, telegram) if telegram is not None else None)
 
 
+def _campaign_terms_view(contest,campaign_id):
+    row=next((item for item in contest.list_campaigns() if item["campaign_id"]==campaign_id),None)
+    if row is None:raise ValueError("campaign_missing")
+    from datetime import datetime,timezone,timedelta
+    deadline=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y/%m/%d %H:%M JST")
+    pairs=[("企画名",row.get("campaign_title",row["prize"])),("景品",row["prize"]),("締切",deadline),("当選人数",row["winner_count"]),("受取期限（秒）",row["claim_seconds"])]
+    if row.get("entry_mode")=="channels":
+        from tumblrkit.campaign_channels import tumblr_condition
+        pairs.append(("Tumblr応募条件",tumblr_condition(row)))
+        pairs.append(("Telegram応募条件","GATE承認・新規参加"))
+        counts=row["channel_counts"];qty=row["channel_quantities"]
+        pairs.extend([("Tumblr枠",counts["tumblr"]),("Telegram枠",counts["telegram"])])
+        if row.get("channel_draw_mode")=="channel_bonus":pairs.append(("両方達成当選時の賞品個数",qty["both"]))
+        else:pairs.append(("両方枠",counts["both"]))
+    else:pairs.append(("応募条件","新規参加" if row.get("entry_mode")=="new_join" else "既存会員も対象"))
+    view=_metric_view("キャンペーン設定",pairs)
+    view["metrics"]=[{"label":"応募者","value":row["entries"]},{"label":"当選枠","value":row["winner_count"]},{"label":"締切","value":deadline}]
+    return view
+
+
 def _campaign_create(services, payload):
-    result = _contest(services).create(
+    contest=_contest(services)
+    result = contest.create(
         payload["campaign_id"], payload["prize"], deadline=payload["deadline"],
         winners=payload["winners"], claim_seconds=payload["claim_seconds"],
         gate_topic_id=payload.get("gate_topic_id"),entry_mode=payload.get("entry_mode","member"),
         channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),reblog_post_id=payload.get("reblog_post_id"),channel_draw_mode=payload.get("channel_draw_mode"),campaign_title=payload.get("campaign_title"),owner_blog=getattr(services.get("tumblr"),"blog",None))
-    return _done("企画を台帳に作成しました。公開と抽選は別の操作です。", **{
+    return _done("企画を台帳に作成しました。公開と抽選は別の操作です。", view=_campaign_terms_view(contest,payload["campaign_id"]), **{
         key: result[key] for key in ("campaign_id", "deadline", "winners") if key in result
     })
 
 
 def _campaign_terms(services, payload):
-    _contest(services).configure_entry_terms(
+    contest=_contest(services)
+    contest.configure_entry_terms(
         payload["campaign_id"], deadline=payload["deadline"], winners=payload["winners"],
         claim_seconds=payload["claim_seconds"], gate_topic_id=payload.get("gate_topic_id"),
         entry_mode=payload.get("entry_mode"),channel_counts=payload.get("channel_counts"),channel_quantities=payload.get("channel_quantities"),reblog_post_id=payload.get("reblog_post_id"),channel_draw_mode=payload.get("channel_draw_mode"),campaign_title=payload.get("campaign_title"))
-    return _done("応募条件を保存しました。応募者へは通知していません。")
+    return _done("応募条件を保存しました。応募者へは通知していません。",view=_campaign_terms_view(contest,payload["campaign_id"]))
 
 
 def _campaign_entry_view(title, entries, *, selected=None):
@@ -538,7 +564,12 @@ def _campaign_entry_view(title, entries, *, selected=None):
         columns.insert(1,"account_names")
     if grouped:
         columns += ["cohort", "quantity"]
-    return _records_view(title, columns, rows)
+    view=_records_view(title,columns,rows)
+    view["metrics"]=[{"label":"表示対象","value":len(rows)}]
+    if grouped:
+        for label in ("Tumblrのみ","Telegramのみ","両方"):
+            view["metrics"].append({"label":label,"value":sum(row.get("cohort")==label for row in rows)})
+    return view
 
 
 def _campaign_rows(services, payload, method, label):
