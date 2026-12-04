@@ -33,6 +33,30 @@ class AppServeTests(unittest.TestCase):
         self.addCleanup(self.work.cleanup)
         self.tmp = Path(self.work.name)
 
+    def test_full_length_japanese_draft_http_preserves_character_limits(self):
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.bridge import Bridge
+        release=build_release(APP,self.tmp,SHA_A)
+        with AppServer(release,TOKEN,assistant=Assistant(bridge=Bridge({}),providers=[])) as server:
+            base=f"http://127.0.0.1:{server.port}"
+            def submit(path,payload,method="POST"):
+                return fetch(base+path,TOKEN,method=method,
+                    data=json.dumps(payload,ensure_ascii=False).encode("utf-8"),
+                    headers={"Content-Type":"application/json"})
+            body="あ"*1700+"末尾確認"
+            status,raw,_=submit("/assistant",{"message":"投稿文をゼロから作る\n本文: "+body})
+            self.assertEqual(status,200,raw)
+            self.assertEqual(json.loads(raw)["state"],"completed")
+            self.assertTrue(any(d["text"]==body for d in server.httpd.draft_store.list()))
+            status,raw,_=submit("/drafts",{"text":body})
+            self.assertEqual(status,201,raw)
+            draft=json.loads(raw)
+            status,raw,_=submit("/drafts/"+draft["id"],
+                {"text":"い"*2000,"expected_text":body},"PUT")
+            self.assertEqual(status,200,raw)
+            self.assertEqual(submit("/drafts",{"text":"あ"*2001})[0],400)
+            self.assertEqual(submit("/assistant",{"message":"あ"*40000})[0],400)
+
     def test_ai_status_is_owner_only_and_does_not_expose_values(self):
         from unittest.mock import patch
         build_release(APP, self.tmp, SHA_A)
