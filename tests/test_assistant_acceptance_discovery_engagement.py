@@ -29,6 +29,7 @@ class DiscoveryEngagementAcceptance(unittest.TestCase):
                                   ("discovery.04",{"target":"art"}),("discovery.05",{"target":"night"})):
                 result=execute(self,server,action,**fields)
                 self.assertTrue(result["view"]["rows"],result)
+                if action!="discovery.01":self.assertEqual(result["next_action_id"],action)
             self.assertEqual(len(transport.calls),5)
             self.assertEqual(store.count_candidates("tag:art"),1)
             self.assertEqual(store.count_blogs("following:following"),1)
