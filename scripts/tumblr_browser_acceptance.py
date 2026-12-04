@@ -125,6 +125,12 @@ def main():
                     viewer=page.locator(".library-viewer").last
                     expect(viewer).to_contain_text("2 / 2")
                     expect(viewer.locator("img")).to_have_attribute("src","https://64.media.tumblr.com/fixture-second.png")
+                    follow=page.locator(".next-actions")
+                    with page.expect_response(lambda res: res.url==base+"/assistant") as selected:
+                        follow.get_by_role("link",name="お気に入りに登録",exact=True).click()
+                    selected_turn=selected.value.json()
+                    assert selected_turn["state"]=="completed" and selected_turn["action"]=="library.04",selected_turn
+                    assert server.httpd.library.selected(["candidate-001:1"])["items"][0]["favorite"] is True
                     print("CHROMIUM_LIBRARY_RESUME=PASS",flush=True)
                     # Real browser -> owner HTTP -> existing MediaSave/SQLite.
                     # Network bytes are an isolated image fixture, not Tumblr evidence.
