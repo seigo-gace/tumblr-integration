@@ -52,11 +52,13 @@ class AnalyticsRuntimeTests(unittest.TestCase):
                        +[("u"+str(i),"visit","unknown"+str(i),"2026-01-01T00:00:00+00:00") for i in range(123)])
         db.commit()
         adapter=AnalyticsAdapter(self.store,clock=lambda:self.now,campaign_db=db)
+        from tumblrkit.drafts import DraftStore
+        drafts=DraftStore(self.folder/"drafts.sqlite3")
         for action,kind,count in (("analytics.09","telegram",137),("analytics.10","unclassified",123)):
             result=adapter.inflow(kind)
             self.assertEqual(len(result["items"]),count)
             self.assertEqual(sum(row["count"] for row in result["items"]),result["total"])
-            assistant=Assistant(providers=[],catalog_perform=lambda name,payload:perform(name,payload,{"analytics":adapter,"campaign_db":db}))
+            assistant=Assistant(providers=[],catalog_perform=lambda name,payload:perform(name,payload,{"analytics":adapter,"campaign_db":db,"drafts":drafts}))
             turn=assistant.turn(BY_ID[action].name)
             self.assertEqual(turn["state"],"completed",turn)
             views=turn.get("views") or [turn["view"]]
