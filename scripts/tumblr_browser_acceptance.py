@@ -214,11 +214,25 @@ def main():
                     panel=page.locator(".library-panel").last
                     expect(panel.get_by_role("button",name="画像保存 1",exact=True)).to_be_visible()
                     expect(panel.get_by_role("button",name="画像保存 2",exact=True)).to_be_visible()
-                    page.once("dialog",lambda d:d.dismiss())
-                    panel.get_by_role("button",name="検索・絞り込み全件を一括保存").click()
-                    page.once("dialog",lambda d:d.accept())
-                    panel.get_by_role("button",name="検索・絞り込み全件を一括保存").click()
+                    panel.get_by_role("button",name="表示中をすべて選択").click()
+                    expect(panel.get_by_role("checkbox").first).to_be_checked()
+                    panel.get_by_role("button",name="表示中の選択を解除").click()
+                    expect(panel.get_by_role("checkbox").first).not_to_be_checked()
+                    bulk_button=panel.get_by_role("button",name="検索・絞り込み全件を一括保存")
+                    dialogs=[]
+                    def bulk_dialog(d):
+                        dialogs.append(d.message)
+                        if len(dialogs)==1:d.dismiss()
+                        else:d.accept()
+                    page.on("dialog",bulk_dialog)
+                    before=server.httpd.media_save.list()["total"]
+                    bulk_button.click()
+                    expect(bulk_button).to_be_enabled()
+                    assert len(dialogs)==1 and server.httpd.media_save.list()["total"]==before
+                    bulk_button.click()
                     expect(page.locator(".media-batch").last).to_contain_text("全2件：保存確認 2件／失敗 0件／結果未確認 0件／未実行 0件")
+                    page.remove_listener("dialog",bulk_dialog)
+                    assert len(dialogs)==2
                     assert server.httpd.media_save.list(candidate_id="candidate-001:1")["total"]==2
                     assert downloader.calls.count(("GET","https://64.media.tumblr.com/fixture-second.png"))==2
                     print("CHROMIUM_CONTEXTUAL_LINK_AND_ALL_MEDIA_SAVE=PASS",flush=True)

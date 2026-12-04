@@ -682,10 +682,25 @@
     }
     controls.append(filter,total,selectedCount);
     const cards=document.createElement("div");cards.className="library-grid";
+    const checks=[];
+    const selectPage=document.createElement("button");selectPage.type="button";selectPage.textContent="表示中をすべて選択";
+    const clearPage=document.createElement("button");clearPage.type="button";clearPage.textContent="表示中の選択を解除";
+    for(const [button,value] of [[selectPage,true],[clearPage,false]]){
+      button.addEventListener("click",()=>{
+        for(const entry of checks){
+          if(entry.item.state!=="visible")continue;
+          entry.check.checked=value;
+          if(value)librarySelection.add(entry.item.candidate_id);else librarySelection.delete(entry.item.candidate_id);
+        }
+        updateSelectionCount();
+      });
+      controls.appendChild(button);
+    }
     for(const item of data.items){
       const card=document.createElement("article");card.className="library-card";
       const check=document.createElement("input");check.type="checkbox";check.checked=librarySelection.has(item.candidate_id);
       check.setAttribute("aria-label",(item.title||item.candidate_id)+"を選択");
+      checks.push({item,check});
       check.addEventListener("change",function(){
         if(check.checked)librarySelection.add(item.candidate_id);
         else librarySelection.delete(item.candidate_id);
