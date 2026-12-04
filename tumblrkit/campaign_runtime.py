@@ -801,12 +801,15 @@ class CampaignContest:
         progress=[]
         from tumblrkit.campaign_contacts import for_applicant,SMTPMail
         mail=mail if mail is not None else SMTPMail()
+        mail_ready=None
         for event,user,state,approved,checked,status,deadline,contest_state in rows:
             contact=None
             if channels.terms(self.db,campaign_id) and user.startswith("tumblr:"):
                 contact=for_applicant(self.db,campaign_id,user)
-                if state!="verified" and (not contact or contact["verified_at"] is None or (contact["method"]=="email" and not mail.ready()) or result_mode(self.db,campaign_id)!="self_check"):
-                    label=("メール送信基盤未接続" if contact and contact["method"]=="email" and not mail.ready() else "通知先未登録・未確認")
+                if state!="verified" and contact and contact["method"]=="email" and mail_ready is None:
+                    mail_ready=mail.ready()
+                if state!="verified" and (not contact or contact["verified_at"] is None or (contact["method"]=="email" and not mail_ready) or result_mode(self.db,campaign_id)!="self_check"):
+                    label=("メール送信基盤未接続" if contact and contact["method"]=="email" and not mail_ready else "通知先未登録・未確認")
                     progress.append({"event_id":event,"applicant_id":user,"state":state,"label":label,"selectable":False})
                     continue
             active=(contest_state=="drawn" if result_mode(self.db,campaign_id)=="self_check" else

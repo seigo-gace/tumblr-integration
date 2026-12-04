@@ -66,6 +66,26 @@ class ContactTests(unittest.TestCase):
         self.assertIn("メールサーバー受付済み（到達未確認）",[x["label"] for x in self.owner.winner_notice_preview("test",mail=mail)["items"]])
         for event in preview["notice_ids"]:self.assertTrue(deliver_notice(self.db,tg,"test",event,mail=mail)["verified"])
         self.assertEqual(len(mail.sent),2);self.assertEqual(len(tg.sent),1)
+    def test_mail_readiness_checked_once_per_preview_and_no_false_delivery(self):
+        from unittest.mock import Mock
+        mail=MailFixture()
+        for index,subject in enumerate(self.subjects):
+            self.assertEqual(contacts.choose_email(self.db,"test",subject,f"fixture{index}@example.com",1001,mail),"code_sent")
+            code=mail.sent[-1][2].split("確認コード：")[1].splitlines()[0]
+            self.assertTrue(contacts.confirm_email(self.db,"test",subject,code,1003))
+        self.now=1101
+        self.owner.draw("test")
+        mail.ready=Mock(return_value=False)
+        preview=self.owner.winner_notice_preview("test",mail=mail)
+        self.assertEqual(preview["notice_ids"],[])
+        self.assertEqual([x["label"] for x in preview["items"]],["メール送信基盤未接続"]*2)
+        mail.ready.assert_called_once_with()
+        mail.ready=Mock(return_value=True)
+        preview=self.owner.winner_notice_preview("test",mail=mail)
+        self.assertEqual(len(preview["notice_ids"]),2)
+        mail.ready.assert_called_once_with()
+        self.assertTrue(all(x["state"]=="pending" for x in preview["items"]))
+
     def test_unconfigured_mail_never_claims_verification(self):
         mail=MailFixture(False);subject=self.subjects[0]
         self.assertEqual(contacts.choose_email(self.db,"test",subject,"fixture@example.com",1001,mail),"unconfigured")
