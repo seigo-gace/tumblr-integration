@@ -178,6 +178,8 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
             f"受取期限: {row['claim_seconds']}秒\n"
             "この文面は保存済みの企画条件から作成した下書きです。"
             "公開と当選通知は別の操作です。")
+    if row.get("result_mode")=="self_check":
+        text+="\n抽選結果は本人が確認。抽選後"+str(row["claim_seconds"])+"秒以内に受取手続きを完了しない場合は失効し、繰り上げはありません。"
     if row["entry_mode"]=="channels":
         from tumblrkit.campaign_participant import public_url
         counts=row["channel_counts"]
@@ -241,6 +243,10 @@ def _channel_campaign_copy(db,drafts,row,intro,authoring,telegram):
         f"──────────\nキャンペーン対象のTelegram新規参加者はダブルチャンス！\n{bonus}\n"
         "既存グループ会員の方も、Tumblrの応募条件を満たせばTumblr枠へ応募できます。片方だけでも応募できます。\n"
         f"締切：{when}\n運営")
+    if row.get("result_mode")=="self_check":
+        rule="\n抽選結果は本人が確認。抽選後"+str(row["claim_seconds"])+"秒以内に受取手続きを完了しない場合は失効し、繰り上げはありません。"
+        tumblr=tumblr.removesuffix("\n運営")+rule+"\n運営"
+        tg=tg.removesuffix("\n運営")+rule+"\n運営"
     buttons=[[{"text":"Tumblrから応募する","url":member}]] if member else []
     if not member:tg+="\n応募リンク：GATE未接続のため未発行"
     if post_url:buttons.append([{"text":"キャンペーン投稿を開く","url":post_url}])

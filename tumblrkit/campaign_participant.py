@@ -13,7 +13,7 @@ from http.cookies import CookieError, SimpleCookie
 from urllib.parse import parse_qs, urlencode
 from tumblrkit import campaign_channels as c
 from tumblrkit.account_runtime import CALLBACK
-from tumblrkit.campaign_runtime import CampaignContest
+from tumblrkit.campaign_runtime import CampaignContest, result_mode
 from tumblrkit.core import connect
 
 ORIGIN=CALLBACK.removesuffix("/oauth/callback")
@@ -23,8 +23,24 @@ def _e(value):return html.escape(str(value),quote=True)
 def _page(handler,body,status=200,extra=None):
     handler._send(status,'<!doctype html><html lang="ja"><meta charset="utf-8">'
                   '<meta name="viewport" content="width=device-width, initial-scale=1">'
-                  '<title>キャンペーン応募・結果</title><main>'+body+'</main></html>',
+                  '<title>キャンペーン応募・結果</title><link rel="stylesheet" href="/participate/style.css"><main class="participant">'+body+'</main></html>',
                   "text/html; charset=utf-8",extra,participant_form=("<form " in body))
+PARTICIPANT_CSS = """
+:root{color-scheme:light;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;color:#182331;background:#edf1f6}
+*{box-sizing:border-box}body{margin:0;padding:16px;line-height:1.65;font-size:16px}
+.participant{width:100%;max-width:640px;margin:0 auto;background:#fff;padding:clamp(16px,4vw,32px);border-radius:16px;overflow-wrap:anywhere}
+h1{font-size:clamp(22px,5.5vw,30px);line-height:1.35;margin:0 0 18px}h2{font-size:21px;line-height:1.4}p{margin:12px 0}
+a{color:#1955a8;text-underline-offset:3px}
+form,details{margin:16px 0;padding:14px;border:1px solid #d9e0ea;border-radius:12px}
+label{display:block;margin:8px 0}input:not([type=checkbox]):not([type=hidden]),textarea{display:block;width:100%;min-width:0;min-height:48px;margin:6px 0 12px;padding:12px;border:1px solid #9ba9ba;border-radius:8px;background:#fff;color:#182331;font:inherit}
+textarea{min-height:110px;resize:vertical}input[type=checkbox]{width:21px;height:21px;vertical-align:middle;margin:0 6px 2px 0;accent-color:#245bc0}
+button{width:100%;min-height:48px;padding:12px;border:0;border-radius:10px;font:inherit;font-weight:700;background:#245bc0;color:white;cursor:pointer}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:list-item;padding:8px 0}
+.result{padding:18px;border:1px solid #d9e0ea;border-radius:12px;text-align:center}
+.result.win{background:#effaf1;color:#13592a}.result.lose{background:#f3f5f8}
+:focus-visible{outline:3px solid #bd7700;outline-offset:3px}
+@media(max-width:480px){body{padding:8px}.participant{border-radius:12px;padding:16px}form,details{padding:12px}}
+"""
 def _error(handler,status=400):
     _page(handler,"<h1>手続きを確認できません</h1><p>元の応募・受取案内からやり直してください。</p>",status)
 def _session_cookie(handler):
@@ -113,6 +129,53 @@ def _entry(db,campaign,applicant):
     return db.execute("SELECT e.status,e.claim_deadline,c.prize,c.state FROM campaign_entries e "
                       "JOIN campaign_contests c ON c.campaign_id=e.campaign_id "
                       "WHERE e.campaign_id=? AND e.applicant_id=?",(campaign,applicant)).fetchone()
+def _result_access(db,campaign,applicant):
+    return db.execute("SELECT revealed_at FROM campaign_result_access WHERE campaign_id=? AND applicant_id=?",(campaign,applicant)).fetchone()
+
+def _result_owner(db,token):
+    row=db.execute("SELECT campaign_id,applicant_id FROM campaign_result_access WHERE token_digest=?",(c.digest(token),)).fetchone()
+    if not row or result_mode(db,row[0])!="self_check":raise ValueError("campaign_result_unavailable")
+    return row
+
+def _require_revealed(db,campaign,applicant):
+    if result_mode(db,campaign)=="self_check":
+        access=_result_access(db,campaign,applicant)
+        if not access or access[0] is None:raise ValueError("campaign_result_not_revealed")
+
+def _result_panel(db,campaign,applicant,now,fields):
+    row=_entry(db,campaign,applicant)
+    access=_result_access(db,campaign,applicant)
+    if not row or not access or row[3] not in ("drawn","closed"):raise ValueError("campaign_result_unavailable")
+    if access[0] is None:
+        return ('<section class="result"><h2>抽選結果発表</h2><p>あなたの抽選結果を確認できます。</p>'
+                '<form method="post" action="/participate/result">'+fields+
+                '<button type="submit">抽選結果を確認する</button></form></section>')
+    initial=bool(db.execute("SELECT 1 FROM campaign_outcomes WHERE campaign_id=? AND applicant_id=? AND state='winner'",(campaign,applicant)).fetchone())
+    if not initial:
+        return '<section class="result lose"><h2>残念！今回ははずれです</h2><p>ご応募ありがとうございました。</p></section>'
+    content='<section class="result win"><h2>おめでとうございます！ 当選です</h2><p>賞品：'+_e(row[2])
+    award=c.award(db,campaign,applicant)
+    content+='（'+str(award["quantity"] if award else 1)+'点）</p></section>'
+    if row[0]=="claimed":return content+'<p>受取手続き済みです。</p>'
+    if row[0]=="winner" and row[3]=="drawn" and row[1] and now<row[1]:
+        from datetime import datetime,timezone,timedelta
+        until=datetime.fromtimestamp(row[1],timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
+        return content+'<p>受取期限：'+_e(until)+'</p>'+_shipping_form(fields)
+    return content+'<p>受取受付は終了しました。繰り上げ抽選はありません。</p>'
+
+def _reveal(db,campaign,applicant,now):
+    with db:
+        row=_entry(db,campaign,applicant)
+        if not row or row[3] not in ("drawn","closed") or result_mode(db,campaign)!="self_check":
+            raise ValueError("campaign_result_unavailable")
+        changed=db.execute("UPDATE campaign_result_access SET revealed_at=COALESCE(revealed_at,?) WHERE campaign_id=? AND applicant_id=?",(now,campaign,applicant)).rowcount
+        if changed!=1:raise ValueError("campaign_result_unavailable")
+
+def _result_view(handler,db,token,now):
+    campaign,applicant=_result_owner(db,token)
+    title=db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()[0]
+    _page(handler,"<h1>"+_e(title)+"</h1>"+_result_panel(db,campaign,applicant,now,_hidden("result",token)))
+
 def _winner(db,campaign,applicant,now):
     row=_entry(db,campaign,applicant)
     if not row or row[0]!="winner" or row[1] is None or now>=row[1] or row[3]!="drawn":
@@ -138,6 +201,7 @@ def submit_shipping(db,campaign,applicant,fields,now,*,ticket=None):
     with db:
         if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
         _winner(db,campaign,applicant,now)
+        _require_revealed(db,campaign,applicant)
         if ticket is not None and _ticket_owner(db,ticket,now)!=(campaign,applicant):
             raise ValueError("campaign_claim_ticket_invalid")
         db.execute("INSERT INTO campaign_shipping_claims VALUES(?,?,?,?,?,?)",
@@ -171,7 +235,9 @@ def _view(handler,db,link,now,notice=""):
     if session and session[1]==campaign and session[2]:
         applicant=c.applicant_for_tumblr(db,campaign,session[2])
         row=_entry(db,campaign,applicant) if applicant else None
-        if row:
+        if row and result_mode(db,campaign)=="self_check" and state in ("drawn","closed"):
+            page+=_result_panel(db,campaign,applicant,now,_hidden("link",link))
+        elif row:
             status={"entered":"応募済み","winner":"当選","waitlisted":"補欠","claimed":"受取手続き済み","expired":"受取期限切れ"}.get(row[0],"確認中")
             page+="<p>あなたの結果："+status+"</p>"
             group=c.cohort(db,campaign,applicant)
@@ -264,11 +330,16 @@ def callback_if_participant(handler,query):
     return True
 
 def handle_get(handler,parts):
-    if parts.path not in ("/participate","/participate/claim"):return False
+    if parts.path=="/participate/style.css":
+        handler._send(200,PARTICIPANT_CSS,"text/css; charset=utf-8")
+        return True
+    if parts.path not in ("/participate","/participate/claim","/participate/result"):return False
     try:
         now=int(time.time())
         with closing(connect(str(handler.server.draft_store.path))) as db:
-            if parts.path=="/participate":
+            if parts.path=="/participate/result":
+                _result_view(handler,db,_query(parts.query,{"result"})["result"],now)
+            elif parts.path=="/participate":
                 if parts.query.startswith("reverse="):
                     data=_query(parts.query,{"reverse"})
                     campaign,_user=c.reverse_target(db,c.digest(data["reverse"]),now)
@@ -292,13 +363,31 @@ def handle_get(handler,parts):
     return True
 
 def handle_post(handler,parts,same_origin):
-    if parts.path not in ("/participate/start","/participate/link","/participate/claim"):return False
+    if parts.path not in ("/participate/start","/participate/link","/participate/claim","/participate/result"):return False
     if parts.query or not same_origin(handler):
         _error(handler,403);return True
     try:
         now=int(time.time())
         with closing(connect(str(handler.server.draft_store.path))) as db:
-            if parts.path=="/participate/start":
+            if parts.path=="/participate/result":
+                if handler.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/x-www-form-urlencoded":
+                    raise ValueError("campaign_request_invalid")
+                raw=handler._read_body(4096).decode("utf-8")
+                if raw.startswith("result="):
+                    token=_query(raw,{"result"})["result"]
+                    campaign,applicant=_result_owner(db,token)
+                    _reveal(db,campaign,applicant,now)
+                    _result_view(handler,db,token,now)
+                else:
+                    link=_query(raw,{"link"})["link"]
+                    campaign,*_=_public_campaign(db,link)
+                    session=_session(db,handler,now)
+                    if not session or session[1]!=campaign or not session[2]:raise ValueError("campaign_identity_unverified")
+                    applicant=c.applicant_for_tumblr(db,campaign,session[2])
+                    if not applicant:raise ValueError("campaign_identity_unverified")
+                    _reveal(db,campaign,applicant,now)
+                    _view(handler,db,link,now)
+            elif parts.path=="/participate/start":
                 if handler.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/x-www-form-urlencoded":
                     raise ValueError("campaign_request_invalid")
                 raw=handler._read_body(4096).decode("utf-8")
@@ -355,10 +444,13 @@ def handle_post(handler,parts,same_origin):
                 raw=handler._read_body(4096).decode("utf-8")
                 data=parse_qs(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=5)
                 expected={"recipient","postal_code","address","consent"}
-                if set(data) not in (expected|{"ticket"},expected|{"link"}) or any(len(v)!=1 for v in data.values()):
+                if set(data) not in (expected|{"ticket"},expected|{"link"},expected|{"result"}) or any(len(v)!=1 for v in data.values()):
                     raise ValueError("campaign_request_invalid")
                 fields={k:v[0] for k,v in data.items()}
-                if "ticket" in fields:
+                if "result" in fields:
+                    campaign,applicant=_result_owner(db,fields["result"])
+                    submit_shipping(db,campaign,applicant,fields,now)
+                elif "ticket" in fields:
                     campaign,applicant=_ticket_owner(db,fields["ticket"],now)
                     submit_shipping(db,campaign,applicant,fields,now,ticket=fields["ticket"])
                 else:

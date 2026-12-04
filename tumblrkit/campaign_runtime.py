@@ -25,6 +25,16 @@ CREATE TABLE IF NOT EXISTS campaign_contests(
  state TEXT NOT NULL CHECK(state IN ('open','drawn','closed')),
  drawn_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS campaign_result_modes(
+ campaign_id TEXT PRIMARY KEY REFERENCES campaign_contests(campaign_id),
+ mode TEXT NOT NULL CHECK(mode IN ('notify','self_check'))
+);
+CREATE TABLE IF NOT EXISTS campaign_result_access(
+ campaign_id TEXT NOT NULL, applicant_id TEXT NOT NULL,
+ token_digest TEXT UNIQUE, revealed_at INTEGER,
+ PRIMARY KEY(campaign_id,applicant_id),
+ FOREIGN KEY(campaign_id,applicant_id) REFERENCES campaign_entries(campaign_id,applicant_id)
+);
 CREATE TABLE IF NOT EXISTS campaign_gate_topics(
  campaign_id TEXT PRIMARY KEY REFERENCES campaign_contests(campaign_id),
  posting_topic_id TEXT NOT NULL
@@ -79,6 +89,26 @@ CREATE TABLE IF NOT EXISTS campaign_notification_authorizations(
  checked_at INTEGER NOT NULL DEFAULT 0
 );
 """
+
+
+def result_mode(db,campaign):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_result_modes'").fetchone():
+        return "notify"
+    row=db.execute("SELECT mode FROM campaign_result_modes WHERE campaign_id=?",(campaign,)).fetchone()
+    return row[0] if row else "notify"
+
+
+def _result_token(seed,campaign,applicant):
+    return hmac.new(bytes.fromhex(seed),json.dumps(["campaign-result-v1",campaign,applicant],ensure_ascii=False).encode(),hashlib.sha256).hexdigest()
+
+
+def result_token(db,campaign,applicant):
+    row=db.execute("SELECT seed FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+    if not row or result_mode(db,campaign)!="self_check":raise ValueError("campaign_result_unavailable")
+    token=_result_token(row[0],campaign,applicant)
+    if not db.execute("SELECT 1 FROM campaign_result_access WHERE campaign_id=? AND applicant_id=? AND token_digest=?",(campaign,applicant,channels.digest(token))).fetchone():
+        raise ValueError("campaign_result_unavailable")
+    return token
 
 
 @dataclass(frozen=True)
@@ -172,8 +202,9 @@ class CampaignContest:
             raise ValueError("campaign_identifier_invalid")
         return value
 
-    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member", channel_counts=None, owner_blog=None, channel_quantities=None, reblog_post_id=None, channel_draw_mode=None, campaign_title=None):
+    def create(self, campaign_id, prize, *, deadline, winners, claim_seconds=86400, gate_topic_id=None, entry_mode="member", channel_counts=None, owner_blog=None, channel_quantities=None, reblog_post_id=None, channel_draw_mode=None, campaign_title=None, result_mode=None):
         self._ident(campaign_id)
+        if result_mode is not None and result_mode not in ("notify","self_check"):raise ValueError("campaign_result_mode_invalid")
         if not isinstance(prize, str) or not 1 <= len(prize.strip()) <= 200:
             raise ValueError("campaign_prize_invalid")
         if campaign_title is not None and (not isinstance(campaign_title,str) or not 1<=len(campaign_title.strip())<=120):
@@ -214,6 +245,8 @@ class CampaignContest:
                 "INSERT INTO campaign_contests VALUES(?,?,?,?,?,?,?,?,?)",
                 (campaign_id,prize.strip(),deadline,winners,claim_seconds,
                  seed,commitment,"open",None))
+            if result_mode is not None:
+                self.db.execute("INSERT INTO campaign_result_modes VALUES(?,?)",(campaign_id,result_mode))
             self.db.execute("INSERT INTO campaign_entry_modes VALUES(?,?,?)",
                             (campaign_id,entry_mode,now))
             if allocation is not None:
@@ -229,7 +262,7 @@ class CampaignContest:
         return {"campaign_id":campaign_id,"seed_commitment":commitment,
                 "deadline":deadline,"winners":winners}
 
-    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None,channel_counts=None,channel_quantities=None,reblog_post_id=None, channel_draw_mode=None, campaign_title=None):
+    def configure_entry_terms(self,campaign_id,*,deadline,winners,claim_seconds,gate_topic_id,entry_mode=None,channel_counts=None,channel_quantities=None,reblog_post_id=None, channel_draw_mode=None, campaign_title=None, result_mode=None):
         """Edit only the original adopted terms, before the first entry.
 
         Preserve the draw seed and commitment. After an entrant appears the
@@ -308,6 +341,9 @@ class CampaignContest:
                 (deadline,winners,claim_seconds,campaign_id,now)).rowcount
             if changed!=1:
                 raise ValueError("campaign_terms_locked")
+            if result_mode is not None:
+                if result_mode not in ("notify","self_check"):raise ValueError("campaign_result_mode_invalid")
+                self.db.execute("INSERT INTO campaign_result_modes VALUES(?,?) ON CONFLICT(campaign_id) DO UPDATE SET mode=excluded.mode",(campaign_id,result_mode))
             if campaign_title is not None:
                 self.db.execute("UPDATE campaigns SET name=? WHERE id=?",(campaign_title.strip(),campaign_id))
             self.db.execute(
@@ -356,6 +392,11 @@ class CampaignContest:
                 item["telegram_username"]=name[0]
             if blog and blog[0]:
                 item["tumblr_blog"]=blog[0]
+        if result_mode(self.db,campaign_id)=="self_check":
+            for item in result:
+                access=self.db.execute("SELECT revealed_at FROM campaign_result_access WHERE campaign_id=? AND applicant_id=?",(campaign_id,item["applicant_id"])).fetchone()
+                item["result_checked"]=bool(access and access[0] is not None)
+                if item["status"]=="waitlisted":item["status"]="not_selected"
         allocation=channels.terms(self.db,campaign_id)
         if allocation:
             for item in result:
@@ -493,6 +534,10 @@ class CampaignContest:
                          now+claim_seconds if winner else None,campaign_id,applicant))
                     if winner:
                         self._outcome(campaign_id,applicant,"winner",now)
+                    if result_mode(self.db,campaign_id)=="self_check":
+                        token=None if applicant.startswith("tumblr:") else channels.digest(_result_token(seed,campaign_id,applicant))
+                        self.db.execute("INSERT INTO campaign_result_access VALUES(?,?,?,NULL)",(campaign_id,applicant,token))
+                        self._outcome(campaign_id,applicant,"result",now)
                 self.db.execute(
                     "UPDATE campaign_contests SET state='drawn',drawn_at=? WHERE campaign_id=?",
                     (now,campaign_id))
@@ -514,6 +559,8 @@ class CampaignContest:
         self.db.execute(
             "INSERT OR IGNORE INTO campaign_outcomes VALUES(?,?,?,?,?)",
             (campaign_id,applicant_id,state,event_id,now))
+        if result_mode(self.db,campaign_id)=="self_check" and state!="result":
+            return
         self.db.execute(
             "INSERT OR IGNORE INTO campaign_notifications"
             "(event_id,state,updated_at) VALUES(?,'pending',?)",
@@ -632,7 +679,8 @@ class CampaignContest:
         expired=[{"applicant_id":r[0],"rank":r[3]} for r in rows
                  if r[1]=="expired"]
         return {"campaign_id":campaign_id,"state":contest[0],
-                "due_unclaimed":due,"waitlisted":waiting,
+                "due_unclaimed":due,"waitlisted":waiting if result_mode(self.db,campaign_id)=="notify" else [],
+                "promotion_enabled":result_mode(self.db,campaign_id)=="notify",
                 "already_expired":expired,"now":now,
                 "promotion_executed":False}
 
@@ -652,6 +700,11 @@ class CampaignContest:
                 "AND status='winner' AND claim_deadline<=? ORDER BY rank",
                 (campaign_id,now)).fetchall()
             promoted=[]
+            if result_mode(self.db,campaign_id)=="self_check":
+                for (applicant,) in expired:
+                    self.db.execute("UPDATE campaign_entries SET status='expired' WHERE campaign_id=? AND applicant_id=?",(campaign_id,applicant))
+                    self._outcome(campaign_id,applicant,"expired",now)
+                return promoted
             allocation=channels.terms(self.db,campaign_id)
             by_slot=None
             if allocation and allocation.get("draw_mode")=="channel_bonus":
@@ -738,8 +791,8 @@ class CampaignContest:
             "JOIN campaign_entries e ON e.campaign_id=o.campaign_id AND e.applicant_id=o.applicant_id "
             "JOIN campaign_contests c ON c.campaign_id=o.campaign_id "
             "LEFT JOIN campaign_notification_authorizations a ON a.event_id=n.event_id "
-            "WHERE o.campaign_id=? AND o.state='winner' ORDER BY o.created_at,n.event_id",
-            (campaign_id,)).fetchall()
+            "WHERE o.campaign_id=? AND o.state=? ORDER BY o.created_at,n.event_id",
+            (campaign_id,"result" if result_mode(self.db,campaign_id)=="self_check" else "winner")).fetchall()
         selectable=[]
         progress=[]
         for event,user,state,approved,checked,status,deadline,contest_state in rows:
@@ -747,7 +800,8 @@ class CampaignContest:
                 progress.append({"event_id":event,"applicant_id":user,"state":state,
                     "label":"Tumblr認証で結果確認・DM未接続","selectable":False})
                 continue
-            active=status=="winner" and deadline is not None and deadline>now and contest_state=="drawn"
+            active=(contest_state=="drawn" if result_mode(self.db,campaign_id)=="self_check" else
+                    status=="winner" and deadline is not None and deadline>now and contest_state=="drawn")
             select=active and state!="verified" and (
                 approved is None or (state=="needs_reconcile" and checked!=0))
             if select:
@@ -793,7 +847,7 @@ class CampaignContest:
                 "JOIN campaign_outcomes o ON o.event_id=n.event_id "
                 "JOIN campaign_entries e ON e.campaign_id=o.campaign_id AND e.applicant_id=o.applicant_id "
                 "JOIN campaign_contests c ON c.campaign_id=o.campaign_id "
-                "WHERE c.state='drawn' AND o.state='winner' AND e.status='winner' AND e.claim_deadline>? "
+                "WHERE c.state='drawn' AND (o.state='result' OR (o.state='winner' AND e.status='winner' AND e.claim_deadline>?)) "
                 "AND (a.checked_at=0 OR a.checked_at<=?) "
                 "AND (n.state IN ('pending','sending') OR (n.state='needs_reconcile' AND a.checked_at=0)) "
                 "ORDER BY a.checked_at,a.authorized_at,n.event_id LIMIT 1",(now,now-60)).fetchone()
@@ -828,7 +882,7 @@ class CampaignContest:
                 "JOIN campaign_entries e ON e.campaign_id=o.campaign_id AND e.applicant_id=o.applicant_id "
                 "JOIN campaign_contests c ON c.campaign_id=o.campaign_id "
                 "WHERE n.event_id=? AND n.state='pending' AND "
-                "(o.state!='winner' OR (c.state='drawn' AND e.status='winner' AND e.claim_deadline>?))",
+                "((o.state='result' AND c.state='drawn') OR (o.state NOT IN ('winner','result')) OR (o.state='winner' AND c.state='drawn' AND e.status='winner' AND e.claim_deadline>?))",
                 (event_id,now)).fetchone()
             if not selected:
                 raise ValueError("campaign_notification_not_pending")
@@ -918,6 +972,7 @@ class CampaignContest:
             for r in rows
         ]
         for item in result:
+            item["result_mode"]=result_mode(self.db,item["campaign_id"])
             title=self.db.execute("SELECT name FROM campaigns WHERE id=?",(item["campaign_id"],)).fetchone()
             if title and title[0]!=item["prize"]:item["campaign_title"]=title[0]
             allocation=channels.terms(self.db,item["campaign_id"])

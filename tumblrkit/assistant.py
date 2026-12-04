@@ -1054,17 +1054,17 @@ class Assistant:
             result=self.catalog_perform("campaign.winner_notice_preview",
                                         {"campaign_id":fields["campaign_id"]})
         except (KeyError,ValueError,TypeError,OSError):
-            return self._pack("failed","当選通知の対象を確認できません。送信していません。",
+            return self._pack("failed","結果案内の対象を確認できません。送信していません。",
                               False,recovery=True,action="campaign.08",provider=provider)
         ids=result.get("notice_ids") if isinstance(result,dict) and result.get("verified") is True else None
         if (not isinstance(ids,list) or any(not isinstance(x,str) or not re.fullmatch(r"[0-9a-f]{64}",x)
                                           for x in ids) or len(set(ids))!=len(ids)):
-            return self._pack("failed","当選通知の対象を確認できません。送信していません。",
+            return self._pack("failed","結果案内の対象を確認できません。送信していません。",
                               False,recovery=True,action="campaign.08",provider=provider)
         if not ids:
             self.dialog["current"]=None
             self.dialog["fields"]={}
-            response=self._pack("completed","新たに送信または照合する当選通知はありません。送信待ち: "+
+            response=self._pack("completed","新たに送信または照合する結果案内はありません。送信待ち: "+
                                 str(result.get("queued_count",0))+"件、到達確認済み: "+
                                 str(result.get("verified_count",0))+"件。",
                                 False,action="campaign.08",provider=provider)
@@ -1073,7 +1073,7 @@ class Assistant:
             self.pending[request_id]={"kind":"catalog","action":"campaign.08",
                                       "payload":{"campaign_id":fields["campaign_id"],"notice_ids":list(ids)}}
             self.dialog["paused"]=True
-            response=self._pack("confirmation_required","企画 "+fields["campaign_id"]+" の当選通知 "+
+            response=self._pack("confirmation_required","企画 "+fields["campaign_id"]+" の結果案内 "+
                                 str(len(ids))+"件を送信・照合します。確認を押すまで送信しません。",
                                 False,request_id=request_id,action="campaign.08",provider=provider)
         if isinstance(result.get("view"),dict):

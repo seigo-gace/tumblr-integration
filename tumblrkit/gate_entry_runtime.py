@@ -403,6 +403,14 @@ class WinnerNotice:
         if self.db is not None:
             named=self.db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()
             if named and isinstance(named[0],str) and named[0].strip():title=named[0]
+        if self.db is not None and outcome=="result":
+            from tumblrkit.campaign_runtime import result_token
+            from tumblrkit.campaign_participant import ORIGIN
+            from urllib.parse import urlencode
+            url=ORIGIN+"/participate/result?"+urlencode({"result":result_token(self.db,campaign,user)})
+            text="企画「"+title+"」の抽選結果を確認できます。\n本人専用リンク（共有しないでください）："+url
+            reply=self.telegram.winner_dm(self.topic,user,event,text)
+            return {"message_ref":self._reference(reply)}
         text="企画「"+title+"」の結果："+labels.get(outcome,outcome)
         if self.db is not None and outcome=="winner":
             from tumblrkit.campaign_participant import ORIGIN
