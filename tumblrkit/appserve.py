@@ -313,6 +313,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _read_body(self, max_bytes=4096):
         length = int(self.headers.get("Content-Length", "0") or "0")
         if length < 0 or length > max_bytes:
+            self.close_connection = True
             raise ValueError("body")
         return self.rfile.read(length)
 
@@ -1368,7 +1369,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(403, "origin rejected\n", "text/plain; charset=utf-8")
                 return
             try:
-                data = json.loads(self._read_body().decode("utf-8"))
+                data = json.loads(self._read_body(16384).decode("utf-8"))
                 if not isinstance(data, dict) or set(data) != {"text"}:
                     raise ValueError("payload")
                 record = self.server.draft_store.save(data["text"])
@@ -1439,7 +1440,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if self.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/json":
                 raise ValueError("INVALID_DRAFT")
-            data=json.loads(self._read_body().decode("utf-8"))
+            data=json.loads(self._read_body(32768).decode("utf-8"))
             if not isinstance(data,dict) or set(data)!={"text","expected_text"}:
                 raise ValueError("INVALID_DRAFT")
             result=self.server.draft_store.update(
@@ -1506,7 +1507,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._unauthorized()
             return
         try:
-            payload = json.loads(self._read_body().decode("utf-8"))
+            payload = json.loads(self._read_body(32768).decode("utf-8"))
         except (ValueError, json.JSONDecodeError, UnicodeError):
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
