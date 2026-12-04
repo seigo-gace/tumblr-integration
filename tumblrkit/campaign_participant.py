@@ -248,6 +248,8 @@ def _contact_panel(db,campaign,subject,link,now):
         else:state="通知先の確認が完了していません。"
     html='<section><h2>抽選結果の通知方法</h2><p>'+_e(state)+'</p>'
     html+='<p>当落に関係なく結果確認の案内をお送りします。通知先の情報はこの企画の通知に使用します。</p>'
+    if contacts.approved_privacy_text() is not None:
+        html+='<p><a href="/privacy">プライバシーポリシー</a></p>'
     html+='<form method="post" action="/participate/contact">'+_hidden("link",link)
     html+='<fieldset class="notification-options"><legend>通知先を選択してください</legend>'
     html+='<input type="radio" id="notice-telegram" name="method" value="telegram" required'+checked_tg+'><label class="choice" for="notice-telegram">Telegramで受け取る</label><div></div>'
@@ -415,6 +417,13 @@ def handle_animation(handler,parts,head_only=False):
     return True
 
 def handle_get(handler,parts):
+    if parts.path=="/privacy":
+        policy=contacts.approved_privacy_text() if not parts.query else None
+        if policy is None:
+            handler._send(404,"not found\n","text/plain; charset=utf-8")
+        else:
+            _page(handler,'<h1>プライバシーポリシー</h1><div style="white-space:pre-wrap">'+_e(policy)+'</div>')
+        return True
     if handle_animation(handler,parts):return True
     if parts.path=="/participate/style.css":
         handler._send(200,PARTICIPANT_CSS,"text/css; charset=utf-8")

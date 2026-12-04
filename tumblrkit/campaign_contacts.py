@@ -47,6 +47,30 @@ def normalize_email(value):
     if any(x.startswith("-") or x.endswith("-") for x in domain.split(".")):raise ValueError("campaign_email_invalid")
     return local+"@"+domain.lower()
 
+PUBLIC_PRIVACY_URL="https://tumblr.hentaigay.org/privacy"
+
+def approved_privacy_text(env=None):
+    """Only an explicitly installed, owner-controlled public policy is served."""
+    env=os.environ if env is None else env
+    path=Path(env.get("HOME",str(Path.home())))/".config/tgtumbler/tumblr-operation-app/campaign-privacy-policy.txt"
+    try:
+        parent=path.parent.lstat()
+        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=os.getuid() or parent.st_mode&0o077:
+            return None
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,"rb") as stream:
+            info=os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600 or not 1<=info.st_size<=32768:
+                return None
+            raw=stream.read(32769)
+        if len(raw)>32768:return None
+        text=raw.decode("utf-8").strip()
+        if not text or any(ord(ch)<32 and ch not in "\n\r\t" for ch in text):
+            return None
+        return text
+    except (OSError,UnicodeError,ValueError):
+        return None
+
 def _local_mail_config(env):
     # Owner-only opt-in. No environment credentials, arbitrary executable or
     # public relay listener. The app submits to the host's local MTA queue.
@@ -77,6 +101,8 @@ def _local_mail_config(env):
         if (parsed.scheme!="https" or parsed.netloc not in ("hentaigay.org","tumblr.hentaigay.org") or not parsed.path.startswith("/") or parsed.path=="/"
                 or parsed.query or parsed.fragment or any(ch.isspace() or ord(ch)<32 for ch in privacy)):
             raise ValueError("campaign_mail_privacy_url_invalid")
+        if privacy==PUBLIC_PRIVACY_URL and approved_privacy_text(env) is None:
+            raise ValueError("campaign_mail_privacy_unpublished")
         return {"host":hosts[provider],"user":user,"password":password,"privacy_url":privacy}
     if data=={"transport":"docker_sendmail","sender":SENDER}:
         # Existing Gserver account already owns Docker access. No Docker socket
