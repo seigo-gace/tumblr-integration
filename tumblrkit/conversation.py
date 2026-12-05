@@ -520,6 +520,27 @@ def single_owner_request(text):
     m=re.fullmatch(r"(?:(.+?)の)?(?:本投稿|元の投稿|元投稿|オリジナル投稿)(?:の本文)?(?:を)?(見せて|開いて|見たい|表示して|参照して|取得して|読んで)[。！!]*",text)
     if m:
         return ("original" if m.group(2)=="開いて" else "original_read"),(m.group(1) or "").strip()
+    # Exact numbered-post requests use the existing catalog rather than
+    # asking the model to invent a candidate ID.
+    m=re.fullmatch(r"((?:第)?[0-9]+(?:番目|番|件目))(?:の投稿)?[をの](.+?)[。！!]*",text)
+    if m:
+        phrase=m.group(2)
+        patterns=(
+            (r"(?:画像|動画|画像・動画|メディア)(?:を)?(?:見せて|開いて|表示して|閲覧して)","library.02"),
+            (r"既読に(?:して|する)","library.03"),
+            (r"お気に入りに(?:して|入れて|登録して)","library.04"),
+            (r"あとで見るに(?:して|入れて|登録して)","library.05"),
+            (r"登録(?:を)?解除して","library.08"),
+            (r"画像(?:を)?保存して","media.03"),
+            (r"動画(?:を)?(?:MP4で)?保存して","media.02"),
+            (r"(?:いいね|スキ|好き)(?:を)?(?:して|付けて)","engagement.01"),
+            (r"リブログ(?:して|する)","engagement.03"),
+            (r"リブログ下書きにして","engagement.02"),
+            (r"(?:投稿の)?反応(?:を)?(?:見せて|確認して|表示して)","analytics.06"),
+        )
+        for pattern,action in patterns:
+            if re.fullmatch(pattern,phrase):
+                return action,m.group(1)
     return None
 
 

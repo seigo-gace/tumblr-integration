@@ -533,6 +533,61 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(opened["view"]["rows"][0]["url"],"https://www.tumblr.com/tag6/123")
         self.assertEqual(len(probe.seen),8)
 
+    def test_natural_numbered_actions_dispatch_exact_existing_catalog_targets(self):
+        probe=Probe()
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            if action=="tumblr.discover":
+                return {"verified":True,"rows":[
+                    {"blog":"one","candidate_id":"one:123","title":"one","url":"https://one.tumblr.com/post/123"},
+                    {"blog":"two","candidate_id":"two:456","title":"two","url":"https://two.tumblr.com/post/456"}]}
+            return {"verified":True,"rows":[]}
+        probe.perform=scan
+        local=[]
+        def owner(action,payload):
+            local.append((action,payload))
+            return {"verified":True,"summary":"done"}
+        bot=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[],catalog_perform=owner)
+        turn=bot.turn("タグから探す\n対象: art",session_id="owner")
+        for message,action in (
+            ("2番の画像を見せて","library.02"),
+            ("2番をお気に入りにして","library.04"),
+            ("2番を既読にして","library.03"),
+            ("2番をあとで見るに登録して","library.05"),
+            ("2番の反応を見せて","analytics.06")):
+            turn=bot.turn(message,session_id="owner",request_id=turn["context_id"])
+            self.assertEqual(turn["state"],"completed",turn)
+            self.assertEqual(local[-1],(action,{"candidate_id":"two:456"}))
+        turn=bot.turn("2番をいいねして",session_id="owner",request_id=turn["context_id"])
+        self.assertEqual(turn["state"],"confirmation_required",turn)
+        self.assertEqual(len(probe.seen),1)
+        turn=bot.turn(confirm=True,session_id="owner",request_id=turn["request_id"])
+        self.assertEqual(turn["state"],"completed",turn)
+        self.assertEqual(probe.seen[-1],("engagement.like","two:456"))
+        turn=bot.turn("2番の画像を保存して",session_id="owner",request_id=turn["context_id"])
+        self.assertEqual(turn["state"],"input_required",turn)
+        self.assertIn("メディア番号",turn["text"])
+
+    def test_ambiguous_same_blog_post_reference_never_selects_arbitrary_post(self):
+        probe=Probe()
+        probe.perform=lambda *_:{"verified":True,"rows":[
+            {"blog":"one","candidate_id":"one:123","title":"first","url":"https://one.tumblr.com/post/123"},
+            {"blog":"one","candidate_id":"one:456","title":"second","url":"https://one.tumblr.com/post/456"}]}
+        calls=[]
+        bot=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+            catalog_perform=lambda action,fields:calls.append((action,fields)) or {"verified":True})
+        first=bot.turn("タグから探す\n対象: art",session_id="owner")
+        ask=bot.turn("3番をお気に入りにして",session_id="owner",request_id=first["context_id"])
+        self.assertEqual(ask["state"],"input_required")
+        ask=bot.turn("この投稿",session_id="owner",request_id=ask["request_id"])
+        self.assertEqual(ask["state"],"input_required")
+        self.assertIn("1番",ask["text"])
+        self.assertIn("2番",ask["text"])
+        self.assertEqual(calls,[])
+        done=bot.turn("2番",session_id="owner",request_id=ask["request_id"])
+        self.assertEqual(done["state"],"completed")
+        self.assertEqual(calls,[("library.04",{"candidate_id":"one:456"})])
+
     def test_registered_patrol_same_post_multiple_tags_has_one_result_number(self):
         probe=Probe()
         def scan(action,target,payload):
