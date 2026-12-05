@@ -1136,10 +1136,15 @@
               if(view.action==="tumblr.discover"&&typeof record.candidate_id==="string"&&
                  /^[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}$/.test(record.candidate_id)){
                 const [blog,id]=record.candidate_id.split(":");
-                link.href="https://www.tumblr.com/"+blog+"/"+id;
+                const canonical=new URL(url.href);
+                canonical.host="www.tumblr.com";canonical.port="";canonical.pathname="/"+blog+"/"+id;
+                canonical.search="";canonical.hash="";
+                link.href=canonical.href;
                 link.textContent="本投稿を開く";
                 const fallback=document.createElement("a");
-                fallback.href="https://"+blog+".tumblr.com/post/"+id;
+                const blogPost=new URL(canonical.href);
+                blogPost.host=blog+".tumblr.com";blogPost.pathname="/post/"+id;
+                fallback.href=blogPost.href;
                 fallback.target="_blank";fallback.rel="noopener noreferrer";fallback.textContent="ブログ側で開く";
                 td.appendChild(fallback);
               }
