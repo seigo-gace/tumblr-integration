@@ -610,6 +610,84 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(done["state"],"completed")
         self.assertEqual(calls,[("library.04",{"candidate_id":"one:456"})])
 
+    def test_registered_patrol_collects_fifty_in_fresh_pages_and_retains_cooldown(self):
+        from tumblrkit.api_safety import TumblrBudgetCooldown
+        probe=Probe()
+        calls=[]
+        def scan(action,target,payload):
+            calls.append(target)
+            if len(calls)==2:
+                raise TumblrBudgetCooldown(41)
+            start={1:0,3:20,4:40}[len(calls)]
+            count=10 if start==40 else 20
+            rows=[{"blog":"blog"+str(i),"candidate_id":"blog"+str(i)+":1","title":"post","type":"image"} for i in range(start,start+count)]
+            return {"verified":True,"rows":[{"blog":"oldcache","candidate_id":"oldcache:1"}]+rows,
+                    "page_rows":rows,"page_count":count,"complete":start==40,"next_target":"tag:art"}
+        probe.perform=scan
+        bot=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["art"]})
+        first=bot.turn("登録タグを巡回して",session_id="owner")
+        self.assertEqual(first["state"],"input_required",first)
+        self.assertEqual(first["patrol_resume_after_seconds"],41)
+        self.assertEqual(len(first["views"][0]["rows"]),20)
+        second=bot.turn("続ける",session_id="owner",request_id=first["request_id"])
+        self.assertEqual(second["state"],"completed",second)
+        views=first["views"]+second["views"]
+        self.assertEqual(len({v["patrol_group"] for v in views}),1)
+        self.assertEqual([row["result_index"] for v in views for row in v["rows"]],list(range(1,51)))
+        self.assertEqual(calls,["refresh:tag:art","tag:art","tag:art","tag:art"])
+
+    def test_selected_bulk_follow_one_confirmation_and_paced_exact_targets(self):
+        from tumblrkit.api_safety import TumblrBudgetCooldown
+        probe=Probe()
+        probe.preview=lambda action,target:{"blog":target,"title":target}
+        calls=[]
+        def perform(action,target,payload):
+            calls.append((action,target,payload))
+            if target=="second" and len(calls)==2:
+                raise TumblrBudgetCooldown(39)
+            return {"verified":True,"rows":[]}
+        probe.perform=perform
+        bot=Assistant(bridge=Bridge({"engagement":probe}),providers=[])
+        proposal=bot.turn("一括フォロー\nfirst\nsecond\nfirst",session_id="owner")
+        self.assertEqual(proposal["state"],"confirmation_required",proposal)
+        self.assertIn("2件",proposal["text"])
+        self.assertEqual(calls,[])
+        first=bot.turn(confirm=True,request_id=proposal["request_id"],session_id="owner")
+        self.assertEqual(first["state"],"input_required")
+        self.assertTrue(first["continue_follow_batch"])
+        waiting=bot.turn("続ける",request_id=first["request_id"],session_id="owner")
+        self.assertEqual(waiting["follow_resume_after_seconds"],39)
+        self.assertIn("未処理 1件",waiting["text"])
+        done=bot.turn("続ける",request_id=waiting["request_id"],session_id="owner")
+        self.assertEqual(done["state"],"completed",done)
+        self.assertIn("確認済み 2/2件",done["text"])
+        self.assertEqual(calls,[("engagement.follow","first",{}),("engagement.follow","second",{}),("engagement.follow","second",{})])
+
+    def test_bulk_follow_exhaustion_preserves_unprocessed_and_unknown_is_not_replayed(self):
+        probe=Probe()
+        probe.preview=lambda action,target:{"blog":target}
+        calls=[]
+        def perform(action,target,payload):
+            calls.append(target)
+            if calls==["one"]:raise ValueError("tumblr_budget_exhausted")
+            if target=="one":raise ValueError("engagement_post_uncertain")
+            return {"verified":True,"rows":[]}
+        probe.perform=perform
+        bot=Assistant(bridge=Bridge({"engagement":probe}),providers=[])
+        proposal=bot.turn("一括フォロー\none\ntwo",session_id="owner")
+        limited=bot.turn(confirm=True,request_id=proposal["request_id"],session_id="owner")
+        self.assertEqual(limited["state"],"input_required")
+        self.assertIn("未処理 2件",limited["text"])
+        uncertain=bot.turn("続ける",request_id=limited["request_id"],session_id="owner")
+        self.assertEqual(uncertain["state"],"input_required")
+        self.assertFalse(uncertain.get("continue_follow_batch",False))
+        done=bot.turn("続ける",request_id=uncertain["request_id"],session_id="owner")
+        self.assertEqual(done["state"],"failed")
+        self.assertIn("確認済み 1/2件",done["text"])
+        self.assertEqual(calls,["one","one","two"])
+        self.assertEqual(bot.turn("一括フォロー\nnot valid",session_id="owner")["state"],"failed")
+
     def test_registered_patrol_same_post_multiple_tags_has_one_result_number(self):
         probe=Probe()
         def scan(action,target,payload):
