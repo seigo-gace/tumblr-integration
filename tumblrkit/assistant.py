@@ -1604,7 +1604,9 @@ class Assistant:
         blocked_code = None
         # Sequential official calls share the existing durable quota.
         # No silent tag truncation, no retry of a failed request.
-        for _ in range(min(5, len(queue))):
+        for _ in range(5):
+            if not queue:
+                break
             tag = queue.pop(0)
             pages=self.dialog["registered_page_counts"].get(tag,0)
             target=("refresh:tag:" if not pages else "tag:")+tag
