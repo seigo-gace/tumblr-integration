@@ -37,7 +37,7 @@ def main():
                 [{"candidate_id":"candidate-001:1","blog":"candidate-001","post_id":"1",
                   "url":"https://candidate-001.tumblr.com/post/1","title":"Isolated library test",
                   "type":"image","date":"","thumbnail_url":"","text_excerpt":"",
-                  "tags":[],"note_count":0,"media_refs":[{"url":"https://64.media.tumblr.com/fixture-first.png","type":"image"},{"url":"https://64.media.tumblr.com/fixture-second.png","type":"image"}]}],1,True)
+                  "tags":[],"note_count":0,"media_refs":[{"url":"https://64.media.tumblr.com/fixture-first.png","type":"image"},{"url":"https://64.media.tumblr.com/fixture-second.png","type":"image"},{"url":"https://64.media.tumblr.com/fixture-first.png","type":"image"}]}],1,True)
             adapter=EngagementAdapter("owner",store,no_provider,None,None)
             adapter.history()
             with sqlite3.connect(store.path) as db:
@@ -144,6 +144,8 @@ def main():
                     assert saved.value.json()["verified"] is True
                     viewer=page.locator(".library-viewer").last
                     expect(viewer).to_contain_text("1 / 2")
+                    assert lib.value.json()["items"][0]["media_display_indices"]==[0,1]
+                    print("CHROMIUM_CACHED_DUPLICATE_MEDIA_HIDDEN=PASS",flush=True)
                     with page.expect_response(lambda res:res.url==base+"/library/progress") as saved:
                         viewer.get_by_role("button",name="次へ",exact=True).click()
                     assert saved.value.json()["verified"] is True

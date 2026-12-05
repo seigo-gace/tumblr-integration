@@ -167,6 +167,18 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(next(x for x in self.library.list()["items"] if x["candidate_id"]=="alpha:100")["seen"])
         self.assertEqual(self.library.list("favorite")["total"],0)
 
+    def test_cached_size_variants_keep_original_indexes_for_save_and_resume(self):
+        from tumblrkit.library import _display_indices
+        urls=["https://64.media.tumblr.com/asset_a/asset_b/s1280x1920/large.jpg",
+              "https://66.media.tumblr.com/asset_a/asset_b/s250x400/small.jpg",
+              "https://64.media.tumblr.com/asset_c/asset_d/s1280x1920/other.jpg",
+              "https://64.media.tumblr.com/hash/tumblr_example_1280.jpg",
+              "https://64.media.tumblr.com/hash/tumblr_example_500.jpg",
+              "https://64.media.tumblr.com/asset_c/asset_d/s1280x1920/other.jpg"]
+        media=[{"url":url,"type":"image"} for url in urls]
+        self.assertEqual(_display_indices(media),[0,2,3])
+        self.assertEqual(len(media),6)
+
     def test_later_media_indexes_are_not_silently_truncated_and_resume(self):
         media=[{"url":f"https://64.media.tumblr.com/image-{i}.jpg","type":"image"}
                for i in range(85)]

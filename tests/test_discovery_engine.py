@@ -644,11 +644,12 @@ class DiscoveryEngineTests(unittest.TestCase):
         self.assertEqual(rows[0]["candidate_id"],"legacy:7")
         self.assertEqual(rows[0]["media_json"],"[]")
 
-    def test_preserves_all_safe_image_video_media_refs_for_later_library(self):
+    def test_preserves_distinct_image_blocks_not_size_variants_or_video_posters(self):
         post={"blog_name":"one","id_string":"501","post_url":"https://one.tumblr.com/post/501",
               "summary":"media","timestamp":300,"content":[
                   {"type":"image","media":[{"url":"https://64.media.tumblr.com/a.jpg"},
-                                           {"url":"https://64.media.tumblr.com/b.jpg"}]},
+                                           {"url":"https://64.media.tumblr.com/a-small.jpg"}]},
+                  {"type":"image","media":[{"url":"https://64.media.tumblr.com/b.jpg"}]},
                   {"type":"video","media":{"url":"https://64.media.tumblr.com/c.mp4"},"poster":[{"url":"https://64.media.tumblr.com/c.jpg"}]},
                   {"type":"image","media":[{"url":"https://evil.invalid/out.jpg"}]}]}
         adapter,_=self.scanner([envelope([post])])
@@ -660,9 +661,24 @@ class DiscoveryEngineTests(unittest.TestCase):
             "https://64.media.tumblr.com/a.jpg",
             "https://64.media.tumblr.com/b.jpg",
             "https://64.media.tumblr.com/c.mp4",
-            "https://64.media.tumblr.com/c.jpg",
         ])
         self.assertEqual(record["thumbnail_url"],"https://64.media.tumblr.com/a.jpg")
+
+    def test_npf_one_image_with_many_sizes_and_legacy_mirror_is_one_image(self):
+        from tumblrkit.tumblr_read import discovery_media_refs
+        root="https://64.media.tumblr.com/asset_a/asset_b/"
+        wide=root+"s1280x1920/large.jpg"
+        small=root+"s250x400/small.jpg"
+        other="https://64.media.tumblr.com/asset_c/asset_d/s1280x1920/other.jpg"
+        photo={"type":"image","media":[{"url":wide,"width":1280},{"url":small,"width":250}]}
+        post={"content":[photo],"photos":[{"original_size":{"url":small}}],
+              "thumbnail_url":small}
+        self.assertEqual(discovery_media_refs(post),[{"url":wide,"type":"image"}])
+        post["content"].append({"type":"image","media":[{"url":other}]})
+        self.assertEqual([x["url"] for x in discovery_media_refs(post)],[wide,other])
+        post={"photos":[{"original_size":{"url":wide},"alt_sizes":[{"url":small}]}],
+              "thumbnail_url":small}
+        self.assertEqual(discovery_media_refs(post),[{"url":wide,"type":"image"}])
 
     def test_one_blog_can_be_present_in_multiple_sources_without_losing_links(self):
         store=DiscoveryStore(self.root/"discovery.sqlite3")

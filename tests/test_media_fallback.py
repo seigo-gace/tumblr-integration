@@ -72,7 +72,7 @@ class MediaFallbackTests(unittest.TestCase):
         self.assertEqual(candidate["type"],"video")
         self.assertEqual(candidate["media_refs"][0]["type"],"image")
 
-    def test_many_npf_renditions_are_preserved_without_silent_50_ref_drop(self):
+    def test_many_distinct_npf_blocks_are_preserved_without_counting_renditions(self):
         from tumblrkit.tumblr_read import discovery_media_refs,MAX_REPLY
         blocks=[]
         for image in range(25):
@@ -80,15 +80,14 @@ class MediaFallbackTests(unittest.TestCase):
                 {"url":f"https://64.media.tumblr.com/{image}-{size}.jpg"}
                 for size in range(4)]})
         refs=discovery_media_refs({"content":blocks})
-        self.assertEqual(len(refs),100)
-        self.assertEqual(refs[99]["url"],"https://64.media.tumblr.com/24-3.jpg")
-        # The official network response is bounded by MAX_REPLY bytes, not
-        # by a fabricated per-post count. Every safe URL in that response
-        # must remain eligible, including references beyond old position 512.
+        self.assertEqual(len(refs),25)
+        self.assertEqual(refs[24]["url"],"https://64.media.tumblr.com/24-0.jpg")
+        # No arbitrary media-count ceiling: all distinct blocks remain
+        # selectable, including references beyond old position 512.
         self.assertGreater(MAX_REPLY,500000)
         many={"content":[{"type":"image","media":[
-            {"url":f"https://64.media.tumblr.com/p-{index}.jpg"}
-            for index in range(700)]}]}
+            {"url":f"https://64.media.tumblr.com/p-{index}.jpg"}]}
+            for index in range(700)]}
         refs=discovery_media_refs(many)
         self.assertEqual(len(refs),700)
         self.assertEqual(refs[699]["url"],"https://64.media.tumblr.com/p-699.jpg")
@@ -115,9 +114,8 @@ class MediaFallbackTests(unittest.TestCase):
         import json
         refs=discovery_media_refs({"content":[{
             "type":"video",
-            "media":[{"url":f"https://64.media.tumblr.com/clip-{i}.mp4"}
-                     for i in range(540)]
-        }]})
+            "media":{"url":f"https://64.media.tumblr.com/clip-{i}.mp4"}
+        } for i in range(540)]})
         self.assertEqual(len(refs),540)
         self.add_post(False)
         with self.store._open() as db:
@@ -134,8 +132,12 @@ class MediaFallbackTests(unittest.TestCase):
         post={"video_url":"https://64.media.tumblr.com/legacy.mp4",
               "thumbnail_url":"https://64.media.tumblr.com/poster.jpg"}
         self.assertEqual(discovery_media_refs(post),[
-            {"url":"https://64.media.tumblr.com/legacy.mp4","type":"video"},
-            {"url":"https://64.media.tumblr.com/poster.jpg","type":"image"}])
+            {"url":"https://64.media.tumblr.com/legacy.mp4","type":"video"}])
+        from tumblrkit.discovery import DiscoveryEngine
+        post.update(blog_name="one",id_string="123",type="video")
+        candidate=DiscoveryEngine._post(post,set())
+        self.assertEqual(candidate["thumbnail_url"],"https://64.media.tumblr.com/poster.jpg")
+        self.assertEqual(candidate["media_refs"],discovery_media_refs(post))
 
     def test_without_direct_url_uses_verified_post_gallery_method(self):
         self.add_post(False)
