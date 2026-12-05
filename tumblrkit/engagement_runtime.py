@@ -209,12 +209,12 @@ class EngagementAdapter:
                 "WHERE action=? AND target=?",(action,target)).fetchone()
         return row
 
-    def _claim(self, action, target):
+    def _claim(self, action, target, explicit=False):
         with closing(self.store._open()) as db:
             db.execute(RECEIPTS)
             db.execute(UNDOS)
             db.execute("BEGIN IMMEDIATE")
-            self._lookup(db,action,target)
+            self._lookup(db,action,target,explicit=explicit)
             row=db.execute(
                 "SELECT state,provider_post_id,updated_at FROM engagement_receipts "
                 "WHERE action=? AND target=?",(action,target)).fetchone()
@@ -471,7 +471,7 @@ class EngagementAdapter:
                 path="/v2/blog/"+self.owner+".tumblr.com/post/reblog"
                 expected=201
             params={"id":candidate["post_id"],"reblog_key":reblog_key}
-        state=self._claim(action,target)
+        state=self._claim(action,target,explicit=explicit)
         if state:
             raise ValueError("engagement_reconcile_required")
         try:
