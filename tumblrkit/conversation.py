@@ -517,9 +517,9 @@ def single_owner_request(text):
     m=re.fullmatch(r"フォロ(?:ー)?"+end+r"\s*\n対象[:：]\s*(.+)",text)
     if m:
         return "follow",m.group(1).strip()
-    m=re.fullmatch(r"(?:(.+?)の)?(?:本投稿|元の投稿|元投稿|オリジナル投稿)(?:を)?(?:見せて|開いて|見たい|表示して|参照して)[。！!]*",text)
+    m=re.fullmatch(r"(?:(.+?)の)?(?:本投稿|元の投稿|元投稿|オリジナル投稿)(?:の本文)?(?:を)?(見せて|開いて|見たい|表示して|参照して|取得して|読んで)[。！!]*",text)
     if m:
-        return "original",(m.group(1) or "").strip()
+        return ("original" if m.group(2)=="開いて" else "original_read"),(m.group(1) or "").strip()
     return None
 
 
