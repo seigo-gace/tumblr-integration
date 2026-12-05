@@ -553,6 +553,36 @@ def explicit_blog_target(value):
     return None
 
 
+def explicit_post_target(value):
+    """Accept only exact first-party Tumblr post links or stable IDs."""
+    from urllib.parse import urlsplit
+    if not isinstance(value,str):
+        return None
+    value=value.strip()
+    if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",value):
+        return value
+    try:
+        url=urlsplit(value)
+        if url.scheme!="https" or url.username or url.password or url.port not in (None,443):
+            return None
+        host=(url.hostname or "").lower()
+        parts=[p for p in url.path.split("/") if p]
+        if host in ("www.tumblr.com","tumblr.com"):
+            if parts[:2]==["blog","view"]:
+                parts=parts[2:]
+            if len(parts)<2:
+                return None
+            blog,post_id=parts[:2]
+        elif re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}\.tumblr\.com",host) and parts[:1]==["post"] and len(parts)>=2:
+            blog,post_id=host.split(".")[0],parts[1]
+        else:
+            return None
+        ident=blog.lower()+":"+post_id
+        return ident if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",ident) else None
+    except ValueError:
+        return None
+
+
 def registered_patrol(text):
     """「登録されている#を巡回してフォローして」is one concrete request."""
     if not isinstance(text, str) or not text:
