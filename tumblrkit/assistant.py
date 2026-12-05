@@ -528,7 +528,12 @@ class Assistant:
                     response["operation_state"]=response["state"]
                     response["state"]="guidance"
                     response["recovery"]=True
-                    response["text"]+="\n未巡回の登録タグ "+str(len(suspended["tag_queue"]))+"件を保持しました。「続ける」で再開します。"
+                    response["text"]+="\n未巡回の登録タグ "+str(len(suspended["tag_queue"]))+"件を保持しました。"
+                    if response["operation_state"]=="completed":
+                        response["continue_patrol"]=True
+                        response["text"]+="残りの巡回を再開します。"
+                    else:
+                        response["text"]+="「続ける」で再開します。"
             elif record and record["dialog"].get("suspended_patrol"):
                 suspended=record["dialog"]["suspended_patrol"]
                 if response.get("state") in ("guidance","confirmation_required"):
@@ -538,7 +543,12 @@ class Assistant:
                     response["operation_state"]=response["state"]
                     response["state"]="guidance"
                     response["recovery"]=True
-                    response["text"]+="\n未巡回の登録タグ "+str(len(suspended["tag_queue"]))+"件を保持しました。「続ける」で再開します。"
+                    response["text"]+="\n未巡回の登録タグ "+str(len(suspended["tag_queue"]))+"件を保持しました。"
+                    if response["operation_state"]=="completed":
+                        response["continue_patrol"]=True
+                        response["text"]+="残りの巡回を再開します。"
+                    else:
+                        response["text"]+="「続ける」で再開します。"
             if previous_rows and "last_rows" not in self.dialog:
                 self.dialog["last_rows"]=previous_rows
             self._remember_result(response)
@@ -547,7 +557,7 @@ class Assistant:
                        and bool(self.dialog.get("current") or self.dialog.get("queue")
                                 or self.dialog.get("choices") or self.dialog.get("tag_queue")
                                 or self.dialog.get("follow_after") or self.dialog.get("follow_queue")
-                                or self.dialog.get("single_wait")))
+                                or self.dialog.get("single_wait") or self.dialog.get("single_follow_pending")))
             if confirmation or waiting:
                 next_id = response.get("request_id") if confirmation else None
                 next_id = next_id or uuid.uuid4().hex
@@ -622,6 +632,8 @@ class Assistant:
                              selected_action=action,selected_target=target)
         uttered = redact((message or "").strip())
         if selected_action is None:
+            if self.dialog.get("single_follow_pending") and uttered in ("続ける","続行","続けて"):
+                return self._single_owner_action("follow",self.dialog["single_follow_pending"])
             registration=tag_registration_request(message)
             single=single_owner_request(message)
             if registration is not None or (self.dialog.get("tag_import_mode") and not single):
@@ -1409,8 +1421,11 @@ class Assistant:
         else:
             response["text"]=blog+"："+response["text"]
             delay=result.detail.get("retry_after_seconds")
-            if type(delay) is int and 1<=delay<=60:
-                response["text"]+="\nAPI利用間隔："+str(delay)+"秒。経過後にフォローを依頼できます。"
+            if (result.detail.get("error_code")=="tumblr_budget_cooldown"
+                    and type(delay) is int and 1<=delay<=60):
+                self.dialog["single_follow_pending"]=blog
+                response=self._pack("guidance",blog+" のフォローを受け付けました。アプリのAPI利用間隔が解除されるまで "+str(delay)+"秒待機し、自動で実行します。まだフォローしていません。",False,recovery=True,provider="conversation",action="engagement.follow")
+                response["follow_resume_after_seconds"]=delay
             if not rows:
                 self.dialog["last_rows"]=[{"blog":blog,"title":blog,"candidate_id":None,"result_index":1}]
         return response
@@ -1423,10 +1438,12 @@ class Assistant:
         self.dialog["tag_import_mode"]=mode
         if not data:
             response=self._pack("guidance",
-                "Tumblrの「Your Tags → Manage」に表示されるタグ一覧を貼り付けてください。1行1タグ（#は省略可）。既存の登録は維持し、指定したタグだけを"+mode+"します。",
+                "登録したいタグを入力してください。1行1タグ（#は省略可）。既存の登録は維持し、指定したタグだけを"+mode+"します。",
                 False,recovery=True,provider="conversation")
             response["tag_import_pending"]=True
             return response
+        # Ignore only unprefixed structural list headings, never a literal #tag.
+        data=re.sub(r"(?m)^[ \t]*(?:下記|以下|次の|登録する)(?:の)?(?:ハッシュ)?タグ[：:]?[ \t]*$","",data)
         parts=[p.strip() for p in re.split(r"[,、\n]",data) if p.strip()]
         target="\n".join(p if p.startswith(("#","tag:")) else "#"+p for p in parts)
         if not parts or len(target)>16000:
@@ -1906,8 +1923,9 @@ class Assistant:
             # The typed preflight exception proves no write was attempted.
             # Keep the exact pending target; never replay the write automatically.
             self.pending[request_id]=item
-            response=self._pack("confirmation_required","フォロー対象："+target+"\nAPI利用間隔："+str(delay)+"秒。経過後にもう一度確認を押してください。まだフォローしていません。",False,recovery=True,request_id=request_id,action=action,provider="confirmed")
+            response=self._pack("confirmation_required","フォロー対象："+target+"\n承認済みです。アプリのAPI利用間隔 "+str(delay)+"秒後に自動で実行します。まだフォローしていません。",False,recovery=True,request_id=request_id,action=action,provider="confirmed")
             response["retry_after_seconds"]=delay
+            response["follow_resume_after_seconds"]=delay
         return response
 
     def _from_bridge(self, result, provider, confirmed=False, target=None):

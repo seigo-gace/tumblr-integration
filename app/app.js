@@ -810,7 +810,7 @@
       remove.addEventListener("click",function(){if(sending||assistantBusy)return;pendingRevisionJobs.splice(index,1);refreshAttachmentList();});
       chip.append(title,remove);attachmentList.appendChild(chip);
     });
-    instruction.required=selectedGoals.size===0 && pendingFiles.length===0;
+    instruction.required=pendingFiles.length===0;
   }
   attachmentPicker.addEventListener("change",function(){
     if(sending||assistantBusy){attachmentPicker.value="";return;}
@@ -875,30 +875,16 @@
     messages.scrollTop=messages.scrollHeight;
   }
   const goalButtons=Array.from(document.querySelectorAll("#goal-grid .goal"));
-  const goalSelection=document.getElementById("goal-selection");
-  const clearGoals=document.getElementById("clear-goals");
-  const selectedGoals=new Set();
-  function renderGoals(){
-    goalButtons.forEach(function(button){
-      const selected=selectedGoals.has(button.dataset.goal);
-      button.setAttribute("aria-pressed",selected?"true":"false");
-      button.classList.toggle("active",selected);
-    });
-    goalSelection.textContent=selectedGoals.size
-      ?"選択中："+Array.from(selectedGoals).join("・")+"（メッセージを入力、または送信で開始）"
-      :"";
-    instruction.required=selectedGoals.size===0 && pendingFiles.length===0;
-  }
   goalButtons.forEach(function(button){
     button.addEventListener("click",function(){
       const goal=button.dataset.goal;
-      if(selectedGoals.has(goal))selectedGoals.delete(goal);
-      else selectedGoals.add(goal);
-      renderGoals();
+      if(pending){
+        display("進行中の操作があります。回答または中断後にショートカットを開始できます。","system");
+        return;
+      }
+      post({message:goal,goals:[goal]},false,true);
     });
   });
-  clearGoals.addEventListener("click",function(){selectedGoals.clear();renderGoals();});
-  renderGoals();
   let lastText="";
   let pending=null;
   let pendingState=null;
@@ -1688,6 +1674,7 @@
     }
     cancelPatrolTimer();
     assistantBusy=true;
+    sendButton.disabled=true;
     document.getElementById("operation-status").textContent="AI応答を処理中";
     let sent=JSON.parse(JSON.stringify(payload));
     const continued=new Set();
@@ -1713,6 +1700,17 @@
       }else{
         apply(turn);
       }
+      const followDelay=turn.follow_resume_after_seconds;
+      if((turn.state==="input_required"||turn.state==="confirmation_required")&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(followDelay)&&followDelay>=1&&followDelay<=60){
+        const id=turn.request_id,kind=turn.state;
+        document.getElementById("operation-status").textContent="フォロー実行まで："+followDelay+"秒";
+        patrolTimer=setTimeout(()=>{
+          patrolTimer=null;
+          if(pending===id&&pendingState===kind&&!assistantBusy&&!sending)
+            post(kind==="confirmation_required"?{confirm:true,request_id:id}:{message:"続ける",request_id:id});
+        },followDelay*1000+100);
+        break;
+      }
       const delay=turn.patrol_resume_after_seconds;
       if(turn.state==="input_required"&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(delay)&&delay>=1&&delay<=60){
         const id=turn.request_id;
@@ -1730,16 +1728,16 @@
       sent={message:"続ける",request_id:turn.request_id};
       }
     }catch(error){fail();}
-    finally{assistantBusy=false;}
+    finally{assistantBusy=false;if(!sending)sendButton.disabled=false;}
   }
   form.addEventListener("submit",async function(event){
     event.preventDefault();
     if(sending||assistantBusy)return;
     const text=instruction.value.trim();
-    const longTagInput=tagImportPending||/^(?:登録タグ|タグ|Tumblrのフォロー中タグ)/.test(text)||/^#[^\n]+を登録/.test(text);
+    const longTagInput=tagImportPending||/^(?:登録タグ|タグ|Tumblrのフォロー中タグ|下記|以下|次の|これらの)/.test(text)||/^#[^\n]+を登録/.test(text);
     const maxLength=longTagInput?16064:2000;
     if(Array.from(text).length>maxLength){display("入力が長すぎます。切り捨てず、入力欄に保持しました。"+(longTagInput?"タグ一覧を分けて送信してください。":"タグ一覧の場合は「登録タグを追加」と送信してから入力してください。"),"system");return;}
-    const goals=Array.from(selectedGoals);
+    const goals=[];
     const files=pendingFiles.slice();
     if(!text&&!goals.length&&!files.length)return;
     const message=text;

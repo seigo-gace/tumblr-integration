@@ -643,6 +643,38 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(shown["state"],"completed")
             self.assertEqual({r["name"] for v in shown["views"] for r in v["rows"]},{"#old","#new","#日本語"})
 
+    def test_tag_instruction_headers_are_not_registered_as_tags(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store=DiscoveryStore(Path(folder)/"discovery.sqlite3")
+            bot=Assistant(providers=[],catalog_perform=lambda action,fields:perform(action,fields,{"discovery":store}))
+            turn=bot.turn("下記タグを登録しろ\n#cats\n#dogs",session_id="owner")
+            self.assertEqual(turn["state"],"completed",turn)
+            self.assertEqual(set(store.registered_tags()),{"cats","dogs"})
+            turn=bot.turn("以下のタグを追加してください",session_id="owner")
+            self.assertEqual(turn["state"],"input_required",turn)
+            turn=bot.turn("下記タグ：\n#日本語\n#下記タグ",session_id="owner",request_id=turn["request_id"])
+            self.assertEqual(turn["state"],"completed",turn)
+            self.assertEqual(set(store.registered_tags()),{"cats","dogs","日本語","下記タグ"})
+
+    def test_explicit_follow_cooldown_retains_exact_target_and_resumes(self):
+        from tumblrkit.api_safety import TumblrBudgetCooldown
+        probe=Probe()
+        calls=[]
+        def perform_follow(action,target,payload):
+            calls.append((action,target,payload))
+            if len(calls)==1:
+                raise TumblrBudgetCooldown(46)
+            return {"verified":True,"rows":[]}
+        probe.perform=perform_follow
+        bot=Assistant(bridge=Bridge({"engagement":probe}),providers=[])
+        first=bot.turn("demoをフォローして",session_id="owner")
+        self.assertEqual(first["state"],"input_required",first)
+        self.assertEqual(first["follow_resume_after_seconds"],46)
+        self.assertFalse(first["executed"])
+        done=bot.turn("続ける",session_id="owner",request_id=first["request_id"])
+        self.assertEqual(done["state"],"completed",done)
+        self.assertEqual(calls,[("engagement.follow","demo",{"explicit_target":True})]*2)
+
     def test_full_pasted_tag_list_and_long_answer_are_not_truncated(self):
         with tempfile.TemporaryDirectory() as folder:
             store=DiscoveryStore(Path(folder)/"discovery.sqlite3")

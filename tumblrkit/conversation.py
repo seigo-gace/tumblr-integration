@@ -490,6 +490,10 @@ def tag_registration_request(text):
     mode=heads.get(first.strip())
     if mode:
         return mode,rest.strip()
+    # Instruction headers are never literal tag names.
+    header=re.fullmatch(r"(?:下記|以下|次の|これらの)(?:の)?(?:ハッシュ)?タグ(?:を)?(?:登録|追加|解除)(?:して(?:ください|くれ)?|しろ|する|お願い)?[。！!：:]*",first.strip())
+    if header:
+        return ("解除" if "解除" in first else "登録"),rest.strip()
     # Common direct instructions, not discussion, negation, or a new tool.
     suffix=r"(?:して(?:ください|くれ)?|しろ|する|お願い)?[。！!]*"
     command=r"(?:タグ(?:を)?(?:登録|追加)|登録タグ(?:を)?追加)"
