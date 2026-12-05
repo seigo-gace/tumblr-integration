@@ -129,6 +129,8 @@ def main():
                     page.set_viewport_size({"width":1280,"height":900})
                     with page.expect_response(lambda res:res.url==base+"/assistant"):
                         page.locator("#abort").click()
+                    expect(page.locator("#operation-status")).to_have_text("中断")
+                    expect(page.locator("#send")).to_be_enabled()
                     page.locator("#instruction").fill("")
                     print("CHROMIUM_RESPONSIVE_SPLIT_TABLET_BREAKPOINTS=PASS",flush=True)
                     page.locator("#instruction").fill("実ブラウザの保存試験")
@@ -335,6 +337,8 @@ def main():
                     expect(page.locator("#messages")).to_contain_text("投稿する本文")
                     with page.expect_response(lambda res:res.url==base+"/assistant"):
                         page.locator("#abort").click()
+                    expect(page.locator("#operation-status")).to_have_text("中断")
+                    expect(page.locator("#send")).to_be_enabled()
                     print("CHROMIUM_DIRECT_SHORTCUT=PASS",flush=True)
                     page.locator("#instruction").fill("交流履歴を見る")
                     page.locator("#send").click()
