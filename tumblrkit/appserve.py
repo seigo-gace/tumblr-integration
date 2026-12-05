@@ -612,6 +612,23 @@ class _Handler(BaseHTTPRequestHandler):
                                            if a.action_id in BRIDGE_ROUTES else False)}
                                         for a in CATALOG]})
             return
+        if parts.path == "/admin/summary":
+            if not _authorized(self):
+                self._unauthorized();return
+            if parts.query:
+                self._json(400,{"error":"admin_query_invalid"});return
+            try:
+                from contextlib import closing
+                from tumblrkit.core import connect
+                from tumblrkit.campaign_runtime import CampaignContest
+                from tumblrkit.campaign_contacts import SMTPMail,approved_privacy_text
+                with closing(connect(str(self.server.draft_store.path))) as db:
+                    result=CampaignContest(db).dashboard_summary()
+                result["mail_configured"]=SMTPMail().ready()
+                result["privacy_published"]=approved_privacy_text() is not None
+            except (ValueError,sqlite3.Error,OSError):
+                self._json(503,{"error":"admin_summary_unavailable"});return
+            self._json(200,result);return
         if parts.path == "/campaigns":
             if not _authorized(self):
                 self._unauthorized()
@@ -852,7 +869,7 @@ class _Handler(BaseHTTPRequestHandler):
         if parts.path.startswith("/session/ticket/"):
             self._unauthorized()
             return
-        name = "index.html" if parts.path in ("/", "/index.html") else parts.path[1:]
+        name = "index.html" if parts.path in ("/", "/index.html", "/admin") else parts.path[1:]
         if name in INSTALL_ASSET_NAMES:
             asset=self.server.release / name
             if asset.is_file():
