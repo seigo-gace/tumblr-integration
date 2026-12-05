@@ -17,7 +17,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from tumblrkit.bridge import ALLOWED, CONFIRM, Bridge, ActionRequest
+from tumblrkit.bridge import ALLOWED, CONFIRM, Bridge, ActionRequest, ActionResult
 from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
     everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting, consultation_request,
@@ -508,7 +508,10 @@ class Assistant:
         if record is not None:
             self._scoped_turns.pop(key, None)
         try:
+            previous_rows=list(self.dialog.get("last_rows",[]))
             response = self._turn(**args)
+            if previous_rows and "last_rows" not in self.dialog:
+                self.dialog["last_rows"]=previous_rows
             self._remember_result(response)
             confirmation = response.get("state") == "confirmation_required"
             waiting = (not confirmation and response.get("state") == "guidance"
@@ -1252,7 +1255,7 @@ class Assistant:
                 if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog):
                     row["result_index"]=len(rows)+1
                     rows.append({k:row.get(k) for k in ("blog","candidate_id","title","url","result_index")})
-        if rows:
+        if any(isinstance(v,dict) and v.get("action")=="tumblr.discover" for v in views):
             self.dialog["last_rows"]=rows
 
     def _single_owner_action(self,kind,target):
@@ -1274,15 +1277,18 @@ class Assistant:
             chosen=rows[n-1]
         reference=target in ("","この","その","この投稿","その投稿","このブログ","そのブログ","さっきの投稿","さっきのブログ")
         if chosen is None and reference:
-            options=rows if kind=="original" else list({r["blog"]:r for r in rows}.values())
-            if kind=="original":
+            options=rows if kind in ("original","original_read") else list({r["blog"]:r for r in rows}.values())
+            if kind in ("original","original_read"):
                 options=[r for r in options if r.get("candidate_id")]
             if len(options)==1:
                 chosen=options[0]
             elif options:
                 return ask("どの候補ですか？\n"+"\n".join(str(r["result_index"])+"番："+r["blog"]+" "+str(r.get("title") or "") for r in options))
-        if kind=="original":
+        if kind in ("original","original_read"):
             candidate=chosen.get("candidate_id") if chosen else None
+            if not candidate and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",target):
+                candidate=target
+                chosen=next((r for r in rows if r.get("candidate_id")==candidate),{"title":candidate})
             if not isinstance(candidate,str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",candidate):
                 return ask("参照する投稿の番号を指定してください。")
             blog,post_id=candidate.split(":")
@@ -1291,6 +1297,37 @@ class Assistant:
             response["view"]={"kind":"records","status":"connected","title":"本投稿："+blog,
                               "columns":["title","url"],"rows":[{"title":chosen.get("title") or blog,"url":url},
                               {"title":"ブログ側の投稿リンク","url":"https://"+blog+".tumblr.com/post/"+post_id}],"total":2}
+            if kind=="original_read":
+                adapter=self.bridge.adapters.get("tumblr")
+                if not adapter or not all(hasattr(adapter,k) for k in ("blog","token_file","transport","token_provider")):
+                    response.update(state="not_connected",text="本投稿の取得先が未接続です。リンクのみ表示します。",recovery=True)
+                    return response
+                from tumblrkit.discovery import DiscoveryEngine
+                try:
+                    detail=DiscoveryEngine(adapter.blog,adapter.token_file,adapter.transport,
+                                           token_provider=adapter.token_provider).recheck_candidate(candidate,include_content=True)
+                except ValueError as exc:
+                    failure=self._from_bridge(ActionResult(uuid.uuid4().hex,"tumblr.discover","failed",
+                                                          {"error_code":str(exc)}),"conversation")
+                    response.update(state="failed",text="本投稿を取得できませんでした。"+failure["text"],recovery=True)
+                    return response
+                if detail.get("verified") is not True or detail.get("state")!="visible":
+                    response.update(state="failed",text="本投稿は現在公式APIから取得できません。",recovery=True)
+                    return response
+                body=detail.get("body")
+                if body is None:
+                    text="本投稿の存在を公式APIで確認しましたが、本文は返されませんでした。"
+                elif body:
+                    text="本投稿の本文（公式API取得）\n"+body
+                else:
+                    text="本投稿を公式APIで取得しました。テキスト本文はありません。"
+                media=detail.get("media_refs",[])
+                if media:
+                    text+="\nメディア参照："+str(len(media))+"件。"
+                response.update(text=text,executed=True)
+                response["view"]["rows"].extend({"title":"メディア "+str(i+1),"url":m["url"]}
+                    for i,m in enumerate(media))
+                response["view"]["total"]=len(response["view"]["rows"])
             return response
         blog=chosen.get("blog") if chosen else explicit_blog_target(target)
         if not blog:
@@ -1308,7 +1345,8 @@ class Assistant:
             delay=result.detail.get("retry_after_seconds")
             if type(delay) is int and 1<=delay<=60:
                 response["text"]+="\nAPI利用間隔："+str(delay)+"秒。経過後にフォローを依頼できます。"
-            self.dialog["last_rows"]=[{"blog":blog,"title":blog,"candidate_id":None,"result_index":1}]
+            if not rows:
+                self.dialog["last_rows"]=[{"blog":blog,"title":blog,"candidate_id":None,"result_index":1}]
         return response
 
     def _import_registered_tags(self,mode,data):
