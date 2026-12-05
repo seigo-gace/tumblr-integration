@@ -11,6 +11,7 @@ from tumblrkit.tumblr_read import normalize_blog, media_thumbnail, discovery_med
 from tumblrkit.discovery_store import DiscoveryStore
 
 SOURCE_LIMIT=10
+TAG_PAGE_LIMIT=20
 TAG_INVALID=re.compile(r"[\x00-\x1f\x7f/?#&=<>]")
 
 class DiscoveryEngine:
@@ -160,6 +161,7 @@ class DiscoveryEngine:
         refresh=isinstance(target,str) and target.startswith("refresh:")
         mode,term=self.source_spec(target[8:] if refresh else target)
         source=mode+":"+term
+        page_limit=TAG_PAGE_LIMIT if mode in ("tag","related") else SOURCE_LIMIT
         checkpoint=self.store.checkpoint(source)
         if checkpoint["complete"] and not refresh:
             return self._result(source,mode,checkpoint,from_cache=True)
@@ -171,24 +173,24 @@ class DiscoveryEngine:
             if not self.store.is_selected_blog(term):
                 raise ValueError("discovery_blog_not_selected")
         if mode=="following":
-            path="/v2/user/following?"+urlencode({"limit":SOURCE_LIMIT,"offset":offset})
+            path="/v2/user/following?"+urlencode({"limit":page_limit,"offset":offset})
         elif mode=="followers":
             path="/v2/blog/"+self.blog+".tumblr.com/followers?"+urlencode({
-                "limit":SOURCE_LIMIT,"offset":offset})
+                "limit":page_limit,"offset":offset})
         elif mode=="blog":
             # Blog posts officially support integer offset. A timestamp-based
             # cursor could drop posts that share the same publication second.
             # Preserve old persisted timestamp checkpoints until an explicit
             # refresh, rather than silently treating seconds as an offset.
             legacy_cursor=(not refresh and self.store.blog_cursor_kind(source)=="timestamp")
-            args={"limit":SOURCE_LIMIT,"npf":"true"}
+            args={"limit":page_limit,"npf":"true"}
             if legacy_cursor:
                 args["before"]=offset
             else:
                 args["offset"]=offset
             path="/v2/blog/"+term+".tumblr.com/posts?"+urlencode(args)
         else:
-            args={"tag":term,"limit":SOURCE_LIMIT,"filter":"text"}
+            args={"tag":term,"limit":page_limit,"filter":"text"}
             if offset>0: args["before"]=offset
             path="/v2/tagged?"+urlencode(args)
         # Shared provider-call budget is reserved before every read, even on error.
@@ -209,7 +211,7 @@ class DiscoveryEngine:
             count_key="total_blogs" if mode=="following" else "total_users"
             records=payload.get(key)
             count=payload.get(count_key)
-            if not isinstance(records,list) or len(records)>SOURCE_LIMIT:
+            if not isinstance(records,list) or len(records)>page_limit:
                 raise ValueError("discovery_response_unverified")
             if not isinstance(count,int) or isinstance(count,bool) or count<0:
                 raise ValueError("discovery_response_unverified")
@@ -220,7 +222,7 @@ class DiscoveryEngine:
                 raise ValueError("discovery_page_incomplete")
             blocked=self.store.excluded_blogs()
             unique={}
-            for item in records[:SOURCE_LIMIT]:
+            for item in records[:page_limit]:
                 row=self._blog(item,blocked)
                 if row is None:
                     # An explicit local exclusion may discard a valid blog.
@@ -236,7 +238,7 @@ class DiscoveryEngine:
                         raise ValueError("discovery_page_blog_unverified")
                     continue
                 unique[row["name"]]=row
-            next_cursor=offset+len(records[:SOURCE_LIMIT])
+            next_cursor=offset+len(records[:page_limit])
             complete=next_cursor>=count or not records
             self.store.save_page(source,list(unique.values()),[],next_cursor,
                                  complete=complete,watermark=str(count))
@@ -248,11 +250,11 @@ class DiscoveryEngine:
                 if not isinstance(blog_info,dict) or normalize_blog(blog_info.get("name",""))!=term:
                     raise ValueError("discovery_blog_identity_unverified")
                 payload=payload.get("posts")
-            if not isinstance(payload,list) or len(payload)>SOURCE_LIMIT:
+            if not isinstance(payload,list) or len(payload)>page_limit:
                 raise ValueError("discovery_response_unverified")
             blocked=self.store.excluded_blogs()
             unique={}
-            for item in payload[:SOURCE_LIMIT]:
+            for item in payload[:page_limit]:
                 post=self._post(item,blocked)
                 if post is None:
                     if not isinstance(item,dict):
@@ -271,13 +273,13 @@ class DiscoveryEngine:
                     raise ValueError("discovery_blog_post_mismatch")
                 unique[post["candidate_id"]]=post
             timestamps=[]
-            for item in payload[:SOURCE_LIMIT]:
+            for item in payload[:page_limit]:
                 if not isinstance(item,dict):
                     raise ValueError("discovery_page_timestamp_invalid")
                 featured=item.get("featured_timestamp")
                 when=featured if isinstance(featured,int) and not isinstance(featured,bool) and featured>0 else item.get("timestamp")
                 if not isinstance(when,int) or isinstance(when,bool) or when<=0:
-                    if len(payload)>=SOURCE_LIMIT and (mode!="blog" or legacy_cursor):
+                    if len(payload)>=page_limit and (mode!="blog" or legacy_cursor):
                         raise ValueError("discovery_page_timestamp_invalid")
                     continue
                 timestamps.append(when)
@@ -287,7 +289,7 @@ class DiscoveryEngine:
                 # does not skip same-second posts. A verified empty page ends it.
                 # Check the response length, not filtered candidate count.
                 next_cursor=offset+len(payload)
-                complete=len(payload)<SOURCE_LIMIT
+                complete=len(payload)<page_limit
                 self.store.save_page(source,
                                      [{"name":p["blog"],"url":"https://"+p["blog"]+".tumblr.com"}
                                       for p in unique.values()],list(unique.values()),
@@ -295,7 +297,7 @@ class DiscoveryEngine:
                                      watermark=str(max(timestamps)) if timestamps else checkpoint["watermark"],
                                      cursor_kind="offset" if refresh else None)
                 return self._result(source,mode,self.store.checkpoint(source))
-            if len(payload)>=SOURCE_LIMIT:
+            if len(payload)>=page_limit:
                 # The 'before' cursor is seconds-based and exclusive.
                 # A full page with a tied oldest timestamp may have unseen
                 # posts in that same second; never claim exhaustive coverage.
@@ -304,7 +306,7 @@ class DiscoveryEngine:
                 if offset and before>=offset:
                     raise ValueError("discovery_pagination_not_advancing")
             advance=bool(timestamps and before<offset) if offset else bool(timestamps)
-            complete=len(payload)<SOURCE_LIMIT
+            complete=len(payload)<page_limit
             next_cursor=before if advance else offset
             self.store.save_page(source,
                                  [{"name":p["blog"],"url":"https://"+p["blog"]+".tumblr.com"}
@@ -317,6 +319,8 @@ class DiscoveryEngine:
             # previously saved posts. Distinguish observed from newly saved.
             result["page_blogs"]=list(dict.fromkeys(
                 p["blog"] for p in unique.values() if p["blog"]!=self.blog))
+            result["page_rows"]=[{k:p[k] for k in ("blog","candidate_id","title","type","date","thumbnail_url","url")} for p in unique.values()]
+            result["page_count"]=len(payload)
         return result
 
     def _result(self,source,mode,checkpoint,from_cache=False,offset=0):
