@@ -493,6 +493,55 @@ def main():
                     finally:
                         server.httpd.assistant.bridge.adapters["engagement"]=adapter
                     print("CHROMIUM_AUXILIARY_FOLLOW_BUTTON_DISPATCH=PASS",flush=True)
+                    # Real HTTP/browser patrol with three isolated provider pages.
+                    # No real Tumblr requests or external writes are made by this fixture.
+                    class PatrolProbe:
+                        def __init__(self):self.calls=[]
+                        def perform(self,action,target,payload):
+                            self.calls.append(target)
+                            start=(len(self.calls)-1)*20
+                            count=10 if start==40 else 20
+                            assert start<=40
+                            rows=[{"blog":"candidate-"+str(i).zfill(3),"candidate_id":"candidate-"+str(i).zfill(3)+":1",
+                                   "title":"Patrol "+str(i),"type":"image","url":"https://candidate-"+str(i).zfill(3)+".tumblr.com/post/1"}
+                                  for i in range(start+1,start+count+1)]
+                            return {"verified":True,"rows":rows,"page_rows":rows,"page_count":count,
+                                    "complete":start==40,"next_target":"tag:patrol-browser"}
+                    patrol=PatrolProbe()
+                    bulk=FollowProbe()
+                    assistant=server.httpd.assistant
+                    prior_tumblr=assistant.bridge.adapters.get("tumblr")
+                    prior_catalog=assistant.catalog_perform
+                    assistant.bridge.adapters["tumblr"]=patrol
+                    assistant.bridge.adapters["engagement"]=bulk
+                    assistant.catalog_perform=lambda action,payload:({"verified":True,"tags":["patrol-browser"]}
+                        if action=="discovery.registered_tags" else prior_catalog(action,payload))
+                    try:
+                        page.locator("#instruction").fill("登録タグを巡回して")
+                        page.locator("#send").click()
+                        results=page.locator(".discovery-results").filter(has=page.get_by_role("heading",name="#patrol-browser の巡回結果"))
+                        expect(results).to_have_count(1)
+                        expect(results.locator("tbody tr")).to_have_count(50)
+                        expect(page.locator("#send")).to_be_enabled()
+                        assert patrol.calls==["refresh:tag:patrol-browser","tag:patrol-browser","tag:patrol-browser"],patrol.calls
+                        results.get_by_role("button",name="表示中を全選択").click()
+                        expect(results.locator(".follow-count")).to_have_text("50ブログ選択中（最大50件）")
+                        expect(results.locator('input[type="checkbox"]:checked')).to_have_count(50)
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as proposed:
+                            results.get_by_role("button",name="選択したブログを一括フォロー").click()
+                        assert proposed.value.json()["state"]=="confirmation_required"
+                        assert bulk.calls==[]
+                        page.locator("#confirm").click()
+                        expect(page.locator("#messages")).to_contain_text("確認済み 50/50件",timeout=30000)
+                        expect(page.locator("#send")).to_be_enabled()
+                        assert bulk.calls==[("engagement.follow","candidate-"+str(i).zfill(3),{}) for i in range(1,51)],bulk.calls
+                        expect(results.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
+                        print("CHROMIUM_PATROL_FIFTY_AND_BULK_FOLLOW=PASS",flush=True)
+                    finally:
+                        assistant.catalog_perform=prior_catalog
+                        assistant.bridge.adapters["engagement"]=adapter
+                        if prior_tumblr is None:assistant.bridge.adapters.pop("tumblr",None)
+                        else:assistant.bridge.adapters["tumblr"]=prior_tumblr
                     for command, field in (("既読にする","seen"),("お気に入りに登録","favorite"),
                                            ("あとで見るに登録","watch_later")):
                         page.locator("#instruction").fill(command+"\n候補ID: candidate-001:1")
