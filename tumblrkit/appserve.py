@@ -1546,7 +1546,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._unauthorized()
             return
         try:
-            payload = json.loads(self._read_body(32768).decode("utf-8"))
+            # Existing 16k-character tag import may occupy >32 KiB in UTF-8.
+            payload = json.loads(self._read_body(131072).decode("utf-8"))
         except (ValueError, json.JSONDecodeError, UnicodeError):
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
