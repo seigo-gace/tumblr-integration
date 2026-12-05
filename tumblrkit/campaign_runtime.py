@@ -1044,9 +1044,10 @@ class CampaignContest:
             link=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id=? AND source_post_id='campaign-tumblr-entry'",(ident,)).fetchone()
             notices=self.db.execute("SELECT COUNT(*),COALESCE(SUM(n.state='verified'),0) FROM campaign_notifications n "
                  "JOIN campaign_outcomes o ON o.event_id=n.event_id WHERE o.campaign_id=?",(ident,)).fetchone()
+            starts=self.db.execute("SELECT starts_at FROM campaign_entry_modes WHERE campaign_id=?",(ident,)).fetchone()
             purged=bool(retention and retention[1] is not None)
             campaigns.append({"campaign_id":ident,"title":row.get("campaign_title",row["prize"]),
-                 "prize":row["prize"],"deadline":row["deadline"],"state":row["state"],
+                 "prize":row["prize"],"starts_at":starts[0] if starts else None,"deadline":row["deadline"],"state":row["state"],
                  "accepting":row["state"]=="open" and row["deadline"]>now,
                  "planned_winners":row["winner_count"],
                  "entries":retention[2] if purged else counts[0],
