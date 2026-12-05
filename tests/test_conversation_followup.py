@@ -527,6 +527,33 @@ function harness() {
     await h.fireTimers();
     assert.deepEqual(h.calls[2],{confirm:true,request_id:"approved"});
   }
+  {
+    const h=harness();
+    await h.send("投稿",{state:"confirmation_required",request_id:"must-preserve",recovery:true});
+    await h.context.post({selected_action:"engagement.like",selected_target:"demo:1"});
+    assert.equal(h.calls.length,1);
+    assert.ok(h.notices.some(text=>text.includes("今回の操作は送信していません")));
+    h.replies.push(h.done);
+    await h.click("confirm");
+    assert.deepEqual(h.calls[1],{confirm:true,request_id:"must-preserve"});
+  }
+  {
+    const h=harness();
+    await h.send("登録タグを巡回して",{...h.waiting("patrol"),patrol_active:true,patrol_resume_after_seconds:46});
+    h.replies.push({state:"draft_saved",text:"保存"});
+    await h.click("draft");
+    assert.equal(h.timers.size,1);
+    h.replies.push(h.done);
+    await h.fireTimers();
+    assert.deepEqual(h.calls[2],{message:"続ける",request_id:"patrol"});
+  }
+  {
+    const h=harness();
+    await h.send("巡回",{...h.waiting("patrol"),patrol_active:true,patrol_resume_after_seconds:46});
+    h.replies.push({...h.waiting("next"),patrol_active:true});
+    await h.context.post({message:"demoをフォローして"},false,true);
+    assert.equal(h.calls[1].request_id,"patrol");
+  }
   for (const id of ["confirm", "abort", "draft"]) {
     const h = harness();
     const reply = id === "confirm"
