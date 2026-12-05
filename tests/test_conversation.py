@@ -507,6 +507,32 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(len(probe.seen),12)
             self.assertEqual(set(target for _,target in probe.seen),{"refresh:tag:"+tag for tag in tags})
 
+    def test_registered_patrol_preserves_numbered_results_across_batches(self):
+        probe=Probe()
+        tags=["tag"+str(i) for i in range(7)]
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            if action=="tumblr.discover":
+                blog=target.rsplit(":",1)[1]
+                return {"verified":True,"rows":[{"blog":blog,"candidate_id":blog+":123","title":blog,"type":"text","url":"https://"+blog+".tumblr.com/post/123"}]}
+            self.assertEqual(payload,{"explicit_target":True})
+            return {"verified":True,"rows":[]}
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":tags})
+        first=assistant.turn("登録タグを巡回して",session_id="owner")
+        self.assertEqual(first["state"],"input_required")
+        self.assertEqual([v["rows"][0]["result_index"] for v in first["views"]],[1,2,3,4,5])
+        second=assistant.turn("続ける",session_id="owner",request_id=first["request_id"])
+        self.assertEqual(second["state"],"completed")
+        self.assertEqual([v["rows"][0]["result_index"] for v in second["views"]],[6,7])
+        result=assistant.turn("1番をフォローして",session_id="owner",request_id=second["context_id"])
+        self.assertEqual(result["state"],"completed",result)
+        self.assertEqual(probe.seen[-1],("engagement.follow","tag0"))
+        opened=assistant.turn("7番の本投稿を開いて",session_id="owner",request_id=result["context_id"])
+        self.assertEqual(opened["view"]["rows"][0]["url"],"https://www.tumblr.com/tag6/123")
+        self.assertEqual(len(probe.seen),8)
+
     def test_tag_registration_without_scan_and_removal_of_legacy_checkpoint(self):
         with tempfile.TemporaryDirectory() as folder:
             store=DiscoveryStore(Path(folder)/"discovery.sqlite3")

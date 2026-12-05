@@ -1244,7 +1244,8 @@ class Assistant:
 
     def _remember_result(self,response):
         views=response.get("views") or ([response["view"]] if isinstance(response.get("view"),dict) else [])
-        rows=[]
+        append_patrol=self.dialog.pop("append_patrol_rows",False)
+        rows=list(self.dialog.get("last_rows",[])) if append_patrol else []
         for view in views:
             if not isinstance(view,dict) or view.get("action")!="tumblr.discover":
                 continue
@@ -1402,6 +1403,7 @@ class Assistant:
                                 + response["text"])
             return response
         self.dialog["tag_queue"] = tags
+        self.dialog["last_rows"] = []
         self.dialog["registered_active"] = True
         self.dialog["registered_total"] = len(tags)
         self.dialog["registered_ok"] = 0
@@ -1491,6 +1493,7 @@ class Assistant:
                 response = self._pack("failed" if failed else "completed",summary,
                                       bool(ok) and not failed,recovery=bool(failed),provider="conversation")
         if views:
+            self.dialog["append_patrol_rows"] = True
             response["views"] = views + response.get("views", [])
         return response
 
