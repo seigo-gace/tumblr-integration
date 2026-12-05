@@ -457,6 +457,56 @@
     messages.appendChild(section);messages.scrollTop=messages.scrollHeight;
     await render();
   }
+  const followSelection=new Set();
+  const followName=value=>typeof value==="string"&&/^[a-z0-9][a-z0-9-]{0,62}$/.test(value);
+  function updateFollowSelection(){
+    document.querySelectorAll(".follow-choice input").forEach(input=>{
+      input.checked=followSelection.has(input.value);
+    });
+    document.querySelectorAll(".follow-selection").forEach(bar=>{
+      const count=bar.querySelector(".follow-count"),run=bar.querySelector(".bulk-follow");
+      if(count)count.textContent=followSelection.size+"ブログ選択中（最大50件）";
+      if(run)run.disabled=followSelection.size===0;
+    });
+  }
+  function followChoice(blog){
+    const label=document.createElement("label");label.className="follow-choice";
+    const input=document.createElement("input");input.type="checkbox";input.value=blog;
+    input.setAttribute("aria-label",blog+"を一括フォロー対象に選択");
+    input.checked=followSelection.has(blog);
+    input.addEventListener("change",()=>{
+      if(input.checked){
+        if(followSelection.size>=50&&!followSelection.has(blog)){
+          display("一度に選択できるフォロー対象は50ブログです。現在の選択を実行または解除してください。","system");
+        }else followSelection.add(blog);
+      }else followSelection.delete(blog);
+      updateFollowSelection();
+    });
+    label.append(input,document.createTextNode("選択"));return label;
+  }
+  function followControls(parent,visibleBlogs){
+    const bar=document.createElement("div");bar.className="follow-selection";
+    const count=document.createElement("span");count.className="follow-count";count.setAttribute("role","status");
+    const select=document.createElement("button");select.type="button";select.textContent="表示中を全選択";
+    select.addEventListener("click",()=>{
+      const names=[...new Set(visibleBlogs().filter(followName))];
+      const extra=names.filter(name=>!followSelection.has(name));
+      if(followSelection.size+extra.length>50){
+        display("選択が50ブログを超えます。現在の選択を解除するか、対象を個別に選んでください。","system");return;
+      }
+      names.forEach(name=>followSelection.add(name));updateFollowSelection();
+    });
+    const clear=document.createElement("button");clear.type="button";clear.textContent="選択解除";
+    clear.addEventListener("click",()=>{followSelection.clear();updateFollowSelection();});
+    const run=document.createElement("button");run.type="button";run.className="bulk-follow";run.textContent="選択したブログを一括フォロー";
+    run.addEventListener("click",()=>{
+      if(!followSelection.size)return;
+      const names=[...followSelection];
+      post({message:"一括フォロー\n"+names.join("\n")},false,true);
+    });
+    count.textContent=followSelection.size+"ブログ選択中（最大50件）";run.disabled=!followSelection.size;
+    bar.append(count,select,clear,run);parent.appendChild(bar);
+  }
   async function showFollowCandidates(offset=0,oldPanel=null,saved=null){
     try{
       if(!saved){
@@ -475,13 +525,14 @@
       const progress=document.createElement("p");
       progress.textContent="全"+saved.total+"件 / "+(saved.blogs.length?offset+1:0)+"～"+Math.min(offset+saved.blogs.length,saved.total)+"件";
       panel.appendChild(progress);
+      if(saved.blogs.length)followControls(panel,()=>saved.blogs.map(b=>b.name));
       if(!saved.blogs.length){
         const line=document.createElement("p");
         line.textContent="保存済みのブログ候補がありません。まず巡回で探してください。";
         panel.appendChild(line);
       }
       saved.blogs.forEach(function(blog){
-        if(!blog||typeof blog.name!=="string")return;
+        if(!blog||!followName(blog.name))return;
         const row=document.createElement("div");row.className="library-controls";
         const label=document.createElement("span");label.textContent=blog.name;
         const propose=document.createElement("button");
@@ -491,7 +542,7 @@
           post({message:blog.name+"をフォローして"},false,true)
             .finally(function(){propose.disabled=false;});
         });
-        row.append(label,propose);panel.appendChild(row);
+        row.append(followChoice(blog.name),label,propose);panel.appendChild(row);
       });
       const pager=document.createElement("div");pager.className="library-controls";
       const previous=document.createElement("button");previous.type="button";previous.textContent="前へ";
@@ -943,6 +994,7 @@
     messages.appendChild(section);
     messages.scrollTop=messages.scrollHeight;
   }
+  const patrolGroups=new Map();
   function renderView(view){
     if(view&&view.status==="connected"){
       if(view.kind==="library_page"){
@@ -1027,6 +1079,18 @@
     }
     if(!view||view.kind!=="records"||view.status!=="connected"||
        !Array.isArray(view.columns)||!Array.isArray(view.rows))return;
+    // A registered tag may arrive in several official API pages. Keep a
+    // single result panel per tag and merge by verified candidate identity.
+    const group=view.action==="tumblr.discover"&&typeof view.patrol_group==="string"?view.patrol_group:null;
+    const prior=group?patrolGroups.get(group):null;
+    if(group){
+      const items=new Map();
+      for(const row of [...(prior?.rows||[]),...view.rows]){
+        if(row&&typeof row.candidate_id==="string")items.set(row.candidate_id,row);
+      }
+      const merged=[...items.values()];
+      view={...view,rows:merged,total:merged.length,truncated:false};
+    }
     const allowed=new Set(["title","type","date","url","label","value","period","name","status","thumbnail_url","rank","cohort","quantity","account_names","result_checked"]);
     const columns=Array.from(new Set(view.columns.filter(function(key){return typeof key==="string"&&allowed.has(key);})));
     if(!columns.length)return;
@@ -1047,8 +1111,10 @@
       renderShippingControls(control,view.shipping_campaign,()=>refreshAdmin());
     }
     const rows=view.rows.filter(function(item){return item&&typeof item==="object"&&!Array.isArray(item);});
-    const pageSize=25;let pageIndex=0;
+    const pageSize=view.action==="tumblr.discover"?50:25;let pageIndex=prior?Math.min(Number(prior.section.dataset.pageIndex)||0,Math.max(0,Math.ceil(rows.length/pageSize)-1)):0;
     const visibleRows=()=>rows.slice(pageIndex*pageSize,(pageIndex+1)*pageSize);
+    const canSelect=view.action==="tumblr.discover"&&rows.some(r=>followName(r.blog));
+    if(canSelect)followControls(section,()=>visibleRows().map(r=>r.blog));
     if(Array.isArray(view.metrics)&&view.metrics.length){
       const summary=document.createElement("div");summary.className="result-metrics";
       for(const metric of view.metrics){
@@ -1066,6 +1132,7 @@
       const scroll=document.createElement("div");scroll.className="result-scroll";
       const table=document.createElement("table");table.className="result-table";
       const head=document.createElement("thead"),header=document.createElement("tr");
+      if(canSelect){const th=document.createElement("th");th.textContent="選択";header.appendChild(th);}
       columns.forEach(function(key){const th=document.createElement("th");th.textContent=labels[key];header.appendChild(th);});
       head.appendChild(header);table.appendChild(head);
       const body=document.createElement("tbody");
@@ -1073,6 +1140,7 @@
       body.replaceChildren();
       visibleRows().forEach(function(record){
         const tr=document.createElement("tr");
+        if(canSelect){const cell=document.createElement("td");cell.dataset.label="選択";if(followName(record.blog))cell.appendChild(followChoice(record.blog));tr.appendChild(cell);}
         columns.forEach(function(key){
           const td=document.createElement("td"),value=String(record[key]??"");
           td.dataset.label=labels[key]||key;
@@ -1126,7 +1194,7 @@
                       body:JSON.stringify({blog:record.blog})
                     });
                     if(!response.ok)throw new Error("exclude_failed");
-                    tr.remove();
+                    followSelection.delete(record.blog);updateFollowSelection();tr.remove();
                     display("候補を除外しました。Tumblr側のアカウント操作はしていません。","system");
                   }catch(error){
                     display("候補の除外に失敗しました。変更していません。","system");
@@ -1178,7 +1246,7 @@
                 }
                 // Each action only creates a verified-target proposal. The
                 // Assistant renders a second explicit confirmation before
-                // any provider write, and no bulk operation is exposed.
+                // any provider write; selected bulk follow has its own one-time approval.
                 const engagement=record.type==="blog"
                   ? [["engagement.follow","フォロー","blog",record.blog]]
                   : (typeof record.candidate_id==="string"&&
@@ -1242,7 +1310,7 @@
       const pager=document.createElement("div");pager.className="result-pager";
       const prev=document.createElement("button"),next=document.createElement("button"),count=document.createElement("span");
       prev.type=next.type="button";prev.textContent="前へ";next.textContent="次へ";count.setAttribute("role","status");
-      function paint(){paintRows();prev.disabled=pageIndex===0;next.disabled=(pageIndex+1)*pageSize>=rows.length;
+      function paint(){section.dataset.pageIndex=String(pageIndex);paintRows();prev.disabled=pageIndex===0;next.disabled=(pageIndex+1)*pageSize>=rows.length;
         count.textContent=(pageIndex*pageSize+1)+"〜"+Math.min(rows.length,(pageIndex+1)*pageSize)+" / "+rows.length+"件"+(view.truncated?"（取得範囲のみ）":"");}
       prev.addEventListener("click",()=>{if(pageIndex>0){pageIndex--;paint();}});
       next.addEventListener("click",()=>{if((pageIndex+1)*pageSize<rows.length){pageIndex++;paint();}});
@@ -1414,7 +1482,8 @@
         section.appendChild(next);
       }
     }
-    messages.appendChild(section);
+    if(group){if(prior?.section?.isConnected)prior.section.replaceWith(section);else messages.appendChild(section);patrolGroups.set(group,{section,rows});}
+    else messages.appendChild(section);
     messages.scrollTop=messages.scrollHeight;
   }
   // Plans come from the authenticated server's bounded action contract.
@@ -1640,7 +1709,7 @@
       display("先の操作を処理中です。今回の操作はまだ送信していません。","system");
       return;
     }
-    const independentFollow=contextual&&patrolActive&&pendingState==="input_required"&&typeof payload.message==="string"&&/^[a-z0-9][a-z0-9-]{0,62}をフォローして$/.test(payload.message);
+    const independentFollow=contextual&&patrolActive&&pendingState==="input_required"&&typeof payload.message==="string"&&(/^[a-z0-9][a-z0-9-]{0,62}をフォローして$/.test(payload.message)||payload.message.startsWith("一括フォロー\n"));
     const independentSelected=patrolActive&&pendingState==="input_required"&&["tumblr.discover","tumblr.list_posts","engagement.like","engagement.reblog"].includes(payload.selected_action);
     if(pending&&!fromForm&&!payload.confirm&&!payload.abort&&!payload.draft&&payload.request_id!==pending&&!independentFollow&&!independentSelected){
       display("先の操作を継続中です。回答・確認または中断を行ってから、新しい操作を開始してください。今回の操作は送信していません。","system");
@@ -1701,7 +1770,7 @@
         queueContinuation(id,"input_required",delay);
         break;
       }
-      if(turn.continue_patrol!==true||turn.state!=="input_required"||
+      if((turn.continue_patrol!==true&&turn.continue_follow_batch!==true)||turn.state!=="input_required"||
          typeof turn.request_id!=="string"||!turn.request_id||continued.has(turn.request_id))break;
       continued.add(turn.request_id);
       sent={message:"続ける",request_id:turn.request_id};
