@@ -359,7 +359,7 @@ function harness() {
       return Promise.resolve({ok: true, json: async () => reply});
     }
   });
-  const names = ["sending", "lastText", "pending", "pendingState",
+  const names = ["sending", "lastText", "pending", "pendingState", "tagImportPending",
                  "assistantBusy", "lastRequest"];
   const declarations = names.map(name => {
     const line = source.split("\n").find(line => line.trimStart().startsWith("let " + name + "="));
