@@ -664,6 +664,51 @@ class ConversationTests(unittest.TestCase):
         self.assertIn("確認済み 2/2件",done["text"])
         self.assertEqual(calls,[("engagement.follow","first",{}),("engagement.follow","second",{}),("engagement.follow","second",{})])
 
+    def test_natural_bulk_follow_uses_numbered_results_and_one_confirmation(self):
+        probe=Probe()
+        probe.preview=lambda action,target:{"blog":target}
+        calls=[]
+        rows=[{"blog":"one","candidate_id":"one:1","title":"a"},
+              {"blog":"two","candidate_id":"two:2","title":"b"},
+              {"blog":"one","candidate_id":"one:3","title":"c"}]
+        def perform(action,target,payload):
+            if action=="tumblr.discover":
+                return {"verified":True,"rows":rows}
+            calls.append(target)
+            return {"verified":True,"rows":[]}
+        probe.perform=perform
+        bot=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[])
+        found=bot.turn("タグから探す\n対象: art",session_id="owner")
+        proposal=bot.turn("1〜3番を一括フォローして",session_id="owner",request_id=found["context_id"])
+        self.assertEqual(proposal["state"],"confirmation_required",proposal)
+        self.assertIn("2件",proposal["text"])
+        self.assertEqual(calls,[])
+        wrong=bot.turn(confirm=True,session_id="other",request_id=proposal["request_id"])
+        self.assertEqual(wrong["state"],"failed")
+        first=bot.turn("実行して",session_id="owner",request_id=proposal["request_id"])
+        self.assertTrue(first["continue_follow_batch"],first)
+        done=bot.turn("続ける",session_id="owner",request_id=first["request_id"])
+        self.assertEqual(done["state"],"completed",done)
+        self.assertEqual(calls,["one","two"])
+
+    def test_natural_bulk_follow_all_scope_and_missing_context(self):
+        probe=Probe()
+        probe.preview=lambda action,target:{"blog":target}
+        probe.perform=lambda *_:{"verified":True,"rows":[{"blog":"blog"+str(i),"candidate_id":"blog"+str(i)+":1"} for i in range(50)]}
+        bot=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[])
+        no_context=bot.turn("全部フォローして",session_id="owner")
+        self.assertNotEqual(no_context["state"],"confirmation_required")
+        found=bot.turn("タグから探す\n対象: art",session_id="owner")
+        invalid=bot.turn("1〜51番を一括フォローして",session_id="owner",request_id=found["context_id"])
+        self.assertNotEqual(invalid["state"],"confirmation_required")
+        proposal=bot.turn("この巡回結果を全部フォローして",session_id="owner",request_id=invalid["context_id"])
+        self.assertEqual(proposal["state"],"confirmation_required",proposal)
+        self.assertIn("50件",proposal["text"])
+        from tumblrkit.conversation import bulk_follow_request
+        for phrase in ("この巡回結果を全部フォローして","今回の巡回結果をすべてフォローして","表示中のブログを全件フォローして","この巡回結果をまとめてフォローして","全部フォローして"):
+            self.assertEqual(bulk_follow_request(phrase),("all",None),phrase)
+        self.assertEqual(bulk_follow_request("知らないブログを全部フォローして"),("invalid",None))
+
     def test_bulk_follow_exhaustion_preserves_unprocessed_and_unknown_is_not_replayed(self):
         probe=Probe()
         probe.preview=lambda action,target:{"blog":target}

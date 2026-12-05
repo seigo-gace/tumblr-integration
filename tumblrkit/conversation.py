@@ -506,6 +506,60 @@ def tag_registration_request(text):
     return None
 
 
+def bulk_follow_request(text):
+    """Only explicit, bounded owner instructions; no inferred automatic follows."""
+    if not isinstance(text, str):
+        return None
+    import unicodedata
+    text=unicodedata.normalize("NFKC",text.strip())
+    end=r"(?:して(?:ください|くれ|ほしい)?|しろ|お願い(?:します)?|する)?[。！!]*"
+    verb=r"(?:一括(?:で)?|まとめて)?フォロ(?:ー)?"
+    if re.fullmatch(r"(?:全部|全件|すべて|全て)(?:を)?\s*"+verb+end,text):
+        return ("all",None)
+    m=re.fullmatch(r"(.+?)(?:を|は)\s*((?:全部|全件|すべて|全て)\s*)?"+verb+end,text)
+    if m:
+        target=m.group(1).strip()
+        if m.group(2) and not re.fullmatch(r"(?:この|今回の|直近の|さっきの)?(?:巡回結果|表示(?:中|した)?(?:の)?(?:ブログ|候補|結果|投稿)?|候補)(?:の)?(?:全部|全件|すべて|全て)?",target):
+            return ("invalid",None)
+        if re.fullmatch(r"(?:この|今回の|直近の|さっきの)?(?:巡回結果|表示(?:中|した)?(?:の)?(?:ブログ|候補|結果|投稿)?|候補)(?:の)?(?:全部|全件|すべて|全て)?",target) and (re.search(r"全部|全件|すべて|全て|一括|まとめて",text) or target.endswith("巡回結果")):
+            return ("all",None)
+        if target in ("全部","全件","すべて","全て"):
+            return ("all",None)
+        if re.fullmatch(r"(?:選択(?:済み|中|した)|選んだ)(?:の)?(?:ブログ|候補|投稿|もの|対象)?",target):
+            return ("selected",None)
+        # Numbers refer only to actual numbered results in this conversation.
+        if target.endswith("まで"):
+            target=target[:-2].strip()
+        if re.fullmatch(r"[0-9]+(?:番目|番|件目)?(?:\s*(?:[、,・]|と|から|[〜~\-])\s*[0-9]+(?:番目|番|件目)?)+",target):
+            parts=re.split(r"\s*([、,・]|と|から|[〜~\-])\s*",target)
+            first=int(re.match(r"[0-9]+",parts[0]).group()) if len(parts[0])<=10 else 0
+            numbers=[first]
+            previous=first
+            for sep,part in zip(parts[1::2],parts[2::2]):
+                current=int(re.match(r"[0-9]+",part).group()) if len(part)<=10 else 0
+                if not 1<=current<=100000 or not 1<=previous<=100000:
+                    return ("invalid",None)
+                if sep in ("から","〜","~","-"):
+                    if not previous<=current or current-previous>=50:
+                        return ("invalid",None)
+                    numbers.extend(range(previous+1,current+1))
+                else:
+                    numbers.append(current)
+                previous=current
+                if len(numbers)>50:
+                    return ("invalid",None)
+            return ("numbers",numbers)
+        if re.search(r"一括|まとめて",text):
+            # Explicit blog names, separated by a list delimiter, are also allowed.
+            names=re.split(r"\s*(?:[、,・]|と)\s*",target)
+            if 2<=len(names)<=50 and all(re.fullmatch(r"@?[A-Za-z0-9][A-Za-z0-9-]{0,62}",name) for name in names):
+                return ("names",[name.lstrip("@").lower() for name in names])
+            return ("invalid",None)
+    if re.fullmatch(r"(?:一括(?:で)?|まとめて)フォロ(?:ー)?"+end,text):
+        return ("selected",None)
+    return None
+
+
 def single_owner_request(text):
     """Resolve explicitly requested single operations, never inferred bulk writes."""
     if not isinstance(text,str):
