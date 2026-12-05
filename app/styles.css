@@ -323,7 +323,7 @@ html,body{height:100%;overflow:hidden}
 .admin-table th{background:#f3f3f8;font-weight:600}
 .admin-pager{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:5px 0}
 @media(min-width:1100px){
- .admin-mode .workspace{display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr) minmax(420px,36%);grid-template-rows:auto minmax(0,1fr);gap:0 12px;padding:0 12px;overflow:hidden}
+ .admin-mode .workspace{display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr) minmax(424px,36%);grid-template-rows:auto minmax(0,1fr);gap:0 12px;padding:0 12px;overflow:hidden}
  .workspace-top{display:contents}
  .admin-mode .workspace-heading{grid-column:1/-1;grid-row:1}
  .admin-mode .admin-nav{grid-column:1;grid-row:2;display:flex;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;padding:14px 6px;gap:6px;border-bottom:0;border-right:1px solid var(--border);background:transparent;min-height:0}
