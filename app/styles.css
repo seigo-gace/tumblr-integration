@@ -362,3 +362,12 @@ html,body{height:100%;overflow:hidden}
 @media(min-width:1100px){.admin-mode .workspace{grid-template-columns:minmax(150px,190px) minmax(0,1fr) minmax(420px,36%)}.admin-mode .owner-tools.is-open{flex-direction:column;gap:12px}}
 @media(max-width:1099px){.admin-mode .workspace{grid-template-rows:auto auto auto minmax(100px,calc(100dvh - 356px)) auto auto auto auto;align-content:start}.admin-mode .workspace-heading{min-height:64px}.admin-mode .goal{min-height:44px}.admin-mode .goals{min-height:0}.admin-mode .messages{min-height:100px}.admin-mode .owner-tools.is-open{flex-direction:column;gap:12px}}
 @media(max-height:500px) and (max-width:1099px){.admin-mode .workspace{grid-template-rows:auto auto auto minmax(100px,1fr) auto auto auto auto}.admin-mode .admin-nav{position:static}.admin-mode .workspace-heading{position:static;min-height:52px}}
+
+.admin-mode .admin-chat-title{justify-content:space-between;min-width:0;flex-wrap:wrap}
+.admin-mode #operation-status{overflow-wrap:anywhere;color:var(--sub)}
+.admin-mode .owner-tools.is-open{grid-column:auto;grid-row:auto;border:1px solid var(--border);padding:14px}
+.admin-mode .admin-nav>*{flex:none}
+.admin-mode .draft-actions button:hover,.admin-mode .assist button:hover,.admin-mode .goal:hover,.admin-mode #show-library:hover{background:#e9e4fa;color:#3e2b92}
+.admin-mode #confirm:hover{background:#5738b0;color:white}
+.admin-mode .result-table th,.admin-mode .result-table td{border-color:var(--border)}
+.admin-mode .attachment-chip{background:var(--soft)}
