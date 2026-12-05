@@ -70,6 +70,26 @@ def main():
                     page.get_by_role("button",name="ログイン").click()
                     expect(page.locator("#chat-form")).to_be_visible()
                     print("CHROMIUM_ADMIN_LOGIN_READY",flush=True)
+                    tags=["検証"+str(i)+"日"*50 for i in range(220)]
+                    data="\n".join(tags)
+                    assert len(data)>2000 and len(data.encode("utf-8"))>32768
+                    page.locator("#instruction").fill("登録タグを追加")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        page.locator("#send").click()
+                    assert reply.value.json()["tag_import_pending"] is True
+                    page.locator("#instruction").fill(data)
+                    expect(page.locator("#instruction")).to_have_value(data)
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        page.locator("#send").click()
+                    turn=reply.value.json()
+                    assert turn["state"]=="completed",turn
+                    assert set(tags)<=set(server.httpd.discovery_store.registered_tags())
+                    rendered={r["name"] for v in turn["views"] for r in v["rows"]}
+                    assert {"#"+tag for tag in tags}<=rendered
+                    print("CHROMIUM_LONG_TAG_INPUT_ALL_RECORDS=PASS",flush=True)
+                    server.httpd.discovery_store.set_registered_tags(tags,False)
+                    page.reload()
+                    expect(page.locator("#chat-form")).to_be_visible()
                     expect(page.locator("#goal-grid button")).to_have_count(5)
                     assert page.locator("#messages").bounding_box()["width"]>page.locator("#owner-tools").bounding_box()["width"]
                     assert page.locator("#messages").bounding_box()["x"]>page.locator("#goal-grid").bounding_box()["x"]
