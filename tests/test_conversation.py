@@ -533,6 +533,29 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(opened["view"]["rows"][0]["url"],"https://www.tumblr.com/tag6/123")
         self.assertEqual(len(probe.seen),8)
 
+    def test_individual_follow_and_original_link_do_not_drop_remaining_patrol(self):
+        probe=Probe()
+        tags=["tag"+str(i) for i in range(7)]
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            if action=="tumblr.discover":
+                blog=target.rsplit(":",1)[1]
+                return {"verified":True,"rows":[{"blog":blog,"candidate_id":blog+":123","title":blog,"type":"text","url":"https://"+blog+".tumblr.com/post/123"}]}
+            return {"verified":True,"rows":[]}
+        probe.perform=scan
+        bot=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":tags})
+        first=bot.turn("登録タグを巡回して",session_id="owner")
+        followed=bot.turn("1番をフォローして",session_id="owner",request_id=first["request_id"])
+        self.assertEqual(followed["operation_state"],"completed")
+        self.assertEqual(followed["state"],"input_required")
+        opened=bot.turn("https://www.tumblr.com/tag0/123の本投稿を開いて",session_id="owner",request_id=followed["request_id"])
+        self.assertEqual(opened["operation_state"],"completed")
+        self.assertEqual(opened["view"]["rows"][0]["url"],"https://www.tumblr.com/tag0/123")
+        final=bot.turn("続ける",session_id="owner",request_id=opened["request_id"])
+        self.assertEqual(final["state"],"completed")
+        self.assertEqual(len(probe.seen),8)
+
     def test_tag_registration_without_scan_and_removal_of_legacy_checkpoint(self):
         with tempfile.TemporaryDirectory() as folder:
             store=DiscoveryStore(Path(folder)/"discovery.sqlite3")
@@ -560,7 +583,7 @@ class ConversationTests(unittest.TestCase):
             imported=assistant.turn("\n".join(tags),request_id=first["request_id"],session_id="owner")
             self.assertEqual(imported["state"],"completed",imported)
             self.assertEqual(set(store.registered_tags()),set(tags+["legacy"]))
-            self.assertEqual(len(imported["view"]["rows"]),100)
+            self.assertEqual({r["name"] for v in imported["views"] for r in v["rows"]},{"#"+t for t in tags+["legacy"]})
             shown=assistant.turn("登録タグ一覧",session_id="owner")
             self.assertEqual({r["name"] for v in shown["views"] for r in v["rows"]},{"#"+t for t in tags+["legacy"]})
             invalid=assistant.turn("登録タグを追加\n#valid\n#bad/tag",session_id="owner")
