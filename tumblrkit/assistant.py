@@ -521,7 +521,7 @@ class Assistant:
             if suspended is not None:
                 # The independent instruction must not discard the outstanding
                 # read-only patrol. If it needs input, retain it as a side dialog.
-                if response.get("state")=="guidance":
+                if response.get("state") in ("guidance","confirmation_required"):
                     self.dialog["suspended_patrol"]=suspended
                 else:
                     self.dialog=suspended
@@ -531,9 +531,9 @@ class Assistant:
                     response["text"]+="\n未巡回の登録タグ "+str(len(suspended["tag_queue"]))+"件を保持しました。「続ける」で再開します。"
             elif record and record["dialog"].get("suspended_patrol"):
                 suspended=record["dialog"]["suspended_patrol"]
-                if response.get("state")=="guidance":
+                if response.get("state") in ("guidance","confirmation_required"):
                     self.dialog["suspended_patrol"]=suspended
-                elif response.get("state")!="confirmation_required":
+                else:
                     self.dialog=suspended
                     response["operation_state"]=response["state"]
                     response["state"]="guidance"
@@ -1383,6 +1383,17 @@ class Assistant:
                     for i,m in enumerate(media))
                 response["view"]["total"]=len(response["view"]["rows"])
             return response
+        if kind in OPERATION_FIELDS:
+            candidate=chosen.get("candidate_id") if chosen else None
+            if not candidate:
+                from tumblrkit.conversation import explicit_post_target
+                candidate=explicit_post_target(target)
+            if not isinstance(candidate,str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",candidate):
+                return ask("操作する投稿の番号を指定してください。")
+            self.dialog["current"]=kind
+            field="target" if kind in ("engagement.01","engagement.03") else "candidate_id"
+            self.dialog["fields"]={field:candidate}
+            return self._drain([])
         blog=chosen.get("blog") if chosen else explicit_blog_target(target)
         if not blog:
             return ask("フォローするブログ名、TumblrのURL、または表示した候補の番号を指定してください。")
