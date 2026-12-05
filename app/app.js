@@ -236,7 +236,7 @@
           choose.addEventListener("click",function(){
             if(sending||assistantBusy||saveDraft.disabled||pendingState){display("先の操作を完了または中断してから編集してください。入力は変更していません。","system");return;}
             if(!editingPublishedSourceId){display("先に下書き一覧から公開済み投稿の編集を選んでください。","system");return;}
-            if(pendingRevisionJobs.some(item=>item.id===job.id))return;
+            if(pendingRevisionJobs.some(item=>item.id===job.id)){display("このメディアは添付済みです。","system");return;}
             if(pendingRevisionJobs.length+pendingFiles.length>=5){display("添付は合計5件までです。","system");return;}
             pendingRevisionJobs.push({id:job.id,name:job.output_name||job.candidate_id});
             refreshAttachmentList();
@@ -1142,8 +1142,7 @@
                   inspect.setAttribute("aria-label",record.blog+"の投稿候補を取得");
                   inspect.addEventListener("click",function(){
                     inspect.disabled=true;
-                    const text="検索して 対象: blog:"+record.blog;
-                    post({message:text}).finally(function(){inspect.disabled=false;});
+                    post({selected_action:"tumblr.discover",selected_target:"blog:"+record.blog}).finally(function(){inspect.disabled=false;});
                   });
                   td.appendChild(inspect);
                 }
@@ -1305,8 +1304,7 @@
           button.setAttribute("aria-label","関連タグ "+item.tag+" の公開投稿を取得");
           button.addEventListener("click",function(){
             button.disabled=true;
-            const text="検索して 対象: "+item.target;
-            post({message:text}).finally(function(){button.disabled=false;});
+            post({selected_action:"tumblr.discover",selected_target:item.target}).finally(function(){button.disabled=false;});
           });
           tagList.appendChild(button);
         }
@@ -1643,11 +1641,12 @@
       return;
     }
     const independentFollow=contextual&&patrolActive&&pendingState==="input_required"&&typeof payload.message==="string"&&/^[a-z0-9][a-z0-9-]{0,62}をフォローして$/.test(payload.message);
-    if(pending&&!fromForm&&!payload.confirm&&!payload.abort&&!payload.draft&&payload.request_id!==pending&&!independentFollow){
+    const independentSelected=patrolActive&&pendingState==="input_required"&&["tumblr.discover","tumblr.list_posts","engagement.like","engagement.reblog"].includes(payload.selected_action);
+    if(pending&&!fromForm&&!payload.confirm&&!payload.abort&&!payload.draft&&payload.request_id!==pending&&!independentFollow&&!independentSelected){
       display("先の操作を継続中です。回答・確認または中断を行ってから、新しい操作を開始してください。今回の操作は送信していません。","system");
       return;
     }
-    if(contextual){
+    if(contextual||independentSelected||(!pending&&!payload.request_id&&!payload.draft&&!payload.abort&&!payload.confirm)){
       payload={...payload};
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
       else if(conversationContext)payload.request_id=conversationContext;
@@ -1994,15 +1993,13 @@
         attach.type="button";attach.textContent="画像・動画を添付";
         attach.disabled=draft.locked===true;
         attach.addEventListener("click",async function(){
-          const raw=window.prompt("画像は a:添付ID、保存済み動画は m:job id。カンマ区切り。Tumblrへは送りません。");
+          const raw=window.prompt("画像は a:添付ID、保存済み動画は m:job id。カンマ区切り。現在の添付一覧を置き換えます。Tumblrへは送りません。");
           if(!raw||!raw.trim())return;
           const attachmentIds=[];
           const mediaJobIds=[];
-          raw.split(",").forEach(function(part){
-            const value=part.trim();
-            if(value.startsWith("a:"))attachmentIds.push(value.slice(2));
-            else if(value.startsWith("m:"))mediaJobIds.push(value.slice(2));
-          });
+          const parts=raw.split(",").map(value=>value.trim());
+          if(parts.some(value=>!/^[am]:[0-9a-f]{32}$/.test(value))||parts.length>5){display("添付IDの形式または件数が不正です。既存の添付は変更していません。","system");return;}
+          for(const value of parts){(value.startsWith("a:")?attachmentIds:mediaJobIds).push(value.slice(2));}
           attach.disabled=true;
           try{
             const response=await fetch("/catalog-operations",{
@@ -2016,8 +2013,7 @@
             display("下書きへ添付しました。Tumblrへのアップロードはしていません。","system");
           }catch(error){
             display("添付できませんでした。Tumblrへは送っていません。","system");
-            attach.disabled=false;
-          }
+          }finally{attach.disabled=false;}
         });
         const publish=document.createElement("button");
         publish.type="button";
