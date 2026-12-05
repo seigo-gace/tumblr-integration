@@ -484,7 +484,12 @@ class Assistant:
         if args["abort"]:
             if record is not None:
                 self._scoped_turns.pop(key, None)
-            return self._pack("aborted", "中断しました。実行していません。", False)
+            response=self._pack("aborted", "中断しました。未実行の操作を終了しました。", False)
+            if record and record["dialog"].get("last_rows"):
+                context=uuid.uuid4().hex
+                response["context_id"]=context
+                self._scoped_turns[(session_id,context)]={"kind":"context","dialog":{**blank_dialog(),"last_rows":record["dialog"]["last_rows"]},"pending":{},"goals":[],"expires":now+12*60*60}
+            return response
         if args["confirm"] and (record is None or record["kind"] != "confirm"):
             return self._pack("failed", "確認できる提案がありません。実行していません。",
                               False, recovery=True, request_id=request_id if record else None)
@@ -513,7 +518,7 @@ class Assistant:
             direct=single_owner_request(args["message"])
             registration=tag_registration_request(args["message"])
             if (record and record["kind"]=="input" and self.dialog.get("registered_active")
-                    and (direct or registration or (args["message"] or "").strip() in
+                    and (direct or registration or args.get("selected_action") in ("tumblr.discover","tumblr.list_posts","engagement.like","engagement.reblog") or (args["message"] or "").strip() in
                          ("登録タグ一覧","登録タグを表示","登録したタグを確認","登録済みタグ一覧"))):
                 suspended=self.dialog
                 self.dialog={"last_rows":previous_rows,**blank_dialog()}
@@ -549,7 +554,7 @@ class Assistant:
                         response["text"]+="残りの巡回を再開します。"
                     else:
                         response["text"]+="「続ける」で再開します。"
-            if previous_rows and "last_rows" not in self.dialog:
+            if previous_rows and not self.dialog.get("last_rows"):
                 self.dialog["last_rows"]=previous_rows
             self._remember_result(response)
             confirmation = response.get("state") == "confirmation_required"
@@ -637,7 +642,7 @@ class Assistant:
                 return self._single_owner_action("follow",self.dialog["single_follow_pending"])
             registration=tag_registration_request(message)
             single=single_owner_request(message)
-            if registration is not None or (self.dialog.get("tag_import_mode") and not single and not find_actions(uttered) and not registered_patrol(uttered)):
+            if registration is not None or (self.dialog.get("tag_import_mode") and not single):
                 if self.dialog.get("paused"):
                     self.pending.clear()
                 mode,data=registration if registration is not None else (self.dialog["tag_import_mode"],(message or "").strip())
@@ -1295,7 +1300,7 @@ class Assistant:
     def _remember_result(self,response):
         views=response.get("views") or ([response["view"]] if isinstance(response.get("view"),dict) else [])
         append_patrol=self.dialog.pop("append_patrol_rows",False)
-        rows=list(self.dialog.get("last_rows",[])) if append_patrol else []
+        rows=list(self.dialog.get("last_rows",[]))
         indexed={(r.get("candidate_id") or "blog:"+r["blog"]):r for r in rows}
         for view in views:
             if not isinstance(view,dict) or view.get("action")!="tumblr.discover":
@@ -1308,8 +1313,12 @@ class Assistant:
                 blog=row.get("blog")
                 if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog):
                     ident=row.get("candidate_id") or "blog:"+blog
-                    if append_patrol and ident in indexed:
-                        duplicate_count+=1
+                    if ident in indexed:
+                        if append_patrol:
+                            duplicate_count+=1
+                            continue
+                        row["result_index"]=indexed[ident]["result_index"]
+                        unique.append(row)
                         continue
                     row["result_index"]=len(rows)+1
                     record={k:row.get(k) for k in ("blog","candidate_id","title","url","result_index")}
