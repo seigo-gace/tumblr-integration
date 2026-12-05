@@ -98,11 +98,15 @@ def main():
                     print("CHROMIUM_DESKTOP_ASSISTANT_LAYOUT=PASS",flush=True)
                     # Resize the same authenticated browser, preserving the real input and selected goals.
                     page.locator("#instruction").fill("幅変更で入力を保持")
-                    page.locator('[data-goal="集計"]').click()
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as shortcut:
+                        page.locator('[data-goal="巡回"]').click()
+                    assert shortcut.value.json()["state"]=="input_required"
+                    expect(page.locator("#messages")).to_contain_text("巡回を実行します")
+                    expect(page.locator("#instruction")).to_have_value("幅変更で入力を保持")
                     for width,height in [(320,568),(390,844),(599,650),(600,650),(660,610),(680,610),(768,1024),(900,700),(1024,600),(1099,700),(1100,700),(1366,768),(1920,1080),(740,360),(320,300)]:
                         page.set_viewport_size({"width":width,"height":height})
                         expect(page.locator("#instruction")).to_have_value("幅変更で入力を保持")
-                        expect(page.locator('[data-goal="集計"]')).to_have_attribute("aria-pressed","true")
+                        expect(page.locator("#messages")).to_contain_text("巡回を実行します")
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"), (width,height,"root overflow")
                         assert page.locator("#messages").bounding_box()["width"]>=min(width-32,420), (width,height,"chat too narrow")
                         if height>360:
@@ -123,7 +127,8 @@ def main():
                             assert page.locator("#messages").bounding_box()["x"]>page.locator("#goal-grid").bounding_box()["x"]
                         assert page.locator("#goal-grid button").count()==5
                     page.set_viewport_size({"width":1280,"height":900})
-                    page.locator("#clear-goals").click()
+                    with page.expect_response(lambda res:res.url==base+"/assistant"):
+                        page.locator("#abort").click()
                     page.locator("#instruction").fill("")
                     print("CHROMIUM_RESPONSIVE_SPLIT_TABLET_BREAKPOINTS=PASS",flush=True)
                     page.locator("#instruction").fill("実ブラウザの保存試験")
@@ -324,10 +329,13 @@ def main():
                     assert server.httpd.media_save.list(candidate_id="candidate-001:1")["total"]==2
                     assert downloader.calls.count(("GET","https://64.media.tumblr.com/fixture-second.png"))==2
                     print("CHROMIUM_CONTEXTUAL_LINK_AND_ALL_MEDIA_SAVE=PASS",flush=True)
-                    page.locator('[data-goal="投稿"]').click()
-                    expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","true")
-                    page.locator("#clear-goals").click()
-                    expect(page.locator('[data-goal="投稿"]')).to_have_attribute("aria-pressed","false")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as shortcut:
+                        page.locator('[data-goal="投稿"]').click()
+                    assert shortcut.value.json()["state"]=="input_required"
+                    expect(page.locator("#messages")).to_contain_text("投稿する本文")
+                    with page.expect_response(lambda res:res.url==base+"/assistant"):
+                        page.locator("#abort").click()
+                    print("CHROMIUM_DIRECT_SHORTCUT=PASS",flush=True)
                     page.locator("#instruction").fill("交流履歴を見る")
                     page.locator("#send").click()
                     expect(page.get_by_role("heading",name="交流履歴",exact=True)).to_be_visible()
