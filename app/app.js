@@ -2371,7 +2371,7 @@
     card.append(adminElement("span",row.accepting?"受付中":row.state==="open"?"締切済み":adminStates[row.state]||row.state,"admin-status"),
       adminElement("h2",row.title,"admin-campaign-title"),
       adminElement("p","景品："+row.prize),
-      adminElement("p","締切："+adminDate(row.deadline)),
+      adminElement("p","応募期間："+adminDate(row.starts_at)+" 〜 "+adminDate(row.deadline)),
       adminElement("p","当選予定人数："+adminCount(row.planned_winners)+"名"));
     if(row.purged)card.append(adminElement("p","個人情報削除済み。保持された集計のみ表示しています。"));
     const grid=adminActions(card,[["キャンペーンを管理",()=>adminNavigate("campaign")]]);
@@ -2397,6 +2397,38 @@
       status.textContent="全 "+data[key].length+" 件";
       adminTable(parent,columns,data[key]);
     }catch(error){if(generation===adminRender)status.textContent="取得できませんでした。更新してください。";}
+  }
+  async function adminShipping(parent,row,generation){
+    const area=adminCard("発送処理",parent);
+    const state=adminElement("p","取得中…");area.append(state);
+    try{
+      const data=await libraryRequest("/campaigns",{action:"shipping_status",campaign_id:row.campaign_id});
+      if(generation!==adminRender)return;
+      if(!Array.isArray(data.claims))throw Error("invalid");
+      state.textContent=data.purged_at?"個人情報削除済み":data.expires_at?"個人情報削除予定："+adminDate(data.expires_at):"発送先登録："+data.claims.length+"件";
+      for(const claim of data.claims){
+        const line=adminElement("div",undefined,"admin-shipment");
+        line.append(adminElement("span",claim.applicant_id+"／登録："+adminDate(claim.submitted_at)));
+        const button=adminButton(line,"発送済み・削除",async()=>{
+          if(!window.confirm("発送済みですか？この応募者の氏名・郵便番号・住所を削除します。元に戻せません。"))return;
+          button.disabled=true;
+          try{
+            const result=await libraryRequest("/campaigns",{action:"shipping_delete",campaign_id:row.campaign_id,applicant_id:claim.applicant_id,submitted_at:claim.submitted_at});
+            if(result.deleted!==true)throw Error("unverified");
+            line.replaceChildren(adminElement("span","発送済み・発送先削除済み"));
+            refreshAdmin();
+          }catch(error){button.disabled=false;state.textContent="削除結果を確認できません。更新して状態を確認してください。";}
+        });
+        area.append(line);
+      }
+      if(data.supported===true&&!data.completed_at&&!data.purged_at){
+        adminButton(area,"結果通知完了（14日開始）",async()=>{
+          if(!window.confirm("結果通知を終了しますか？通知完了が確認できる場合、14日後に個人情報を削除します。"))return;
+          try{await libraryRequest("/campaigns",{action:"notification_complete",campaign_id:row.campaign_id});refreshAdmin();}
+          catch(error){state.textContent="結果通知が未完了、または対象外です。";}
+        });
+      }
+    }catch(error){if(generation===adminRender)state.textContent="発送状況を取得できません。";}
   }
   function renderAdmin(){
     const generation=++adminRender;
@@ -2436,6 +2468,7 @@
           adminElement("p","発送処理済み："+adminCount(row.shipped)+"件"),
           adminElement("p","発送先登録済み・未発送処理："+adminCount(row.shipping_pending)+"件"));
         adminLink(card,"発送先一覧（運営者専用）","/campaigns/shipping?"+new URLSearchParams({campaign:row.campaign_id}));
+        adminShipping(adminContent,row,generation);
         adminActions(card,[["当選・発送の管理操作",()=>adminAsk("応募状況を見る",true)],
           ["企画結果を見る",()=>adminAsk("企画結果を見る",true)],
           ["期限切れを確認",()=>adminAsk("期限切れを確認",true)]]);
@@ -2493,6 +2526,8 @@
     adminMode=open;
     document.documentElement.classList.toggle("admin-mode",open);
     adminNav.hidden=adminDashboard.hidden=adminChatTitle.hidden=!open;
+    document.getElementById("selected-title").textContent=open?"G-ACE キャンペーン管理":"AIアシスタント";
+    document.getElementById("brand-subtitle").textContent=open?"TGtumbler・応募・運営・プライバシー対応":"TGtumbler";
     layoutToggle.textContent=open?"チャット表示":"管理画面";
     layoutToggle.setAttribute("aria-pressed",String(open));
     setTools(false);
