@@ -326,13 +326,34 @@ def main():
                     candidates=page.locator(".result-view").filter(has=page.get_by_role("heading",name="保存済みのブログ候補（フォロー未実施）"))
                     expect(candidates).to_contain_text("全102件")
                     expect(candidates).to_contain_text("candidate-001")
-                    expect(candidates.get_by_role("button",name="フォロー前確認")).to_have_count(50)
+                    expect(candidates.get_by_role("button",name="フォロー")).to_have_count(50)
                     candidates.get_by_role("button",name="次へ").click()
                     expect(candidates).to_contain_text("candidate-051")
                     candidates.get_by_role("button",name="次へ").click()
                     expect(candidates).to_contain_text("candidate-102")
-                    expect(candidates.get_by_role("button",name="フォロー前確認")).to_have_count(2)
+                    expect(candidates.get_by_role("button",name="フォロー")).to_have_count(2)
                     expect(candidates.get_by_role("button",name="次へ")).to_be_disabled()
+                    # Click the actual auxiliary follow button through the authenticated
+                    # HTTP assistant and inspect the exact fake adapter invocation.
+                    class FollowProbe:
+                        def __init__(self):
+                            self.calls=[]
+                        def perform(self,action,target,payload):
+                            self.calls.append((action,target,payload))
+                            return {"verified":True,"rows":[]}
+                    probe=FollowProbe()
+                    server.httpd.assistant.bridge.adapters["engagement"]=probe
+                    try:
+                        with page.expect_response(lambda res: res.url==base+"/assistant") as reply:
+                            candidates.get_by_role("button",name="フォロー",exact=True).last.click()
+                        turn=reply.value.json()
+                        assert turn["state"]=="completed",turn
+                        assert probe.calls==[("engagement.follow","candidate-102",{"explicit_target":True})],probe.calls
+                        expect(page.locator("#messages")).to_contain_text("candidate-102 のフォロー状態を公式APIで確認しました。")
+                        expect(page.locator("#messages")).to_contain_text("操作を受け付けました。結果を確認しています。")
+                    finally:
+                        server.httpd.assistant.bridge.adapters["engagement"]=adapter
+                    print("CHROMIUM_AUXILIARY_FOLLOW_BUTTON_DISPATCH=PASS",flush=True)
                     for command, field in (("既読にする","seen"),("お気に入りに登録","favorite"),
                                            ("あとで見るに登録","watch_later")):
                         page.locator("#instruction").fill(command+"\n候補ID: candidate-001:1")
