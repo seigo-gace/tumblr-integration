@@ -490,6 +490,18 @@ def main():
                         assert probe.calls[1:]==[("engagement.follow","candidate-101",{}),("engagement.follow","candidate-102",{})],probe.calls
                         expect(candidates.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
                         print("CHROMIUM_SELECTED_BULK_FOLLOW_ONE_CONFIRMATION=PASS",flush=True)
+                        # Explicit chat instruction uses the identical selected snapshot.
+                        candidates.get_by_role("button",name="表示中を全選択").click()
+                        page.locator("#instruction").fill("選択したブログをまとめてフォローして")
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as chat_proposal:
+                            page.locator("#send").click()
+                        assert chat_proposal.value.json()["state"]=="confirmation_required"
+                        assert len(probe.calls)==3
+                        page.locator("#confirm").click()
+                        expect(page.locator("#send")).to_be_enabled()
+                        assert probe.calls[3:]==[("engagement.follow","candidate-101",{}),("engagement.follow","candidate-102",{})],probe.calls
+                        expect(candidates.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
+                        print("CHROMIUM_CHAT_SELECTED_BULK_FOLLOW=PASS",flush=True)
                     finally:
                         server.httpd.assistant.bridge.adapters["engagement"]=adapter
                     print("CHROMIUM_AUXILIARY_FOLLOW_BUTTON_DISPATCH=PASS",flush=True)
@@ -527,8 +539,11 @@ def main():
                         results.get_by_role("button",name="表示中を全選択").click()
                         expect(results.locator(".follow-count")).to_have_text("50ブログ選択中（最大50件）")
                         expect(results.locator('input[type="checkbox"]:checked')).to_have_count(50)
+                        results.get_by_role("button",name="選択解除").click()
+                        expect(results.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
+                        page.locator("#instruction").fill("この巡回結果を全部フォローして")
                         with page.expect_response(lambda res:res.url==base+"/assistant") as proposed:
-                            results.get_by_role("button",name="選択したブログを一括フォロー").click()
+                            page.locator("#send").click()
                         assert proposed.value.json()["state"]=="confirmation_required"
                         assert bulk.calls==[]
                         page.locator("#confirm").click()
@@ -537,6 +552,7 @@ def main():
                         assert bulk.calls==[("engagement.follow","candidate-"+str(i).zfill(3),{}) for i in range(1,51)],bulk.calls
                         expect(results.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
                         print("CHROMIUM_PATROL_FIFTY_AND_BULK_FOLLOW=PASS",flush=True)
+                        print("CHROMIUM_CHAT_PATROL_FIFTY_BULK_FOLLOW=PASS",flush=True)
                     finally:
                         assistant.catalog_perform=prior_catalog
                         assistant.bridge.adapters["engagement"]=adapter

@@ -345,7 +345,7 @@ function harness() {
     form: node("form"), confirm: node("confirm"), assist: node("assist"),
     connection: node("connection"), instruction: node("instruction"),
     sendButton: node("send"),
-    pendingFiles: [], display: text => notices.push(text),
+    pendingFiles: [], followSelection: new Set(), updateFollowSelection() {}, display: text => notices.push(text),
     renderView() {}, renderPlan() {}, resetDraftEdit() {},
     refreshAttachmentList() {}, displayAttachments() {},
     uploadAttachment() { throw Error("unexpected attachment"); },
@@ -564,6 +564,24 @@ function harness() {
     h.replies.push(h.done);
     await h.fireTimers();
     assert.deepEqual(h.calls[3],{message:"続ける",request_id:"batch-wait"});
+  }
+  {
+    const h=harness();
+    await h.send("巡回結果",{...h.done,context_id:"ctx-selected"});
+    h.context.followSelection.add("first");
+    h.context.followSelection.add("second");
+    await h.send("選択したブログをまとめてフォローして",{state:"confirmation_required",request_id:"selected-batch",recovery:true,text:"確認"});
+    assert.equal(h.calls[1].message,"一括フォロー\nfirst\nsecond");
+    assert.equal(h.calls[1].request_id,"ctx-selected");
+    assert.ok(h.notices.includes("選択したブログをまとめてフォローして"));
+    h.replies.push(h.done);
+    await h.click("confirm");
+    assert.deepEqual(h.calls[2],{confirm:true,request_id:"selected-batch"});
+  }
+  {
+    const h=harness();
+    await h.send("一括フォローして",h.done);
+    assert.equal(h.calls[0].message,"一括フォローして");
   }
   for (const id of ["confirm", "abort", "draft"]) {
     const h = harness();

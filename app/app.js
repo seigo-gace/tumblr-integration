@@ -1804,7 +1804,12 @@
       resetDraftEdit();
       pendingFiles.splice(0,pendingFiles.length);
       refreshAttachmentList();
-      const payload={message:message,goals:goals,attachments:uploaded.map(function(item){return item.id;})};
+      // Keep the natural instruction visible; send the exact owner-selected snapshot
+      // through the existing one-confirmation batch route, not a new provider action.
+      const selectedFollow=/^(?:(?:選択(?:済み|中|した)|選んだ)(?:の)?(?:ブログ|候補|投稿|もの|対象)?(?:を|は)\s*(?:一括(?:で)?|まとめて)?|一括(?:で)?|まとめて)フォロ(?:ー)?(?:して(?:ください|くれ|ほしい)?|しろ|お願い(?:します)?|する)?[。！!]*$/u;
+      const selectedMessage=selectedFollow.test(message)&&followSelection.size&&!uploaded.length
+        ? "一括フォロー\n"+[...followSelection].join("\n") : message;
+      const payload={message:selectedMessage,goals:goals,attachments:uploaded.map(function(item){return item.id;})};
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
       else if(pendingState==="confirmation_required"&&pending)payload.request_id=pending;
       else if(conversationContext)payload.request_id=conversationContext;

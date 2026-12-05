@@ -22,7 +22,7 @@ from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
     everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting, consultation_request,
     registered_patrol, step, tag_registration_request, unlisted_management_request,
-    single_owner_request, explicit_blog_target,
+    single_owner_request, explicit_blog_target, bulk_follow_request,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
 
@@ -521,7 +521,7 @@ class Assistant:
             direct=single_owner_request(args["message"])
             registration=tag_registration_request(args["message"])
             if (record and record["kind"]=="input" and self.dialog.get("registered_active")
-                    and (direct or registration or (args["message"] or "").startswith("一括フォロー\n") or args.get("selected_action") in ("tumblr.discover","tumblr.list_posts","engagement.like","engagement.reblog") or (args["message"] or "").strip() in
+                    and (direct or registration or (args["message"] or "").startswith("一括フォロー\n") or bulk_follow_request(args["message"]) is not None or args.get("selected_action") in ("tumblr.discover","tumblr.list_posts","engagement.like","engagement.reblog") or (args["message"] or "").strip() in
                          ("登録タグ一覧","登録タグを表示","登録したタグを確認","登録済みタグ一覧"))):
                 suspended=self.dialog
                 self.dialog={"last_rows":previous_rows,**blank_dialog()}
@@ -557,7 +557,7 @@ class Assistant:
                         response["text"]+="残りの巡回を再開します。"
                     else:
                         response["text"]+="「続ける」で再開します。"
-            if previous_rows and not self.dialog.get("last_rows"):
+            if previous_rows and "last_rows" not in self.dialog:
                 self.dialog["last_rows"]=previous_rows
             self._remember_result(response)
             confirmation = response.get("state") == "confirmation_required"
@@ -649,6 +649,9 @@ class Assistant:
                 return self._prepare_bulk_follow(message.splitlines()[1:])
             if self.dialog.get("single_follow_pending") and uttered in ("続ける","続行","続けて"):
                 return self._single_owner_action("follow",self.dialog["single_follow_pending"])
+            bulk=bulk_follow_request(message)
+            if bulk is not None:
+                return self._natural_bulk_follow(*bulk)
             registration=tag_registration_request(message)
             single=single_owner_request(message)
             if registration is not None or (self.dialog.get("tag_import_mode") and not single):
@@ -1454,6 +1457,26 @@ class Assistant:
                 self.dialog["last_rows"]=[{"blog":blog,"title":blog,"candidate_id":None,"result_index":1}]
         return response
 
+    def _natural_bulk_follow(self, mode, targets):
+        rows=self.dialog.get("last_rows",[])
+        if mode=="names":
+            names=targets
+        elif mode=="all":
+            names=list(dict.fromkeys(row["blog"] for row in rows
+                      if isinstance(row.get("blog"),str)))
+        elif mode=="numbers":
+            indexed={row.get("result_index"):row.get("blog") for row in rows}
+            if any(not indexed.get(n) for n in targets):
+                return self._pack("guidance","指定した候補番号を確認できません。表示した番号を指定してください。フォローしていません。",False,recovery=True,provider="conversation")
+            names=list(dict.fromkeys(indexed[n] for n in targets))
+        else:
+            names=[]
+        if not names or len(names)>50:
+            return self._pack("guidance",
+                "一括フォローする対象を確定できません。巡回結果の番号（例：1〜10番を一括フォローして）または選択済みブログを指定してください。1回につき最大50ブログです。フォローしていません。",
+                False,recovery=True,provider="conversation")
+        return self._prepare_bulk_follow(names)
+
     def _prepare_bulk_follow(self, names):
         # Exact owner-selected, locally observed targets only. No automatic
         # selection from a patrol and no provider calls before approval.
@@ -1555,6 +1578,7 @@ class Assistant:
 
     def _start_registered_patrol(self, follow, goals):
         self.dialog = blank_dialog()
+        self.dialog["last_rows"] = []
         self.dialog["follow_after"] = bool(follow)
         self.dialog["follow_blogs"] = []
         self.dialog["tag_queue"] = []
