@@ -1401,9 +1401,12 @@
        Number.isInteger(view.stored_total)&&Number.isInteger(view.stored_offset)){
       const progress=document.createElement("p");
       progress.textContent="保存済み候補 "+(view.stored_total?view.stored_offset+1:0)+"～"+
-        Math.min(view.stored_offset+view.rows.length,view.stored_total)+
+        Math.min(view.stored_offset+(view.source_rows_count||view.rows.length),view.stored_total)+
         " / "+view.stored_total+"件";
       section.appendChild(progress);
+      if(Number.isSafeInteger(view.duplicate_count)&&view.duplicate_count>0){
+        const note=document.createElement("p");note.textContent="既出の投稿 "+view.duplicate_count+"件は重複表示していません。";section.appendChild(note);
+      }
       const pager=document.createElement("div");
       pager.className="draft-actions";
       [["stored_prev_target","保存済みの前100件"],
