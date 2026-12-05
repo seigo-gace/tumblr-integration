@@ -1329,8 +1329,9 @@ class Assistant:
             chosen=rows[n-1]
         reference=target in ("","この","その","この投稿","その投稿","このブログ","そのブログ","さっきの投稿","さっきのブログ")
         if chosen is None and reference:
-            options=rows if kind in ("original","original_read") else list({r["blog"]:r for r in rows}.values())
-            if kind in ("original","original_read"):
+            post_operation=kind in ("original","original_read") or kind in OPERATION_FIELDS
+            options=rows if post_operation else list({r["blog"]:r for r in rows}.values())
+            if post_operation:
                 options=[r for r in options if r.get("candidate_id")]
             if len(options)==1:
                 chosen=options[0]
