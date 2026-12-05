@@ -1024,6 +1024,42 @@ class CampaignContest:
                 if "draw_mode" in allocation:item["channel_draw_mode"]=allocation["draw_mode"]
         return result
 
+    def dashboard_summary(self):
+        """Owner-facing aggregate and recent entries, no contacts or provider calls."""
+        now=int(self.clock())
+        campaigns=[]
+        for row in self.list_campaigns():
+            ident=row["campaign_id"]
+            retention=self.db.execute(
+                "SELECT shipped_count,purged_at,entrants_count,winners_count FROM campaign_retention WHERE campaign_id=?",
+                (ident,)).fetchone()
+            counts=self.db.execute(
+                "SELECT COUNT(*),COALESCE(SUM(status IN ('winner','claimed','expired')),0) "
+                "FROM campaign_entries WHERE campaign_id=?",(ident,)).fetchone()
+            shipping=self.db.execute(
+                "SELECT COUNT(*) FROM campaign_shipping_claims WHERE campaign_id=?",(ident,)).fetchone()[0]
+            recent=[dict(applicant_id=r[0],status=r[1],entered_at=r[2])
+                    for r in self.db.execute("SELECT applicant_id,status,entered_at FROM campaign_entries "
+                         "WHERE campaign_id=? ORDER BY entered_at DESC,applicant_id LIMIT 5",(ident,))]
+            link=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id=? AND source_post_id='campaign-tumblr-entry'",(ident,)).fetchone()
+            notices=self.db.execute("SELECT COUNT(*),COALESCE(SUM(n.state='verified'),0) FROM campaign_notifications n "
+                 "JOIN campaign_outcomes o ON o.event_id=n.event_id WHERE o.campaign_id=?",(ident,)).fetchone()
+            starts=self.db.execute("SELECT starts_at FROM campaign_entry_modes WHERE campaign_id=?",(ident,)).fetchone()
+            purged=bool(retention and retention[1] is not None)
+            campaigns.append({"campaign_id":ident,"title":row.get("campaign_title",row["prize"]),
+                 "prize":row["prize"],"starts_at":starts[0] if starts else None,"deadline":row["deadline"],"state":row["state"],
+                 "accepting":row["state"]=="open" and row["deadline"]>now,
+                 "planned_winners":row["winner_count"],
+                 "entries":retention[2] if purged else counts[0],
+                 "winners":retention[3] if purged else counts[1],
+                 "shipped":retention[0] if retention else None,
+                 "shipping_pending":shipping,"recent":recent,"purged":purged,
+                 "public_link":link[0] if link and row["entry_mode"]=="channels" else None,
+                 "notices":notices[0],"notices_verified":notices[1]})
+        privacy=self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='privacy_rights_requests'").fetchone()
+        outstanding=self.db.execute("SELECT COUNT(*) FROM privacy_rights_requests WHERE response IS NULL").fetchone()[0] if privacy else 0
+        return {"campaigns":campaigns,"privacy_pending":outstanding,"as_of":now}
+
     def outcomes(self,campaign_id):
         self._ident(campaign_id)
         return [dict(applicant_id=r[0],state=r[1],event_id=r[2])

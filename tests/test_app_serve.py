@@ -604,6 +604,46 @@ class AppServeTests(unittest.TestCase):
                          "Origin":"https://forged.example"})
             self.assertEqual(status,403)
 
+    def test_dashboard_owner_only_and_real_aggregate_without_sensitive_fields(self):
+        import sqlite3
+        from tumblrkit.core import connect
+        from tumblrkit.campaign_runtime import CampaignContest
+        from tumblrkit.privacy_requests import SCHEMA
+        from contextlib import closing
+        release=build_release(APP,self.tmp,SHA_A)
+        with AppServer(release,TOKEN) as server:
+            base=f"http://127.0.0.1:{server.port}"
+            self.assertEqual(fetch(base+"/admin")[0],401)
+            self.assertEqual(fetch(base+"/admin/summary")[0],401)
+            status,html,_=fetch(base+"/admin",TOKEN)
+            self.assertEqual(status,200)
+            self.assertIn(b'id="layout-toggle"',html)
+            self.assertEqual(fetch(base+"/admin/summary?other=1",TOKEN)[0],400)
+            with closing(connect(str(server.httpd.draft_store.path))) as db:
+                owner=CampaignContest(db)
+                owner.create("dashboard-test","景品",deadline=4_000_000_000,winners=2,campaign_title="実データ検証")
+                with db:
+                    db.executemany("INSERT INTO campaign_entries(campaign_id,applicant_id,entered_at,status) VALUES(?,?,?,?)",
+                       [("dashboard-test","applicant-1",10,"winner"),("dashboard-test","applicant-2",11,"entered")])
+                    db.execute(SCHEMA)
+                    db.execute("INSERT INTO privacy_rights_requests(id,receipt_digest,kind,detail,created_at) VALUES(?,?,?,?,?)",
+                               ("request","private-digest","disclosure","PRIVATE_DETAIL",10))
+            status,raw,_=fetch(base+"/admin/summary",TOKEN)
+            self.assertEqual(status,200,raw)
+            data=json.loads(raw)
+            row=data["campaigns"][0]
+            self.assertEqual((row["title"],row["entries"],row["winners"],row["planned_winners"]),
+                             ("実データ検証",2,1,2))
+            self.assertEqual(row["shipping_pending"],0)
+            self.assertIsNone(row["shipped"])
+            self.assertEqual([x["applicant_id"] for x in row["recent"]],["applicant-2","applicant-1"])
+            self.assertEqual(data["privacy_pending"],1)
+            self.assertNotIn(b"PRIVATE_DETAIL",raw)
+            self.assertNotIn(b"private-digest",raw)
+            self.assertNotIn(b'"seed"',raw)
+            self.assertNotIn(b'"address"',raw)
+            self.assertNotIn(b'"email"',raw)
+
     def test_session_cookie_opens_the_screen_once(self):
         build_release(APP, self.tmp, SHA_A)
         with AppServer(self.tmp / "current", TOKEN) as server:

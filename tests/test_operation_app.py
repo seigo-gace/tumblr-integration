@@ -31,7 +31,8 @@ class OperationAppTests(unittest.TestCase):
         import re
         labels=re.findall(r'data-goal="([^"]+)"',self.html)
         self.assertEqual(labels,["巡回","投稿","キャンペーン","集計","メディア"])
-        self.assertNotIn('aria-pressed="false"',self.html)
+        self.assertTrue(all('aria-pressed' not in tag for tag in re.findall(r'<button class="goal"[^>]*>',self.html)))
+        self.assertIn('id="layout-toggle" type="button" aria-pressed="false"',self.html)
         self.assertNotIn('id="goal-selection"',self.html)
         self.assertNotIn('id="clear-goals"',self.html)
         self.assertNotIn('selectedGoals',self.js)
