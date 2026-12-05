@@ -617,7 +617,14 @@ class AppServeTests(unittest.TestCase):
             self.assertEqual(fetch(base+"/admin/summary")[0],401)
             status,html,_=fetch(base+"/admin",TOKEN)
             self.assertEqual(status,200)
-            self.assertIn(b'id="layout-toggle"',html)
+            self.assertIn(b'id="admin-dashboard"',html)
+            self.assertIn(b'id="chat-form"',html)
+            self.assertNotIn(b'id="layout-toggle"',html)
+            for alias in ("/","/admin/","/index.html"):
+                code,other,_=fetch(base+alias,TOKEN)
+                self.assertEqual(code,200)
+                self.assertEqual(other,html)
+            self.assertEqual(fetch(base+"/admin/")[0],401)
             self.assertEqual(fetch(base+"/admin/summary?other=1",TOKEN)[0],400)
             with closing(connect(str(server.httpd.draft_store.path))) as db:
                 owner=CampaignContest(db)
