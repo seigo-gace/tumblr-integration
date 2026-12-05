@@ -2249,7 +2249,6 @@
   // Do not recreate the assistant, its input, pending confirmation or timers.
   const adminNav=document.getElementById("admin-nav");
   const adminDashboard=document.getElementById("admin-dashboard");
-  const adminChatTitle=document.getElementById("admin-chat-title");
   const adminContent=document.getElementById("admin-content");
   const adminSelect=document.getElementById("admin-campaign");
   const adminRefresh=document.getElementById("admin-refresh");
@@ -2282,6 +2281,7 @@
   function adminCount(value){return Number.isSafeInteger(value)&&value>=0?value.toLocaleString("ja-JP"):"未確認";}
   function adminCampaign(){return adminData?.campaigns.find(row=>row.campaign_id===adminSelect.value);}
   function adminAsk(command,withCampaign=false){
+    messages.scrollIntoView({block:"nearest"});
     if(assistantBusy||sending||pending){
       display("進行中の会話があります。回答・実行確認または中断後にこの操作を開始してください。","system");
       return;
@@ -2289,7 +2289,6 @@
     const row=adminCampaign();
     if(withCampaign&&!row){display("対象キャンペーンを選択してください。","system");return;}
     post({message:command+(withCampaign?"\n企画ID: "+row.campaign_id:"")},false,true);
-    messages.scrollIntoView({block:"nearest"});
   }
   function adminActions(parent,items){
     const grid=adminElement("div",undefined,"admin-actions");parent.append(grid);
