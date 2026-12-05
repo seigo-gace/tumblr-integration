@@ -626,6 +626,18 @@ class ConversationTests(unittest.TestCase):
         opened=bot.turn("1番の本投稿を開いて",session_id="owner",request_id=final["context_id"])
         self.assertEqual(opened["view"]["rows"][0]["url"],"https://www.tumblr.com/one/123")
 
+    def test_repeat_patrol_displays_post_again_with_same_number_not_a_new_number(self):
+        probe=Probe()
+        probe.perform=lambda *_:{"verified":True,"rows":[{"blog":"one","candidate_id":"one:123","title":"same post","type":"image","url":"https://one.tumblr.com/post/123"}]}
+        bot=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["a","b"]})
+        first=bot.turn("登録タグを巡回して",session_id="owner")
+        self.assertEqual(sum(len(v["rows"]) for v in first["views"]),1)
+        second=bot.turn("登録タグを巡回して",session_id="owner",request_id=first["context_id"])
+        self.assertEqual(second["state"],"completed")
+        self.assertEqual(sum(len(v["rows"]) for v in second["views"]),1)
+        self.assertEqual(second["views"][0]["rows"][0]["result_index"],1)
+
     def test_individual_follow_and_original_link_do_not_drop_remaining_patrol(self):
         probe=Probe()
         tags=["tag"+str(i) for i in range(7)]
