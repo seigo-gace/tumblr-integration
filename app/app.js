@@ -1640,6 +1640,7 @@
     showAssist(turn);
     renderFollowups(turn);
     messages.scrollTop=messages.scrollHeight;
+    if(turn.state==="completed"&&document.documentElement?.classList.contains("admin-mode"))refreshAdmin();
   }
   function canRetryInput(payload){
     return Boolean(payload&&pendingState==="input_required"&&pending&&
@@ -2268,4 +2269,241 @@
       form.requestSubmit();
     }
   });
+
+  // The dashboard is only another presentation of the existing owner app.
+  // Do not recreate the assistant, its input, pending confirmation or timers.
+  const layoutToggle=document.getElementById("layout-toggle");
+  const adminNav=document.getElementById("admin-nav");
+  const adminDashboard=document.getElementById("admin-dashboard");
+  const adminChatTitle=document.getElementById("admin-chat-title");
+  const adminContent=document.getElementById("admin-content");
+  const adminSelect=document.getElementById("admin-campaign");
+  const adminRefresh=document.getElementById("admin-refresh");
+  const adminUpdated=document.getElementById("admin-updated");
+  const adminTitles={home:"ダッシュボード",campaign:"キャンペーン",entries:"応募管理",
+    shipping:"当選・発送管理",mail:"メール送信",privacy:"個人情報の請求対応",settings:"運営設定",logs:"ログ・履歴"};
+  const adminStates={open:"受付中",drawn:"抽選済み",closed:"終了",entered:"応募受付",
+    winner:"当選",claimed:"受取手続済み",waitlisted:"補欠",expired:"失効",not_selected:"落選",
+    pending:"未処理",sending:"送信中",verified:"送信記録確認済み",needs_reconcile:"結果未確認"};
+  let adminMode=false,adminPage="home",adminData=null,adminLoad=0,adminRender=0;
+  function adminElement(tag,value,cls){
+    const el=document.createElement(tag);
+    if(value!==undefined)el.textContent=String(value);
+    if(cls)el.className=cls;
+    return el;
+  }
+  function adminCard(title,parent){
+    const el=adminElement("section",undefined,"admin-card");
+    el.append(adminElement("h3",title));parent.append(el);return el;
+  }
+  function adminButton(parent,label,handler){
+    const b=adminElement("button",label,"admin-action");b.type="button";
+    b.addEventListener("click",handler);parent.append(b);return b;
+  }
+  function adminLink(parent,label,path){
+    const a=adminElement("a",label,"admin-action");a.href=path;
+    a.target="_blank";a.rel="noopener noreferrer";parent.append(a);return a;
+  }
+  function adminDate(value){return Number.isFinite(value)?new Date(value*1000).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}):"未確認";}
+  function adminCount(value){return Number.isSafeInteger(value)&&value>=0?value.toLocaleString("ja-JP"):"未確認";}
+  function adminCampaign(){return adminData?.campaigns.find(row=>row.campaign_id===adminSelect.value);}
+  function adminAsk(command,withCampaign=false){
+    if(assistantBusy||sending||pending){
+      display("進行中の会話があります。回答・実行確認または中断後にこの操作を開始してください。","system");
+      return;
+    }
+    const row=adminCampaign();
+    if(withCampaign&&!row){display("対象キャンペーンを選択してください。","system");return;}
+    post({message:command+(withCampaign?"\n企画ID: "+row.campaign_id:"")},false,true);
+    messages.scrollIntoView({block:"nearest"});
+  }
+  function adminActions(parent,items){
+    const grid=adminElement("div",undefined,"admin-actions");parent.append(grid);
+    for(const [label,fn] of items)adminButton(grid,label,fn);
+    return grid;
+  }
+  function adminNavigate(page){
+    if(!Object.prototype.hasOwnProperty.call(adminTitles,page))return;
+    adminPage=page;
+    for(const b of adminNav.querySelectorAll("[data-admin]")){
+      if(b.dataset.admin===page)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
+    }
+    document.getElementById("admin-title").textContent=adminTitles[page];
+    renderAdmin();adminDashboard.scrollTop=0;
+  }
+  function adminTable(parent,columns,rows,emptyText){
+    if(!rows.length){parent.append(adminElement("p",emptyText||"記録はありません。"));return;}
+    const wrap=adminElement("div",undefined,"admin-table-wrap");
+    const table=adminElement("table",undefined,"admin-table");
+    const head=table.createTHead().insertRow();
+    for(const col of columns){const th=adminElement("th",col[0]);th.scope="col";head.append(th);}
+    const body=table.createTBody(),pager=adminElement("div",undefined,"admin-pager");
+    let page=0;
+    function draw(){
+      body.replaceChildren();pager.replaceChildren();
+      for(const row of rows.slice(page*25,(page+1)*25)){
+        const tr=body.insertRow();
+        for(const [label,read] of columns){const td=tr.insertCell();td.dataset.label=label;td.textContent=String(read(row)??"未確認");}
+      }
+      if(rows.length>25){
+        const prev=adminButton(pager,"前へ",()=>{page--;draw();});prev.disabled=page===0;
+        pager.append(adminElement("small",(page*25+1)+"〜"+Math.min((page+1)*25,rows.length)+" / "+rows.length+"件"));
+        const next=adminButton(pager,"次へ",()=>{page++;draw();});next.disabled=(page+1)*25>=rows.length;
+      }
+    }
+    wrap.append(table);parent.append(wrap,pager);draw();
+  }
+  const entryCols=[["応募日時",r=>adminDate(r.entered_at)],["応募者ID",r=>r.applicant_id],
+    ["状態",r=>adminStates[r.status]||r.status]];
+  function adminOverview(parent,row){
+    const stats=adminElement("div",undefined,"admin-stats");
+    for(const [label,value] of [["応募数",row?.entries],["当選記録",row?.winners],
+        ["発送処理済み",row?.shipped],["未対応の請求",adminData?.privacy_pending]]){
+      const card=adminElement("div",undefined,"admin-stat");
+      card.append(adminElement("span",label),adminElement("strong",adminCount(value)));
+      stats.append(card);
+    }
+    parent.append(stats);
+  }
+  function adminCampaignCard(parent,row){
+    const card=adminCard("現在のキャンペーン",parent);
+    if(!row){card.append(adminElement("p","登録されたキャンペーンはありません。"));return card;}
+    card.append(adminElement("span",row.accepting?"受付中":row.state==="open"?"締切済み":adminStates[row.state]||row.state,"admin-status"),
+      adminElement("h2",row.title,"admin-campaign-title"),
+      adminElement("p","景品："+row.prize),
+      adminElement("p","締切："+adminDate(row.deadline)),
+      adminElement("p","当選予定人数："+adminCount(row.planned_winners)+"名"));
+    if(row.purged)card.append(adminElement("p","個人情報削除済み。保持された集計のみ表示しています。"));
+    const grid=adminActions(card,[["キャンペーンを管理",()=>adminNavigate("campaign")]]);
+    if(row.public_link&&/^[A-Za-z0-9_-]{24}$/.test(row.public_link))
+      adminLink(grid,"応募ページを開く","/participate?"+new URLSearchParams({link:row.public_link}));
+    return card;
+  }
+  function adminStatus(parent,row){
+    const card=adminCard("運営情報・お知らせ",parent);
+    card.append(adminElement("p","データ取得："+adminDate(adminData.as_of)),
+      adminElement("p","メール設定："+(adminData.mail_configured?"構成確認済み（配信結果とは別）":"未設定または確認できません")),
+      adminElement("p","プライバシーポリシー："+(adminData.privacy_published?"公開設定済み":"未公開")),
+      adminElement("p","未対応の個人情報請求："+adminCount(adminData.privacy_pending)+"件"));
+    if(row)card.append(adminElement("p","発送先登録済み・未発送処理："+adminCount(row.shipping_pending)+"件"));
+    return card;
+  }
+  async function adminRows(parent,row,action,columns,key,generation){
+    const status=adminElement("p","取得中…");parent.append(status);
+    try{
+      const data=await libraryRequest("/campaigns",{action,campaign_id:row.campaign_id});
+      if(generation!==adminRender)return;
+      if(!Array.isArray(data[key]))throw Error("invalid");
+      status.textContent="全 "+data[key].length+" 件";
+      adminTable(parent,columns,data[key]);
+    }catch(error){if(generation===adminRender)status.textContent="取得できませんでした。更新してください。";}
+  }
+  function renderAdmin(){
+    const generation=++adminRender;
+    adminContent.replaceChildren();
+    if(!adminData){adminContent.append(adminElement("p","管理データを取得中、または取得できません。更新してください。"));return;}
+    const row=adminCampaign();
+    if(adminPage==="home"){
+      adminOverview(adminContent,row);
+      const split=adminElement("div",undefined,"admin-two");adminContent.append(split);
+      adminCampaignCard(split,row);
+      const quick=adminCard("クイック操作",split);
+      adminActions(quick,[["応募を確認",()=>adminNavigate("entries")],["発送を処理",()=>adminNavigate("shipping")],
+        ["メール送信",()=>adminNavigate("mail")],["個人情報の請求対応",()=>adminNavigate("privacy")]]);
+      const recent=adminCard("最近の応募",adminContent);
+      adminTable(recent,entryCols,row?.recent||[],row?.purged?"個人情報削除済み":"応募はありません。");
+      adminButton(recent,"すべての応募を見る",()=>adminNavigate("entries"));
+      adminStatus(adminContent,row);
+    }else if(adminPage==="campaign"){
+      adminCampaignCard(adminContent,row);
+      const card=adminCard("キャンペーン操作",adminContent);
+      adminActions(card,[["新規企画を作る",()=>adminAsk("新規企画を作る")],
+        ["企画文を作る",()=>adminAsk("企画文を作る",true)],
+        ["応募条件を設定",()=>adminAsk("応募条件を設定",true)],
+        ["応募締切を変更",()=>adminAsk("応募締切を変更",true)],
+        ["抽選を実行",()=>adminAsk("抽選を実行",true)],
+        ["企画結果を見る",()=>adminAsk("企画結果を見る",true)],
+        ["企画を終了",()=>adminAsk("企画を終了",true)]]);
+    }else if(adminPage==="entries"){
+      const card=adminCard("応募者一覧",adminContent);
+      if(row)adminRows(card,row,"entries",entryCols.concat([["Tumblr",r=>r.tumblr_blog||"—"],["Telegram",r=>r.telegram_username||"—"]]),"entries",generation);
+      else card.append(adminElement("p","対象キャンペーンがありません。"));
+      adminButton(card,"重複・無効候補を見る",()=>adminAsk("重複・無効候補を見る",true));
+    }else if(adminPage==="shipping"){
+      const card=adminCard("当選・発送状況",adminContent);
+      if(row){
+        card.append(adminElement("p","当選記録："+adminCount(row.winners)+"件"),
+          adminElement("p","発送処理済み："+adminCount(row.shipped)+"件"),
+          adminElement("p","発送先登録済み・未発送処理："+adminCount(row.shipping_pending)+"件"));
+        adminLink(card,"発送先一覧（運営者専用）","/campaigns/shipping?"+new URLSearchParams({campaign:row.campaign_id}));
+        adminActions(card,[["当選・発送の管理操作",()=>adminAsk("応募状況を見る",true)],
+          ["企画結果を見る",()=>adminAsk("企画結果を見る",true)],
+          ["期限切れを確認",()=>adminAsk("期限切れを確認",true)]]);
+      }else card.append(adminElement("p","対象キャンペーンがありません。"));
+    }else if(adminPage==="mail"){
+      const card=adminCard("結果通知・メール",adminContent);
+      card.append(adminElement("p",adminData.mail_configured?"送信設定あり。実際の配信成功は通知記録で確認してください。":"送信設定を確認できません。"));
+      adminButton(card,"結果確認の案内を送る",()=>adminAsk("結果確認の案内を送る",true));
+      if(row)adminRows(card,row,"notices",[["通知ID",r=>r.event_id],["通知状態",r=>adminStates[r.state]||r.state]],"notices",generation);
+    }else if(adminPage==="privacy"){
+      const card=adminCard("個人情報保護",adminContent);
+      card.append(adminElement("p","未対応の請求："+adminCount(adminData.privacy_pending)+"件"),
+        adminElement("p","請求内容・個人情報はAIへの入力に使用しません。"));
+      adminLink(card,"請求の受付・回答管理","/privacy/requests");
+      if(adminData.privacy_published){
+        adminLink(card,"プライバシーポリシー","/privacy");
+        adminLink(card,"個人情報の請求受付（公開）","/privacy/request");
+      }
+    }else if(adminPage==="settings"){
+      adminStatus(adminContent,row);
+      const card=adminCard("接続・運営設定",adminContent);
+      adminActions(card,[["Tumblr設定を確認",()=>showOAuthSettings()],["Tumblr連携",()=>connect.click()],
+        ["ライブラリ",()=>showLibrary()],["下書き一覧",()=>{setTools(true);refreshDrafts();}],
+        ["登録タグ一覧",()=>adminAsk("登録タグ一覧")],["登録タグを追加",()=>adminAsk("登録タグを追加")]]);
+      const status=adminElement("p","AI接続設定を取得中…");card.append(status);
+      libraryRequest("/ai/status").then(data=>{if(generation===adminRender)status.textContent=
+        "AI設定："+(data.configured?"設定あり":"未設定")+"／実接続："+(data.provider_verified?"確認済み":"未確認");}).catch(()=>{if(generation===adminRender)status.textContent="AI設定を取得できません。";});
+    }else if(adminPage==="logs"){
+      const card=adminCard("操作履歴",adminContent);
+      adminActions(card,[["交流履歴を見る",()=>adminAsk("交流履歴を見る")],
+        ["保存状況を見る",()=>adminAsk("保存状況を見る")],["今日の集計",()=>adminAsk("今日の集計")],
+        ["企画結果を見る",()=>adminAsk("企画結果を見る",true)]]);
+      if(row)adminRows(card,row,"notices",[["通知ID",r=>r.event_id],["通知状態",r=>adminStates[r.state]||r.state]],"notices",generation);
+    }
+  }
+  async function refreshAdmin(){
+    const seq=++adminLoad;adminRefresh.disabled=true;adminUpdated.textContent="取得中…";
+    try{
+      const data=await libraryRequest("/admin/summary");
+      if(seq!==adminLoad)return;
+      if(!Array.isArray(data.campaigns))throw Error("invalid_admin");
+      const selected=adminSelect.value;
+      adminData=data;adminSelect.replaceChildren();
+      for(const row of data.campaigns){
+        const opt=adminElement("option",row.title+"（"+row.campaign_id+"）");opt.value=row.campaign_id;adminSelect.append(opt);
+      }
+      if(!data.campaigns.length){const opt=adminElement("option","キャンペーンなし");opt.value="";adminSelect.append(opt);}
+      else adminSelect.value=data.campaigns.some(x=>x.campaign_id===selected)?selected:
+        (data.campaigns.find(x=>x.accepting)||data.campaigns.at(-1)).campaign_id;
+      adminUpdated.textContent="更新："+adminDate(data.as_of);renderAdmin();
+    }catch(error){if(seq===adminLoad){adminUpdated.textContent="取得失敗（表示済みデータは前回取得時点）";if(!adminData)renderAdmin();}}
+    finally{if(seq===adminLoad)adminRefresh.disabled=false;}
+  }
+  function setAdminMode(open,updateUrl=true){
+    adminMode=open;
+    document.documentElement.classList.toggle("admin-mode",open);
+    adminNav.hidden=adminDashboard.hidden=adminChatTitle.hidden=!open;
+    layoutToggle.textContent=open?"チャット表示":"管理画面";
+    layoutToggle.setAttribute("aria-pressed",String(open));
+    setTools(false);
+    if(updateUrl)window.history.replaceState(null,"",open?"/admin":"/");
+    if(open)refreshAdmin();
+  }
+  adminNav.querySelectorAll("[data-admin]").forEach(b=>b.addEventListener("click",()=>adminNavigate(b.dataset.admin)));
+  adminRefresh.addEventListener("click",refreshAdmin);
+  adminSelect.addEventListener("change",renderAdmin);
+  layoutToggle.addEventListener("click",()=>setAdminMode(!adminMode));
+  // The existing assistant is not remounted. Refresh only after the owner
+  // explicitly opens management, requests refresh, or completes an operation.
+  setAdminMode(window.location.pathname==="/admin",false);
 })();
