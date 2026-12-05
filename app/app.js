@@ -327,7 +327,7 @@
   function appendBatchButton(parent,label,load){
     const button=document.createElement("button");button.type="button";button.textContent=label;
     button.addEventListener("click",async()=>{
-      if(mediaSaving)return;
+      if(mediaSaving){display("別のメディア保存を処理中です。今回の保存はまだ開始していません。","system");return;}
       mediaSaving=true;button.disabled=true;
       try{await saveMediaBatch(await load());}
       catch(error){display("保存対象を確認できません。結果は保存履歴で確認してください。","system");}
@@ -479,10 +479,10 @@
         const row=document.createElement("div");row.className="library-controls";
         const label=document.createElement("span");label.textContent=blog.name;
         const propose=document.createElement("button");
-        propose.type="button";propose.textContent="フォロー前確認";
+        propose.type="button";propose.textContent="フォロー";
         propose.addEventListener("click",function(){
           propose.disabled=true;
-          post({catalog_action:"engagement.05",selected_target:blog.name})
+          post({message:blog.name+"をフォローして"})
             .finally(function(){propose.disabled=false;});
         });
         row.append(label,propose);panel.appendChild(row);
@@ -880,7 +880,7 @@
       button.classList.toggle("active",selected);
     });
     goalSelection.textContent=selectedGoals.size
-      ?"選択中："+Array.from(selectedGoals).join("・")
+      ?"選択中："+Array.from(selectedGoals).join("・")+"（メッセージを入力、または送信で開始）"
       :"";
     instruction.required=selectedGoals.size===0 && pendingFiles.length===0;
   }
@@ -1181,9 +1181,8 @@
                   inspect.textContent="投稿を見る";
                   inspect.setAttribute("aria-label",record.blog+"の投稿候補を取得");
                   inspect.addEventListener("click",function(){
-                     inspect.disabled=true;
+                    inspect.disabled=true;
                     const text="検索して 対象: blog:"+record.blog;
-                    lastText=text;display(text,"user");
                     post({message:text}).finally(function(){inspect.disabled=false;});
                   });
                   td.appendChild(inspect);
@@ -1234,7 +1233,7 @@
                   button.type="button";
                   button.className="discovery-exclude";
                   button.textContent=spec[1];
-                  button.setAttribute("aria-label",record.blog+"への"+spec[1]+"を事前確認");
+                  button.setAttribute("aria-label",record.blog+"への"+spec[1]+(spec[0]==="engagement.follow"?"を実行":"を事前確認"));
                   button.addEventListener("click",function(){
                     button.disabled=true;
                     const payload=spec[0]==="engagement.follow"?{message:spec[3]+"をフォローして"}:{selected_action:spec[0],selected_target:spec[3]};
@@ -1345,10 +1344,8 @@
           button.textContent="#"+item.tag+" ("+item.count+"件)";
           button.setAttribute("aria-label","関連タグ "+item.tag+" の公開投稿を取得");
           button.addEventListener("click",function(){
-            if(!window.confirm("関連タグの公開投稿をTumblr公式APIから1ページ取得しますか？"))return;
             button.disabled=true;
             const text="検索して 対象: "+item.target;
-            lastText=text;display(text,"user");
             post({message:text}).finally(function(){button.disabled=false;});
           });
           tagList.appendChild(button);
@@ -1374,7 +1371,6 @@
           const button=document.createElement("button");
           button.type="button";button.textContent=entry[1];
           button.addEventListener("click",function(){
-            if(!window.confirm("本人のTumblr投稿を公式APIから1ページ確認しますか？"))return;
             button.disabled=true;
             post({selected_action:"tumblr.list_posts",selected_target:target})
               .finally(function(){button.disabled=false;});
@@ -1438,10 +1434,8 @@
         refresh.className="discovery-next";
         refresh.textContent="新しく確認";
         refresh.addEventListener("click",function(){
-          if(!window.confirm("Tumblr公式APIへ1回だけ再取得を要求します。続行しますか？"))return;
           refresh.disabled=true;
           const text="検索して 対象: refresh:"+view.next_target;
-          lastText=text;display(text,"user");
           post({message:text}).finally(function(){refresh.disabled=false;});
         });
         section.appendChild(refresh);
@@ -1454,8 +1448,6 @@
         next.addEventListener("click",function(){
           next.disabled=true;
           const text="検索して 対象: "+view.next_target;
-          lastText=text;
-          display(text,"user");
           post({message:text}).finally(function(){next.disabled=false;});
         });
         section.appendChild(next);
@@ -1626,8 +1618,7 @@
       const link=document.createElement("a");link.href="#";link.textContent=label;
       link.addEventListener("click",event=>{
         event.preventDefault();
-        if(sending||assistantBusy||pendingState)return;
-        lastText=command;display(command,"user");post({message:command});
+        post({message:command},false,true);
       });
       nav.appendChild(link);
     }
@@ -1670,8 +1661,20 @@
     connection.textContent="外部接続：結果未確認";
     document.getElementById("operation-status").textContent="結果未確認";
   }
-  async function post(payload, fromForm=false){
-    if(assistantBusy||(sending&&!fromForm))return;
+  async function post(payload, fromForm=false, contextual=false){
+    if(assistantBusy||(sending&&!fromForm)){
+      display("先の操作を処理中です。今回の操作はまだ送信していません。","system");
+      return;
+    }
+    if(contextual){
+      payload={...payload};
+      if(conversationContext)payload.request_id=conversationContext;
+    }
+    if(!fromForm&&!payload.confirm&&!payload.abort&&!payload.draft){
+      const label=payload.message||payload.selected_target||"";
+      if(label){lastText=label;display(label,"user");}
+      display("操作を受け付けました。結果を確認しています。","system");
+    }
     cancelPatrolTimer();
     assistantBusy=true;
     document.getElementById("operation-status").textContent="AI応答を処理中";
