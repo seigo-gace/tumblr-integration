@@ -85,8 +85,12 @@ class DiscoveryEngine:
             isinstance(block,dict) and block.get("type")=="video" for block in blocks)
         if has_video or item.get("type")=="video":
             media_type="video"
-        if not thumbnail and media_refs:
-            thumbnail=media_refs[0]["url"]
+        if not thumbnail:
+            previews=discovery_media_refs({"thumbnail_url":item.get("thumbnail_url")})
+            if previews:
+                thumbnail=previews[0]["url"]
+            else:
+                thumbnail=next((ref["url"] for ref in media_refs if ref["type"]=="image"),"")
         tags=item.get("tags")
         if not isinstance(tags,list):
             tags=[]
