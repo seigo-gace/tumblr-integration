@@ -264,7 +264,6 @@ html,body{height:100%;overflow:hidden}
 
 /* Alternate presentation, same authenticated assistant DOM and handlers. */
 .header-actions{display:flex;gap:8px;align-items:center;flex:none}
-#layout-toggle{min-height:44px;padding:8px 13px;border:1px solid var(--border);border-radius:10px;color:var(--text);background:var(--soft);font-size:13px;white-space:nowrap}
 #admin-nav[hidden],#admin-dashboard[hidden],#admin-chat-title[hidden]{display:none!important}
 .admin-mode{color-scheme:light;--bg:#f5f6fa;--panel:#fff;--soft:#f0eefb;--text:#202133;--sub:#64667b;--border:#e0e1ec;--accent:#6848d7}
 .admin-mode .layout{max-width:1800px}
@@ -287,7 +286,7 @@ html,body{height:100%;overflow:hidden}
 .admin-mode .assist{grid-column:1;grid-row:6;background:white;margin:0 12px;border-inline:1px solid var(--border)}
 .admin-mode #chat-form{grid-column:1;grid-row:7;background:white;margin:0 12px 8px;padding:8px 12px;border:1px solid var(--border);border-top:0;border-radius:0 0 14px 14px}
 .admin-mode .composer{background:white;border-color:#c9c1e6}
-.admin-mode #send{background:#6947d9}
+.admin-mode #send{background:#6947d9;color:#fff}
 .admin-mode .owner-tools{display:none}
 .admin-mode .owner-tools.is-open{display:flex;position:fixed;right:12px;top:64px;max-height:calc(100dvh - 76px);width:min(340px,calc(100% - 24px));background:white;box-shadow:0 12px 35px #25213b25;padding:14px;border:1px solid var(--border);border-radius:12px;z-index:15}
 .admin-mode #tools-close{display:block}
@@ -344,7 +343,6 @@ html,body{height:100%;overflow:hidden}
  .admin-mode .admin-table{font-size:12px}
  .admin-mode .admin-card{padding:12px}
  .admin-mode .workspace-heading{padding-inline:10px}
- .admin-mode #layout-toggle{padding:6px 9px;font-size:12px}
 }
 
 .admin-shipment{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);flex-wrap:wrap}
@@ -359,3 +357,17 @@ html,body{height:100%;overflow:hidden}
 :not(.admin-mode) .shipping-controls .admin-action{background:var(--soft);color:var(--text);border-color:var(--border)}
 :not(.admin-mode) .shipping-controls .admin-shipment{border-color:var(--border)}
 @media(max-width:1099px){.admin-mode .workspace-heading{position:sticky;top:0;z-index:8}.admin-mode .admin-nav{position:sticky;top:64px;z-index:7}.admin-mode .admin-dashboard{scroll-margin-top:132px}.admin-mode #chat-form{scroll-margin-top:132px}.admin-mode .messages{scroll-margin-top:132px}}
+
+/* Unified workspace: assistant is always mounted. Mobile home keeps composer in the first screen; management follows. */
+@media(min-width:1100px){.admin-mode .workspace{grid-template-columns:minmax(150px,190px) minmax(0,1fr) minmax(420px,36%)}.admin-mode .owner-tools.is-open{flex-direction:column;gap:12px}}
+@media(max-width:1099px){.admin-mode .workspace{grid-template-rows:auto auto auto minmax(100px,calc(100dvh - 356px)) auto auto auto auto;align-content:start}.admin-mode .workspace-heading{min-height:64px}.admin-mode .goal{min-height:44px}.admin-mode .goals{min-height:0}.admin-mode .messages{min-height:100px}.admin-mode .owner-tools.is-open{flex-direction:column;gap:12px}}
+@media(max-height:500px) and (max-width:1099px){.admin-mode .workspace{grid-template-rows:auto auto auto minmax(100px,1fr) auto auto auto auto}.admin-mode .admin-nav{position:static}.admin-mode .workspace-heading{position:static;min-height:52px}}
+
+.admin-mode .admin-chat-title{justify-content:space-between;min-width:0;flex-wrap:wrap}
+.admin-mode #operation-status{overflow-wrap:anywhere;color:var(--sub)}
+.admin-mode .owner-tools.is-open{grid-column:auto;grid-row:auto;border:1px solid var(--border);padding:14px}
+.admin-mode .admin-nav>*{flex:none}
+.admin-mode .draft-actions button:hover,.admin-mode .assist button:hover,.admin-mode .goal:hover,.admin-mode #show-library:hover{background:#e9e4fa;color:#3e2b92}
+.admin-mode #confirm:hover{background:#5738b0;color:white}
+.admin-mode .result-table th,.admin-mode .result-table td{border-color:var(--border)}
+.admin-mode .attachment-chip{background:var(--soft)}

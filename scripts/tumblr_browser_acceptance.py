@@ -64,13 +64,7 @@ def main():
                         elif url in fixture_media:route.fulfill(status=200,content_type="image/png",body=pixel)
                         else:route.abort()
                     page.route("**/*",route_request)
-                    print("CHROMIUM_ADMIN_LOGIN_START",flush=True)
-                    page.goto(base+"/login")
-                    page.locator("#token").fill(token)
-                    page.get_by_role("button",name="ログイン").click()
-                    expect(page.locator("#chat-form")).to_be_visible()
-                    print("CHROMIUM_ADMIN_LOGIN_READY",flush=True)
-                    # The dashboard and conversation share the exact same DOM and request state.
+                    # Seed real local records before the initial page load.
                     from tumblrkit.core import connect as dashboard_connect
                     from tumblrkit.campaign_runtime import CampaignContest as DashboardContest
                     from contextlib import closing as dashboard_closing
@@ -78,16 +72,28 @@ def main():
                         DashboardContest(db).create("dashboard-browser","検証景品",deadline=4_000_000_000,winners=3,campaign_title="ダッシュボード実データ")
                         with db:db.execute("INSERT INTO campaign_entries(campaign_id,applicant_id,entered_at,status) VALUES(?,?,?,?)",
                             ("dashboard-browser","dashboard-applicant",100,"entered"))
-                    page.locator("#instruction").fill("切替前の入力を保持")
-                    page.evaluate("window.savedChatNode=document.getElementById('messages')")
+                    print("CHROMIUM_ADMIN_LOGIN_START",flush=True)
+                    page.goto(base+"/login")
+                    page.locator("#token").fill(token)
                     with page.expect_response(lambda res:res.url==base+"/admin/summary"):
-                        page.locator("#layout-toggle").click()
+                        page.get_by_role("button",name="ログイン").click()
+                    expect(page.locator("#chat-form")).to_be_visible()
                     expect(page.locator("#admin-dashboard")).to_be_visible()
                     expect(page.locator("#admin-content")).to_contain_text("ダッシュボード実データ")
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
-                    expect(page.locator("#instruction")).to_have_value("切替前の入力を保持")
-                    assert page.url==base+"/admin"
+                    assert page.url==base+"/"
                     assert page.locator("#messages").bounding_box()["x"]>page.locator("#admin-dashboard").bounding_box()["x"]
+                    assert page.locator("#layout-toggle").count()==0
+                    print("CHROMIUM_ADMIN_LOGIN_READY",flush=True)
+                    # Both legacy URLs resolve to the same authenticated page.
+                    for alias in ("/admin","/admin/"):
+                        page.goto(base+alias)
+                        expect(page.locator("#admin-content")).to_contain_text("ダッシュボード実データ")
+                        expect(page.locator("#chat-form")).to_be_visible()
+                    page.goto(base+"/")
+                    expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
+                    page.locator("#instruction").fill("管理メニュー操作前の入力を保持")
+                    page.evaluate("window.savedChatNode=document.getElementById('messages')")
                     page.locator('[data-admin="entries"]').click()
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
                     for tab,heading in [("shipping","当選・発送状況"),("mail","結果通知・メール"),("privacy","個人情報保護"),("settings","接続・運営設定"),("logs","操作履歴")]:
@@ -98,9 +104,9 @@ def main():
                         page.locator("#admin-content").get_by_role("button",name="新規企画を作る").click()
                     assert shortcut.value.json()["state"]=="input_required"
                     expect(page.locator("#messages")).to_contain_text("企画ID")
-                    page.locator("#layout-toggle").click()
-                    expect(page.locator("#admin-dashboard")).to_be_hidden()
-                    expect(page.locator("#instruction")).to_have_value("切替前の入力を保持")
+                    page.locator('[data-admin="home"]').click()
+                    expect(page.locator("#admin-dashboard")).to_be_visible()
+                    expect(page.locator("#instruction")).to_have_value("管理メニュー操作前の入力を保持")
                     assert page.evaluate("window.savedChatNode===document.getElementById('messages')")
                     expect(page.locator("#messages")).to_contain_text("企画ID")
                     assert page.url==base+"/"
@@ -109,13 +115,10 @@ def main():
                     assert aborted.value.json()["state"]=="aborted"
                     expect(page.locator("#send")).to_be_enabled()
                     page.locator("#instruction").fill("")
-                    # Actual viewport changes on the same dashboard: no document overflow.
-                    page.locator("#layout-toggle").click()
-                    expect(page.locator("#admin-dashboard")).to_be_visible()
                     for width,height in [(320,568),(390,844),(768,1024),(1280,900)]:
                         page.set_viewport_size({"width":width,"height":height})
                         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),(width,height)
-                        expect(page.locator("#layout-toggle")).to_be_visible()
+                        expect(page.locator("#tools-toggle")).to_be_visible()
                         expect(page.locator("#chat-form")).to_be_visible()
                         expect(page.locator("#admin-dashboard")).to_be_visible()
                     page.set_viewport_size({"width":390,"height":844})
@@ -123,12 +126,17 @@ def main():
                     expect(page.locator("#admin-title")).to_be_in_viewport()
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
                     page.locator('[data-admin="home"]').click()
-                    expect(page.locator("#layout-toggle")).to_be_in_viewport()
+                    expect(page.locator("#send")).to_be_in_viewport()
                     page.set_viewport_size({"width":1280,"height":900})
-                    page.locator("#layout-toggle").click()
+                    # A failed summary must not disable chat; refresh recovers without reload.
+                    page.route("**/admin/summary",lambda route:route.fulfill(status=503,content_type="application/json",body='{"error":"fixture"}'))
                     page.reload()
-                    expect(page.locator("#chat-form")).to_be_visible()
-                    print("CHROMIUM_DUAL_LAYOUT_REAL_DATA_AND_CONTINUATION=PASS",flush=True)
+                    expect(page.locator("#admin-updated")).to_contain_text("取得失敗")
+                    expect(page.locator("#send")).to_be_enabled()
+                    page.unroute("**/admin/summary")
+                    page.locator("#admin-refresh").click()
+                    expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
+                    print("CHROMIUM_UNIFIED_DASHBOARD_ENTRY_AND_CONTINUATION=PASS",flush=True)
                     tags=["検証"+str(i)+"日"*50 for i in range(220)]
                     data="\n".join(tags)
                     assert len(data)>2000 and len(data.encode("utf-8"))>32768
@@ -150,10 +158,13 @@ def main():
                     page.reload()
                     expect(page.locator("#chat-form")).to_be_visible()
                     expect(page.locator("#goal-grid button")).to_have_count(5)
-                    assert page.locator("#messages").bounding_box()["width"]>page.locator("#owner-tools").bounding_box()["width"]
-                    assert page.locator("#messages").bounding_box()["x"]>page.locator("#goal-grid").bounding_box()["x"]
+                    assert page.locator("#messages").bounding_box()["width"]>=420
+                    assert page.locator("#messages").bounding_box()["x"]>page.locator("#admin-dashboard").bounding_box()["x"]
                     assert page.locator("#chat-form").bounding_box()["y"]+page.locator("#chat-form").bounding_box()["height"]<=901
-                    assert page.locator("#owner-tools").is_visible()
+                    expect(page.locator("#owner-tools")).to_be_hidden()
+                    page.locator("#tools-toggle").click()
+                    expect(page.locator("#owner-tools")).to_be_visible()
+                    page.locator("#tools-close").click()
                     print("CHROMIUM_DESKTOP_ASSISTANT_LAYOUT=PASS",flush=True)
                     # Resize the same authenticated browser, preserving the real input and selected goals.
                     page.locator("#instruction").fill("幅変更で入力を保持")
@@ -174,16 +185,12 @@ def main():
                         else:
                             page.locator("#send").scroll_into_view_if_needed()
                             expect(page.locator("#send")).to_be_in_viewport()
-                        if width<1100:
-                            page.locator("#tools-toggle").click()
-                            expect(page.locator("#owner-tools")).to_be_visible()
-                            expect(page.locator("#show-library")).to_be_visible()
-                            page.locator("#tools-close").click()
-                            expect(page.locator("#owner-tools")).to_be_hidden()
-                        else:
-                            expect(page.locator("#owner-tools")).to_be_visible()
-                        if 600<=width<1100:
-                            assert page.locator("#messages").bounding_box()["x"]>page.locator("#goal-grid").bounding_box()["x"]
+                        page.locator("#tools-toggle").click()
+                        expect(page.locator("#owner-tools")).to_be_visible()
+                        expect(page.locator("#show-library")).to_be_visible()
+                        page.locator("#tools-close").click()
+                        expect(page.locator("#owner-tools")).to_be_hidden()
+                        expect(page.locator("#admin-dashboard")).to_be_visible()
                         assert page.locator("#goal-grid button").count()==5
                     page.set_viewport_size({"width":1280,"height":900})
                     with page.expect_response(lambda res:res.url==base+"/assistant"):
@@ -193,9 +200,11 @@ def main():
                     page.locator("#instruction").fill("")
                     print("CHROMIUM_RESPONSIVE_SPLIT_TABLET_BREAKPOINTS=PASS",flush=True)
                     page.locator("#instruction").fill("実ブラウザの保存試験")
+                    page.locator("#tools-toggle").click()
                     page.locator("#save-draft").click()
                     expect(page.locator("#draft-list")).to_contain_text("実ブラウザの保存試験")
                     page.locator("#draft-list").get_by_role("button",name="プレビュー",exact=True).click()
+                    page.locator("#tools-close").click()
                     expect(page.locator("#messages")).to_contain_text("実ブラウザの保存試験")
                     assert any(d["text"]=="実ブラウザの保存試験" for d in server.httpd.draft_store.list())
                     # The actual assistant result includes the complete persisted body and editing controls.
@@ -219,6 +228,7 @@ def main():
                     faulthandler.cancel_dump_traceback_later()
                     print("CHROMIUM_COMPLETE_DRAFT_RESULT=PASS",flush=True)
                     with page.expect_response(lambda res: "/library?" in res.url) as lib:
+                        page.locator("#tools-toggle").click()
                         page.locator("#show-library").click()
                     assert lib.value.status==200, f"library HTTP {lib.value.status}"
                     assert lib.value.json()["verified"] is True

@@ -869,7 +869,7 @@ class _Handler(BaseHTTPRequestHandler):
         if parts.path.startswith("/session/ticket/"):
             self._unauthorized()
             return
-        name = "index.html" if parts.path in ("/", "/index.html", "/admin") else parts.path[1:]
+        name = "index.html" if parts.path in ("/", "/index.html", "/admin", "/admin/") else parts.path[1:]
         if name in INSTALL_ASSET_NAMES:
             asset=self.server.release / name
             if asset.is_file():
