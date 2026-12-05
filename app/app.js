@@ -273,13 +273,19 @@
   }
   // Reuse authenticated, single-job MediaSave. Never retry an uncertain result.
   let mediaSaving=false;
+  function visibleMedia(item){
+    const media=Array.isArray(item.media)?item.media:[];
+    const indices=Array.isArray(item.media_display_indices)?item.media_display_indices:media.map((_,i)=>i);
+    return Array.from(new Set(indices)).filter(i=>Number.isSafeInteger(i)&&i>=0&&i<media.length)
+      .map(originalIndex=>({entry:media[originalIndex],originalIndex}))
+      .filter(m=>m.entry&&["image","video"].includes(m.entry.type)&&libraryMedia(m.entry.url));
+  }
   function mediaTargets(items){
     const out=[],seen=new Set();
     for(const item of items){
       if(!item||item.state!=="visible"||typeof item.candidate_id!=="string")continue;
       const media=Array.isArray(item.media)?item.media:[];
-      const entries=media.map((m,index)=>({item,index,type:m.type}))
-        .filter(ref=>["video","image"].includes(ref.type)&&libraryMedia(media[ref.index].url));
+      const entries=visibleMedia(item).map(m=>({item,index:m.originalIndex,type:m.entry.type}));
       if(!media.length&&["video","video/mp4"].includes(item.type)&&libraryLink(item.url))
         entries.push({item,index:0,type:"video"});
       for(const ref of entries){
@@ -291,9 +297,9 @@
   }
   function appendSaveButtons(parent,item){
     const targets=mediaTargets([item]);
-    for(const ref of targets){
+    for(const [position,ref] of targets.entries()){
       const save=document.createElement("button");save.type="button";
-      save.textContent=(ref.type==="image"?"画像保存":"MP4保存")+(targets.length>1?" "+(ref.index+1):"");
+      save.textContent=(ref.type==="image"?"画像保存":"MP4保存")+(targets.length>1?" "+(position+1):"");
       save.addEventListener("click",()=>mediaSave(item,ref.index,save));parent.appendChild(save);
     }
     if(targets.length>1)appendBatchButton(parent,"投稿内すべて保存",async()=>targets);
@@ -404,8 +410,7 @@
   }
   async function libraryView(item,index){
     if(!item||!Array.isArray(item.media)||!item.media.length)return;
-    const media=item.media.map(function(entry,originalIndex){return {entry,originalIndex};})
-      .filter(function(m){return libraryMedia(m.entry.url);});
+    const media=visibleMedia(item);
     if(!media.length)return;
     const section=document.createElement("section");section.className="library-viewer";
     const heading=document.createElement("h3");heading.textContent=item.title||"投稿のメディア";
@@ -445,6 +450,7 @@
     close.addEventListener("click",function(){section.remove();});
     const save=document.createElement("button");save.type="button";save.textContent="MP4保存";
     save.addEventListener("click",function(){mediaSave(item,media[cursor].originalIndex,save);});
+    prev.disabled=next.disabled=media.length<=1;
     toolbar.append(prev,position,next,save,close);
     if(mediaTargets([item]).length>1)appendBatchButton(toolbar,"投稿内すべて保存",async()=>mediaTargets([item]));
     section.append(heading,body,toolbar);
@@ -616,9 +622,8 @@
       const grid=document.createElement("div");grid.className="library-grid";
       const references=[];
       selected.forEach(function(item){
-        (item.media||[]).forEach(function(media,index){
-          const uri=libraryMedia(media.url);
-          if(uri)references.push({item:item,index:index,uri:uri,type:media.type});
+        visibleMedia(item).forEach(function(ref,position){
+          references.push({item:item,index:ref.originalIndex,position:position+1,uri:libraryMedia(ref.entry.url),type:ref.entry.type});
         });
       });
       if(!references.length){
@@ -637,7 +642,7 @@
         references.slice(offset,offset+50).forEach(function(ref){
           const card=document.createElement("div");card.className="library-card";
           const button=document.createElement("button");button.type="button";
-          button.textContent=ref.item.title+" ("+(ref.index+1)+")";
+          button.textContent=ref.item.title+" ("+ref.position+")";
           button.addEventListener("click",function(){libraryView(ref.item,ref.index);});
           card.appendChild(button);
           if(ref.type==="image"){
