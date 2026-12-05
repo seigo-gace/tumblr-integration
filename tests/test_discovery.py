@@ -46,7 +46,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(urlsplit(transport.calls[0]).path,"/v2/tagged")
         query=parse_qs(urlsplit(transport.calls[0]).query)
         self.assertEqual(query["tag"],["日本語 タグ"])
-        self.assertEqual(query["limit"],["10"])
+        self.assertEqual(query["limit"],["20"])
 
     def test_assistant_japanese_search_to_structured_view(self):
         transport=TaggedStub()

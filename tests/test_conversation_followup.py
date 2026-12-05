@@ -554,6 +554,17 @@ function harness() {
     await h.context.post({message:"demoをフォローして"},false,true);
     assert.equal(h.calls[1].request_id,"patrol");
   }
+  {
+    const h=harness();
+    await h.send("一括フォロー\nfirst\nsecond",{state:"confirmation_required",request_id:"batch",recovery:true,text:"確認"});
+    h.replies.push({...h.waiting("batch-1"),continue_follow_batch:true},
+                   {...h.waiting("batch-wait"),follow_resume_after_seconds:39});
+    await h.click("confirm");
+    assert.deepEqual(h.calls.slice(1),[{confirm:true,request_id:"batch"},{message:"続ける",request_id:"batch-1"}]);
+    h.replies.push(h.done);
+    await h.fireTimers();
+    assert.deepEqual(h.calls[3],{message:"続ける",request_id:"batch-wait"});
+  }
   for (const id of ["confirm", "abort", "draft"]) {
     const h = harness();
     const reply = id === "confirm"

@@ -435,7 +435,7 @@ class DiscoveryEngineTests(unittest.TestCase):
     def test_tags_resume_timestamp_and_exclude_blog(self):
         posts=[{"blog_name":"other","id_string":str(i),
                 "post_url":"https://other.tumblr.com/post/"+str(i),
-                "summary":"post","timestamp":100+i,"date":"2026-11-11"} for i in range(10)]
+                "summary":"post","timestamp":100+i,"date":"2026-11-11"} for i in range(20)]
         adapter,stub=self.scanner([envelope(posts),envelope([])])
         first=adapter.perform("tumblr.discover","related:focus",{})
         self.assertFalse(first["complete"])
@@ -525,18 +525,18 @@ class DiscoveryEngineTests(unittest.TestCase):
         posts=[{"blog_name":"one","id_string":str(100+i),
                 "post_url":"https://one.tumblr.com/post/"+str(100+i),
                 "timestamp":999999,"featured_timestamp":300-i,
-                "summary":"featured"} for i in range(10)]
+                "summary":"featured"} for i in range(20)]
         adapter,stub=self.scanner([envelope(posts),envelope([])])
         result=adapter.perform("tumblr.discover","tag:featured",{})
-        self.assertEqual(result["cursor"],291)
+        self.assertEqual(result["cursor"],281)
         self.assertFalse(result["complete"])
         adapter.perform("tumblr.discover","tag:featured",{})
-        self.assertEqual(parse_qs(urlsplit(stub.calls[1]).query)["before"],["291"])
+        self.assertEqual(parse_qs(urlsplit(stub.calls[1]).query)["before"],["281"])
 
     def test_tied_oldest_seconds_fail_closed_to_avoid_skipped_posts(self):
         posts=[{"blog_name":"one","id_string":str(200+i),
                 "post_url":"https://one.tumblr.com/post/"+str(200+i),
-                "timestamp":1000-i//2} for i in range(10)]
+                "timestamp":1000-i//2} for i in range(20)]
         adapter,stub=self.scanner([envelope(posts)])
         with self.assertRaisesRegex(ValueError,"discovery_pagination_boundary_ambiguous"):
             adapter.perform("tumblr.discover","tag:same-second",{})
@@ -549,12 +549,12 @@ class DiscoveryEngineTests(unittest.TestCase):
         now=1762891200
         posts=[{"blog_name":"one","id_string":str(500+i),
                 "post_url":"https://one.tumblr.com/post/"+str(500+i),
-                "timestamp":now-i} for i in range(10)]
+                "timestamp":now-i} for i in range(20)]
         adapter,stub=self.scanner([envelope(posts)])
         result=adapter.perform("tumblr.discover","tag:timestamp",{})
-        self.assertEqual(result["cursor"],now-9)
+        self.assertEqual(result["cursor"],now-19)
         self.assertEqual(DiscoveryStore(self.root/"discovery.sqlite3")
-                         .checkpoint("tag:timestamp")["cursor"],now-9)
+                         .checkpoint("tag:timestamp")["cursor"],now-19)
 
     def test_oversized_provider_page_is_rejected_without_cursor_mutation(self):
         blogs=[{"name":"blog"+str(i)} for i in range(11)]
@@ -568,7 +568,7 @@ class DiscoveryEngineTests(unittest.TestCase):
     def test_missing_timestamp_full_page_stops_without_claiming_completion(self):
         posts=[{"blog_name":"one","id_string":str(300+i),
                 "post_url":"https://one.tumblr.com/post/"+str(300+i)}
-               for i in range(10)]
+               for i in range(20)]
         adapter,stub=self.scanner([envelope(posts)])
         with self.assertRaisesRegex(ValueError,"discovery_page_timestamp_invalid"):
             adapter.perform("tumblr.discover","tag:missing-dates",{})

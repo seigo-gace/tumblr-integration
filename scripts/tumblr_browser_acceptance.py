@@ -83,6 +83,8 @@ def main():
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
                     assert page.url==base+"/"
                     assert page.locator("#messages").bounding_box()["x"]>page.locator("#admin-dashboard").bounding_box()["x"]
+                    assert page.locator("#messages").bounding_box()["width"]>=700
+                    assert page.locator("#messages").bounding_box()["height"]>=450
                     assert page.locator("#layout-toggle").count()==0
                     def assert_layout(page,width,height):
                         page.set_viewport_size({"width":width,"height":height})
@@ -148,6 +150,7 @@ def main():
                     expect(page.locator("#admin-title")).to_be_in_viewport()
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
                     page.locator('[data-admin="home"]').click()
+                    page.locator("#send").scroll_into_view_if_needed()
                     expect(page.locator("#send")).to_be_in_viewport()
                     page.set_viewport_size({"width":1280,"height":900})
                     # A failed summary must not disable chat; refresh recovers without reload.
@@ -447,18 +450,20 @@ def main():
                     candidates=page.locator(".result-view").filter(has=page.get_by_role("heading",name="保存済みのブログ候補（フォロー未実施）"))
                     expect(candidates).to_contain_text("全102件")
                     expect(candidates).to_contain_text("candidate-001")
-                    expect(candidates.get_by_role("button",name="フォロー")).to_have_count(50)
+                    expect(candidates.get_by_role("button",name="フォロー",exact=True)).to_have_count(50)
                     candidates.get_by_role("button",name="次へ").click()
                     expect(candidates).to_contain_text("candidate-051")
                     candidates.get_by_role("button",name="次へ").click()
                     expect(candidates).to_contain_text("candidate-102")
-                    expect(candidates.get_by_role("button",name="フォロー")).to_have_count(2)
+                    expect(candidates.get_by_role("button",name="フォロー",exact=True)).to_have_count(2)
                     expect(candidates.get_by_role("button",name="次へ")).to_be_disabled()
                     # Click the actual auxiliary follow button through the authenticated
                     # HTTP assistant and inspect the exact fake adapter invocation.
                     class FollowProbe:
                         def __init__(self):
                             self.calls=[]
+                        def preview(self,action,target):
+                            return {"blog":target,"title":target}
                         def perform(self,action,target,payload):
                             self.calls.append((action,target,payload))
                             return {"verified":True,"rows":[]}
@@ -472,9 +477,71 @@ def main():
                         assert probe.calls==[("engagement.follow","candidate-102",{"explicit_target":True})],probe.calls
                         expect(page.locator("#messages")).to_contain_text("candidate-102 のフォロー状態を公式APIで確認しました。")
                         expect(page.locator("#messages")).to_contain_text("操作を受け付けました。結果を確認しています。")
+                        expect(page.locator("#send")).to_be_enabled()
+                        candidates.get_by_role("button",name="表示中を全選択").click()
+                        expect(candidates.locator(".follow-count")).to_have_text("2ブログ選択中（最大50件）")
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as proposal:
+                            candidates.get_by_role("button",name="選択したブログを一括フォロー").click()
+                        assert proposal.value.json()["state"]=="confirmation_required"
+                        assert len(probe.calls)==1
+                        page.locator("#confirm").click()
+                        expect(page.locator("#messages")).to_contain_text("確認済み 2/2件")
+                        expect(page.locator("#send")).to_be_enabled()
+                        assert probe.calls[1:]==[("engagement.follow","candidate-101",{}),("engagement.follow","candidate-102",{})],probe.calls
+                        expect(candidates.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
+                        print("CHROMIUM_SELECTED_BULK_FOLLOW_ONE_CONFIRMATION=PASS",flush=True)
                     finally:
                         server.httpd.assistant.bridge.adapters["engagement"]=adapter
                     print("CHROMIUM_AUXILIARY_FOLLOW_BUTTON_DISPATCH=PASS",flush=True)
+                    # Real HTTP/browser patrol with three isolated provider pages.
+                    # No real Tumblr requests or external writes are made by this fixture.
+                    class PatrolProbe:
+                        def __init__(self):self.calls=[]
+                        def perform(self,action,target,payload):
+                            self.calls.append(target)
+                            start=(len(self.calls)-1)*20
+                            count=10 if start==40 else 20
+                            assert start<=40
+                            rows=[{"blog":"candidate-"+str(i).zfill(3),"candidate_id":"candidate-"+str(i).zfill(3)+":1",
+                                   "title":"Patrol "+str(i),"type":"image","url":"https://candidate-"+str(i).zfill(3)+".tumblr.com/post/1"}
+                                  for i in range(start+1,start+count+1)]
+                            return {"verified":True,"rows":rows,"page_rows":rows,"page_count":count,
+                                    "complete":start==40,"next_target":"tag:patrol-browser"}
+                    patrol=PatrolProbe()
+                    bulk=FollowProbe()
+                    assistant=server.httpd.assistant
+                    prior_tumblr=assistant.bridge.adapters.get("tumblr")
+                    prior_catalog=assistant.catalog_perform
+                    assistant.bridge.adapters["tumblr"]=patrol
+                    assistant.bridge.adapters["engagement"]=bulk
+                    assistant.catalog_perform=lambda action,payload:({"verified":True,"tags":["patrol-browser"]}
+                        if action=="discovery.registered_tags" else prior_catalog(action,payload))
+                    try:
+                        page.locator("#instruction").fill("登録タグを巡回して")
+                        page.locator("#send").click()
+                        results=page.locator(".discovery-results").filter(has=page.get_by_role("heading",name="#patrol-browser の巡回結果"))
+                        expect(results).to_have_count(1)
+                        expect(results.locator("tbody tr")).to_have_count(50)
+                        expect(page.locator("#send")).to_be_enabled()
+                        assert patrol.calls==["refresh:tag:patrol-browser","tag:patrol-browser","tag:patrol-browser"],patrol.calls
+                        results.get_by_role("button",name="表示中を全選択").click()
+                        expect(results.locator(".follow-count")).to_have_text("50ブログ選択中（最大50件）")
+                        expect(results.locator('input[type="checkbox"]:checked')).to_have_count(50)
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as proposed:
+                            results.get_by_role("button",name="選択したブログを一括フォロー").click()
+                        assert proposed.value.json()["state"]=="confirmation_required"
+                        assert bulk.calls==[]
+                        page.locator("#confirm").click()
+                        expect(page.locator("#messages")).to_contain_text("確認済み 50/50件",timeout=30000)
+                        expect(page.locator("#send")).to_be_enabled()
+                        assert bulk.calls==[("engagement.follow","candidate-"+str(i).zfill(3),{}) for i in range(1,51)],bulk.calls
+                        expect(results.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
+                        print("CHROMIUM_PATROL_FIFTY_AND_BULK_FOLLOW=PASS",flush=True)
+                    finally:
+                        assistant.catalog_perform=prior_catalog
+                        assistant.bridge.adapters["engagement"]=adapter
+                        if prior_tumblr is None:assistant.bridge.adapters.pop("tumblr",None)
+                        else:assistant.bridge.adapters["tumblr"]=prior_tumblr
                     for command, field in (("既読にする","seen"),("お気に入りに登録","favorite"),
                                            ("あとで見るに登録","watch_later")):
                         page.locator("#instruction").fill(command+"\n候補ID: candidate-001:1")
