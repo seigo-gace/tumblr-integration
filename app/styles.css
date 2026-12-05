@@ -278,7 +278,7 @@ html,body{height:100%;overflow:hidden}
 .chat-panel{display:flex;flex-direction:column;flex:none;min-width:0;min-height:0;background:white;margin:10px 10px 0;border:1px solid var(--border);border-radius:14px;overflow:hidden}
 .admin-mode .admin-chat-title{display:flex;flex:none;justify-content:space-between;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--border)}
 .admin-chat-title small{font-size:11px;color:var(--sub);overflow-wrap:anywhere}
-.admin-mode .messages{flex:1 1 auto;min-height:100px;height:clamp(300px,calc(100dvh - 310px),720px);margin:0;padding:12px;overflow:auto}
+.admin-mode .messages{flex:1 1 auto;min-height:100px;height:clamp(260px,calc(100dvh - 400px),720px);margin:0;padding:12px;overflow:auto}
 .admin-mode .message.system{background:#f0ebfc;border-color:#e6def8;color:#232038}
 .admin-mode .message.user{background:#6c4bdb;border-color:#6c4bdb;color:white}
 .admin-mode .result-view,.admin-mode .next-actions,.admin-mode .draft-item{background:#f8f7fc;border-color:var(--border);color:var(--text)}
@@ -323,7 +323,7 @@ html,body{height:100%;overflow:hidden}
 .admin-table th{background:#f3f3f8;font-weight:600}
 .admin-pager{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:5px 0}
 @media(min-width:1100px){
- .admin-mode .workspace{display:grid;grid-template-columns:minmax(120px,155px) minmax(260px,1fr) minmax(540px,62%);grid-template-rows:auto minmax(0,1fr);gap:0 12px;padding:0 12px;overflow:hidden}
+ .admin-mode .workspace{display:grid;grid-template-columns:minmax(120px,155px) minmax(245px,1fr) minmax(520px,2.5fr);grid-template-rows:auto minmax(0,1fr);gap:0 12px;padding:0 12px;overflow:hidden}
  .workspace-top{display:contents}
  .admin-mode .workspace-heading{grid-column:1/-1;grid-row:1}
  .admin-mode .admin-nav{grid-column:1;grid-row:2;display:flex;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;padding:14px 6px;gap:6px;border-bottom:0;border-right:1px solid var(--border);background:transparent;min-height:0}
@@ -385,5 +385,7 @@ html,body{height:100%;overflow:hidden}
 .follow-selection label,.follow-choice{display:inline-flex;align-items:center;gap:6px;font-size:13px}
 .follow-choice input{width:19px;height:19px;accent-color:var(--accent);flex:none}
 .follow-selection .bulk-follow{background:#6848d7;color:white;border-color:#6848d7}
-@media(max-width:1099px){.admin-mode .messages{height:clamp(300px,calc(100dvh - 310px),720px)}.workspace-top{position:static}.chat-panel{overflow:visible}.admin-mode .messages{overflow:auto}}
+@media(max-width:1099px){.admin-mode .messages{height:clamp(260px,calc(100dvh - 400px),720px)}}
 @media(min-width:1500px){.admin-mode .admin-stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+@container (max-width:760px){.discovery-results .result-table,.discovery-results .result-table tbody,.discovery-results .result-table tr,.discovery-results .result-table td{display:block;width:100%}.discovery-results .result-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.discovery-results .result-table tr{padding:10px 0;border-bottom:1px solid var(--border)}.discovery-results .result-table td{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 0;border:0}.discovery-results .result-table td::before{content:attr(data-label);min-width:56px;color:var(--sub);font-size:12px}.discovery-results .result-table td[data-label="リンク"]{gap:8px}.discovery-results .result-table td[data-label="リンク"] a,.discovery-results .result-table td[data-label="リンク"] button{min-height:30px;padding:5px 7px}.discovery-results .result-thumbnail{width:108px;height:90px}}
