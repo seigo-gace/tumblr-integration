@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<meta name="color-scheme" content="dark"><meta name="theme-color" content="#10101a"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/assistant-icon.svg"><title>TGtumbler | Tumblr操作</title>
-<link rel="stylesheet" href="./styles.css"></head>
+<html lang="ja" class="admin-mode"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light"><meta name="theme-color" content="#f5f6fa"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/assistant-icon.svg"><title>TGtumbler | Tumblr操作</title>
+<link rel="stylesheet" href="/styles.css"></head>
 <body><main class="layout">
-<section class="workspace" aria-label="操作チャット">
+<section class="workspace" aria-label="TGtumbler 管理・AIアシスタント">
 
-<header class="workspace-heading"><div class="assistant-brand"><img src="/assistant-icon.svg" alt="" width="38" height="38"><div><h1 id="selected-title">AIアシスタント</h1><small id="brand-subtitle">TGtumbler</small></div></div><div class="header-actions"><button id="layout-toggle" type="button" aria-pressed="false">管理画面</button><button id="tools-toggle" type="button" aria-controls="owner-tools" aria-expanded="false" aria-label="補助メニュー">☰</button></div><span id="selected-description" hidden>AI Assistant</span><span id="revision" data-commit="__TUMBLR_COMMIT__" hidden>__TUMBLR_COMMIT__</span></header>
-<nav id="admin-nav" class="admin-nav" aria-label="管理メニュー" hidden>
+<header class="workspace-heading"><div class="assistant-brand"><img src="/assistant-icon.svg" alt="" width="38" height="38"><div><h1 id="selected-title">G-ACE キャンペーン管理</h1><small id="brand-subtitle">TGtumbler・AIアシスタント</small></div></div><div class="header-actions"><button id="tools-toggle" type="button" aria-controls="owner-tools" aria-expanded="false" aria-label="補助メニュー">☰</button></div><span id="selected-description" hidden>AI Assistant</span><span id="revision" data-commit="__TUMBLR_COMMIT__" hidden>__TUMBLR_COMMIT__</span></header>
+<nav id="admin-nav" class="admin-nav" aria-label="管理メニュー">
 <button type="button" data-admin="home" aria-current="page">ホーム</button>
 <button type="button" data-admin="campaign">キャンペーン</button>
 <button type="button" data-admin="entries">応募管理</button>
@@ -17,17 +17,17 @@
 <button type="button" data-admin="logs">ログ・履歴</button>
 <a id="admin-privacy-link" href="/privacy" target="_blank" rel="noopener noreferrer" hidden>プライバシーポリシー</a>
 </nav>
-<section id="admin-dashboard" class="admin-dashboard" aria-label="ダッシュボード" hidden>
+<section id="admin-dashboard" class="admin-dashboard" aria-label="ダッシュボード">
 <div class="admin-heading"><div><h2 id="admin-title">ダッシュボード</h2><p>キャンペーンと運営の状況を確認できます。</p></div><button type="button" id="admin-refresh">更新</button></div>
 <div class="admin-select"><label for="admin-campaign">対象キャンペーン</label><select id="admin-campaign"><option value="">読み込み中</option></select><small id="admin-updated" role="status"></small></div>
-<div id="admin-content" aria-live="polite"></div>
+<div id="admin-content" aria-live="polite"><p>管理データを読み込み中です。AIチャットはこの画面で使用できます。</p></div>
 </section>
-<div id="admin-chat-title" class="admin-chat-title" hidden><strong>AIアシスタント</strong><small>いつでも会話で操作できます</small></div>
+<div id="admin-chat-title" class="admin-chat-title"><strong>AIアシスタント</strong><small>いつでも会話で操作できます</small></div>
 <div id="messages" class="messages" role="log" aria-live="polite"></div>
 
 <div id="assist" class="assist" hidden><span>補助・復旧</span><button type="button" id="retry">再試行</button><button type="button" id="draft">下書きを残す</button><button type="button" id="abort">中断</button><button type="button" id="confirm" hidden>この内容で実行する</button></div>
 <form id="chat-form"><label class="visually-hidden" for="instruction">やりたいこと</label><div class="composer"><label for="attachments" class="attach-button" title="写真・ファイルを添付" aria-label="写真・ファイルを添付">＋</label><input id="attachments" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,.txt,.pdf,.docx,.xlsx,.pptx,.zip" class="visually-hidden"><textarea id="instruction" rows="2" placeholder="メッセージを入力" required></textarea><button id="send" type="submit" aria-label="送信">送信</button></div><div id="attachment-list" class="attachment-list" aria-live="polite"></div></form>
-<aside id="owner-tools" class="owner-tools" aria-label="補助情報と管理"><div class="tools-heading"><h2>操作情報</h2><button id="tools-close" type="button" aria-label="補助メニューを閉じる">閉じる</button></div><section class="context-card"><h3>現在の操作</h3><p id="operation-status" role="status">入力待ち</p><span id="connection" class="visually-hidden" role="status">外部接続：未設定</span></section><section class="context-card"><h3>接続・管理</h3><span id="oauth-status" class="oauth-status" role="status">Tumblr：状態確認中</span><button id="show-library" type="button" title="保存した候補を閲覧">ライブラリ</button><button id="tumblr-connect" type="button" title="Tumblrアカウントを連携">Tumblr連携</button><a href="/privacy/requests">個人情報請求</a></section><section class="draft-workspace" aria-label="下書き管理"><div class="draft-header"><h2 class="visually-hidden">下書き</h2><div class="draft-actions"><button id="save-draft" type="button">入力を保存</button><button id="show-drafts" type="button">保存一覧を表示</button></div></div><div id="draft-list" class="draft-list" aria-live="polite"></div></section></aside>
+<aside id="owner-tools" class="owner-tools" aria-label="補助情報と管理"><div class="tools-heading"><h2>操作情報</h2><button id="tools-close" type="button" aria-label="補助メニューを閉じる">閉じる</button></div><section class="context-card"><h3>現在の操作</h3><p id="operation-status" role="status">入力待ち</p><span id="connection" class="visually-hidden" role="status">外部接続：未設定</span></section><section class="context-card"><h3>接続・管理</h3><span id="oauth-status" class="oauth-status" role="status">Tumblr：状態確認中</span><button id="show-library" type="button" title="保存した候補を閲覧">ライブラリ</button><button id="tumblr-connect" type="button" title="Tumblrアカウントを連携">Tumblr連携</button><a href="/privacy/requests" target="_blank" rel="noopener noreferrer">個人情報請求</a></section><section class="draft-workspace" aria-label="下書き管理"><div class="draft-header"><h2 class="visually-hidden">下書き</h2><div class="draft-actions"><button id="save-draft" type="button">入力を保存</button><button id="show-drafts" type="button">保存一覧を表示</button></div></div><div id="draft-list" class="draft-list" aria-live="polite"></div></section></aside>
 <section class="goals" aria-label="5目的ショートカット">
   <div class="goals-heading"><h2>操作ショートカット</h2></div>
   <div class="goal-grid" id="goal-grid" role="group" aria-label="操作目的">
@@ -42,4 +42,4 @@
 
 
 
-</section></main><script src="./app.js" defer></script></body></html>
+</section></main><script src="/app.js" defer></script></body></html>
