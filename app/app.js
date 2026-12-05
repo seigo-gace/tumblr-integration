@@ -1674,6 +1674,7 @@
     }
     cancelPatrolTimer();
     assistantBusy=true;
+    sendButton.disabled=true;
     document.getElementById("operation-status").textContent="AI応答を処理中";
     let sent=JSON.parse(JSON.stringify(payload));
     const continued=new Set();
@@ -1727,7 +1728,7 @@
       sent={message:"続ける",request_id:turn.request_id};
       }
     }catch(error){fail();}
-    finally{assistantBusy=false;}
+    finally{assistantBusy=false;if(!sending)sendButton.disabled=false;}
   }
   form.addEventListener("submit",async function(event){
     event.preventDefault();
