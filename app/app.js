@@ -16,8 +16,8 @@
   const compactLayout=window.matchMedia("(max-width:1099px)");
   compactLayout.addEventListener("change",()=>setTools(false));
   document.addEventListener("keydown",event=>{if(event.key==="Escape"&&toolsPanel.classList.contains("is-open")){setTools(false);toolsToggle.focus();}});
-  function revealTools(){if(window.matchMedia("(max-width:1099px)").matches)setTools(true);}
-  function closeMobileTools(){if(window.matchMedia("(max-width:1099px)").matches)setTools(false);}
+  function revealTools(){setTools(true);}
+  function closeMobileTools(){setTools(false);}
   document.getElementById("show-library").addEventListener("click",closeMobileTools);
   document.getElementById("show-drafts").addEventListener("click",revealTools);
   // Local, authenticated status only. It never probes or refreshes Tumblr.
@@ -1044,7 +1044,7 @@
       shipping.target="_blank";
       const control=document.createElement("div");control.className="draft-actions shipping-controls";
       section.appendChild(control);
-      renderShippingControls(control,view.shipping_campaign,()=>{if(adminMode)refreshAdmin();});
+      renderShippingControls(control,view.shipping_campaign,()=>refreshAdmin());
     }
     const rows=view.rows.filter(function(item){return item&&typeof item==="object"&&!Array.isArray(item);});
     const pageSize=25;let pageIndex=0;
@@ -1617,7 +1617,7 @@
     showAssist(turn);
     renderFollowups(turn);
     messages.scrollTop=messages.scrollHeight;
-    if(turn.state==="completed"&&document.documentElement?.classList.contains("admin-mode"))refreshAdmin();
+    if(turn.state==="completed"&&document.getElementById("admin-dashboard")?.classList?.contains("admin-dashboard"))refreshAdmin();
   }
   function canRetryInput(payload){
     return Boolean(payload&&pendingState==="input_required"&&pending&&
@@ -2247,7 +2247,6 @@
 
   // The dashboard is only another presentation of the existing owner app.
   // Do not recreate the assistant, its input, pending confirmation or timers.
-  const layoutToggle=document.getElementById("layout-toggle");
   const adminNav=document.getElementById("admin-nav");
   const adminDashboard=document.getElementById("admin-dashboard");
   const adminChatTitle=document.getElementById("admin-chat-title");
@@ -2260,7 +2259,7 @@
   const adminStates={open:"受付中",drawn:"抽選済み",closed:"終了",entered:"応募受付",
     winner:"当選",claimed:"受取手続済み",waitlisted:"補欠",expired:"失効",not_selected:"落選",
     pending:"未処理",sending:"送信中",verified:"送信記録確認済み",needs_reconcile:"結果未確認"};
-  let adminMode=false,adminPage="home",adminData=null,adminLoad=0,adminRender=0;
+  let adminPage="home",adminData=null,adminLoad=0,adminRender=0;
   function adminElement(tag,value,cls){
     const el=document.createElement(tag);
     if(value!==undefined)el.textContent=String(value);
@@ -2511,26 +2510,12 @@
       else adminSelect.value=data.campaigns.some(x=>x.campaign_id===selected)?selected:
         (data.campaigns.find(x=>x.accepting)||data.campaigns.at(-1)).campaign_id;
       adminUpdated.textContent="更新："+adminDate(data.as_of);renderAdmin();
-    }catch(error){if(seq===adminLoad){adminUpdated.textContent="取得失敗（表示済みデータは前回取得時点）";if(!adminData)renderAdmin();}}
+    }catch(error){if(seq===adminLoad){adminUpdated.textContent=error.message==="library_http_401"?"セッション期限切れ。再ログインが必要です。":"取得失敗（表示済みデータは前回取得時点）";if(!adminData)renderAdmin();}}
     finally{if(seq===adminLoad)adminRefresh.disabled=false;}
-  }
-  function setAdminMode(open,updateUrl=true){
-    adminMode=open;
-    document.documentElement.classList.toggle("admin-mode",open);
-    adminNav.hidden=adminDashboard.hidden=adminChatTitle.hidden=!open;
-    document.getElementById("selected-title").textContent=open?"G-ACE キャンペーン管理":"AIアシスタント";
-    document.getElementById("brand-subtitle").textContent=open?"TGtumbler・応募・運営・プライバシー対応":"TGtumbler";
-    layoutToggle.textContent=open?"チャット表示":"管理画面";
-    layoutToggle.setAttribute("aria-pressed",String(open));
-    setTools(false);
-    if(updateUrl)window.history.replaceState(null,"",open?"/admin":"/");
-    if(open)refreshAdmin();
   }
   adminNav.querySelectorAll("[data-admin]").forEach(b=>b.addEventListener("click",()=>adminNavigate(b.dataset.admin)));
   adminRefresh.addEventListener("click",refreshAdmin);
   adminSelect.addEventListener("change",renderAdmin);
-  layoutToggle.addEventListener("click",()=>setAdminMode(!adminMode));
-  // The existing assistant is not remounted. Refresh only after the owner
-  // explicitly opens management, requests refresh, or completes an operation.
-  setAdminMode(window.location.pathname==="/admin",false);
+  // A single owner workspace, with independent data loading.
+  refreshAdmin();
 })();
