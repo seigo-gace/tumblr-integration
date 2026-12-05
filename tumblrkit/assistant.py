@@ -1088,7 +1088,9 @@ class Assistant:
                 break
             executed = executed or response["executed"] is True
             texts.append(response["text"])
-            if isinstance(response.get("view"), dict):
+            if isinstance(response.get("views"),list):
+                views.extend(v for v in response["views"] if isinstance(v,dict))
+            elif isinstance(response.get("view"), dict):
                 views.append(response["view"])
             self._note_blogs(response)
             self.dialog["current"] = None
@@ -1281,16 +1283,30 @@ class Assistant:
         views=response.get("views") or ([response["view"]] if isinstance(response.get("view"),dict) else [])
         append_patrol=self.dialog.pop("append_patrol_rows",False)
         rows=list(self.dialog.get("last_rows",[])) if append_patrol else []
+        indexed={(r.get("candidate_id") or "blog:"+r["blog"]):r for r in rows}
         for view in views:
             if not isinstance(view,dict) or view.get("action")!="tumblr.discover":
                 continue
+            unique=[]
+            duplicate_count=0
             for row in view.get("rows",[]):
                 if not isinstance(row,dict):
                     continue
                 blog=row.get("blog")
                 if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog):
+                    ident=row.get("candidate_id") or "blog:"+blog
+                    if append_patrol and ident in indexed:
+                        duplicate_count+=1
+                        continue
                     row["result_index"]=len(rows)+1
-                    rows.append({k:row.get(k) for k in ("blog","candidate_id","title","url","result_index")})
+                    record={k:row.get(k) for k in ("blog","candidate_id","title","url","result_index")}
+                    rows.append(record)
+                    indexed[ident]=record
+                unique.append(row)
+            if duplicate_count:
+                view["source_rows_count"]=len(view["rows"])
+                view["duplicate_count"]=duplicate_count
+                view["rows"]=unique
         if any(isinstance(v,dict) and v.get("action")=="tumblr.discover" for v in views):
             self.dialog["last_rows"]=rows
 
