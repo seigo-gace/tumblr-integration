@@ -262,35 +262,38 @@ html,body{height:100%;overflow:hidden}
 }
 @media(max-width:319px){.goal-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.goal{min-height:44px}.assistant-brand h1{font-size:15px}}
 
-/* Alternate presentation, same authenticated assistant DOM and handlers. */
+/* One unified workspace; controls are siblings in a single non-shrinking chat column. */
 .header-actions{display:flex;gap:8px;align-items:center;flex:none}
-#admin-nav[hidden],#admin-dashboard[hidden],#admin-chat-title[hidden]{display:none!important}
 .admin-mode{color-scheme:light;--bg:#f5f6fa;--panel:#fff;--soft:#f0eefb;--text:#202133;--sub:#64667b;--border:#e0e1ec;--accent:#6848d7}
 .admin-mode .layout{max-width:1800px}
-.admin-mode .workspace{background:var(--bg);grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto minmax(170px,32vh) auto auto auto auto;gap:0;padding:0;overflow-y:auto;overflow-x:hidden;height:100%}
-.admin-mode .workspace-heading{grid-column:1;grid-row:1;background:white;padding:10px 16px;border-bottom:1px solid var(--border)}
+.admin-mode .workspace{display:flex;flex-direction:column;gap:0;padding:0;overflow:auto;overflow-x:hidden;height:100%;background:var(--bg);min-width:0}
+.workspace-top{flex:none;background:white}
+.admin-mode .workspace-heading{height:auto;min-height:64px;padding:10px 16px;background:white;border-bottom:1px solid var(--border)}
 .admin-mode #tools-toggle{display:block}
-.admin-mode .admin-nav{grid-row:2;grid-column:1;display:flex;overflow-x:auto;gap:6px;padding:10px 12px;background:#fff;border-bottom:1px solid var(--border)}
-.admin-nav button,.admin-nav a{min-height:44px;display:flex;align-items:center;justify-content:center;text-align:center;border:0;border-radius:9px;padding:10px 13px;background:transparent;color:var(--text);font-size:13px;white-space:nowrap;text-decoration:none}
+.admin-mode .admin-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:6px 8px;background:white;border-bottom:1px solid var(--border);min-width:0;overflow:visible}
+.admin-nav button,.admin-nav a{min-width:0;min-height:44px;display:flex;align-items:center;justify-content:center;text-align:center;border:0;border-radius:9px;padding:6px 4px;background:transparent;color:var(--text);font-size:12px;white-space:normal;overflow-wrap:anywhere;text-decoration:none;line-height:1.35}
 .admin-nav button[aria-current=page]{background:#e8e2ff;color:#5337bc;font-weight:700}
-.admin-mode .admin-chat-title{grid-column:1;grid-row:3;display:flex;align-items:center;gap:10px;background:white;margin:10px 12px 0;padding:14px;border:1px solid var(--border);border-radius:14px 14px 0 0}
-.admin-chat-title small{font-size:11px;color:var(--sub)}
-.admin-mode .messages{grid-column:1;grid-row:4;background:white;margin:0 12px;padding:14px;min-height:0;border-inline:1px solid var(--border)}
+#admin-privacy-link{grid-column:1/-1;min-height:32px;font-size:12px}
+#admin-privacy-link[hidden]{display:none!important}
+.chat-panel{display:flex;flex-direction:column;flex:none;min-width:0;min-height:0;background:white;margin:10px 10px 0;border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.admin-mode .admin-chat-title{display:flex;flex:none;justify-content:space-between;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--border)}
+.admin-chat-title small{font-size:11px;color:var(--sub);overflow-wrap:anywhere}
+.admin-mode .messages{flex:1 1 auto;min-height:100px;height:clamp(100px,calc(100dvh - 450px),340px);margin:0;padding:12px;overflow:auto}
 .admin-mode .message.system{background:#f0ebfc;border-color:#e6def8;color:#232038}
 .admin-mode .message.user{background:#6c4bdb;border-color:#6c4bdb;color:white}
 .admin-mode .result-view,.admin-mode .next-actions,.admin-mode .draft-item{background:#f8f7fc;border-color:var(--border);color:var(--text)}
-.admin-mode .result-view p,.admin-mode .next-actions a{color:#54438c}
-.admin-mode .goals{grid-column:1;grid-row:5;background:white;margin:0 12px;padding:8px 12px;border:1px solid var(--border);border-top:0;border-bottom:0;overflow:visible}
+.admin-mode .result-view p,.admin-mode .next-actions a,.admin-mode .result-table a,.admin-mode .media-batch-results a{color:#54438c}
+.admin-mode .goals{flex:none;min-height:0;background:white;margin:0;padding:8px 10px;border:0;border-top:1px solid var(--border);overflow:visible}
 .admin-mode .goal-grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
-.admin-mode .goal{flex-direction:column;justify-content:center;gap:4px;font-size:11px;background:white;color:#49359e;border-color:var(--border);min-height:48px;padding:5px 2px}
-.admin-mode .assist{grid-column:1;grid-row:6;background:white;margin:0 12px;border-inline:1px solid var(--border)}
-.admin-mode #chat-form{grid-column:1;grid-row:7;background:white;margin:0 12px 8px;padding:8px 12px;border:1px solid var(--border);border-top:0;border-radius:0 0 14px 14px}
+.admin-mode .goal{flex-direction:column;justify-content:center;gap:4px;font-size:11px;background:white;color:#49359e;border-color:var(--border);min-height:48px;padding:5px 2px;line-height:1.35;overflow-wrap:anywhere}
+.admin-mode .assist{flex:none;background:white;margin:0;padding:4px 10px}
+.admin-mode #chat-form{flex:none;min-width:0;background:white;margin:0;padding:8px 10px 10px;border:0}
 .admin-mode .composer{background:white;border-color:#c9c1e6}
 .admin-mode #send{background:#6947d9;color:#fff}
 .admin-mode .owner-tools{display:none}
-.admin-mode .owner-tools.is-open{display:flex;position:fixed;right:12px;top:64px;max-height:calc(100dvh - 76px);width:min(340px,calc(100% - 24px));background:white;box-shadow:0 12px 35px #25213b25;padding:14px;border:1px solid var(--border);border-radius:12px;z-index:15}
+.admin-mode .owner-tools.is-open{display:flex;flex-direction:column;gap:12px;position:fixed;right:12px;top:64px;max-height:calc(100dvh - 76px);width:min(340px,calc(100% - 24px));background:white;box-shadow:0 12px 35px #25213b25;padding:14px;border:1px solid var(--border);border-radius:12px;z-index:15;overflow:auto}
 .admin-mode #tools-close{display:block}
-.admin-mode .admin-dashboard{grid-column:1;grid-row:8;min-width:0;padding:12px;overflow:visible}
+.admin-mode .admin-dashboard{flex:none;min-width:0;padding:14px 10px;overflow:visible}
 .admin-heading{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:14px}
 .admin-heading h2{margin:0;font-size:24px;line-height:1.25}
 .admin-heading p,.admin-select small{margin:5px 0 0;color:var(--sub);font-size:12px}
@@ -320,20 +323,24 @@ html,body{height:100%;overflow:hidden}
 .admin-table th{background:#f3f3f8;font-weight:600}
 .admin-pager{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:5px 0}
 @media(min-width:1100px){
- .admin-mode .workspace{grid-template-columns:190px minmax(0,1fr) minmax(320px,29%);grid-template-rows:auto auto minmax(0,1fr) auto auto auto;gap:0 12px;padding:0 12px;overflow:hidden}
- .admin-mode .workspace-heading{grid-column:1/-1}
- .admin-mode .admin-nav{grid-column:1;grid-row:2/7;display:flex;flex-direction:column;align-items:stretch;overflow:auto;padding:14px 6px;gap:6px;border-bottom:0;border-right:1px solid var(--border);background:transparent}
- .admin-nav button,.admin-nav a{justify-content:flex-start;text-align:left;white-space:normal}
- .admin-mode .admin-dashboard{grid-column:2;grid-row:2/7;overflow:auto;padding:18px 0;min-height:0}
- .admin-mode .admin-chat-title{grid-column:3;grid-row:2;margin:14px 0 0}
- .admin-mode .messages{grid-column:3;grid-row:3;margin:0}
- .admin-mode .goals{grid-column:3;grid-row:4;margin:0}
- .admin-mode .assist{grid-column:3;grid-row:5;margin:0}
- .admin-mode #chat-form{grid-column:3;grid-row:6;margin:0 0 14px}
+ .admin-mode .workspace{display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr) minmax(420px,36%);grid-template-rows:auto minmax(0,1fr);gap:0 12px;padding:0 12px;overflow:hidden}
+ .workspace-top{display:contents}
+ .admin-mode .workspace-heading{grid-column:1/-1;grid-row:1}
+ .admin-mode .admin-nav{grid-column:1;grid-row:2;display:flex;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;padding:14px 6px;gap:6px;border-bottom:0;border-right:1px solid var(--border);background:transparent;min-height:0}
+ .admin-nav button,.admin-nav a{flex:none;justify-content:flex-start;text-align:left;padding:10px 12px}
+ .admin-mode .admin-dashboard{grid-column:2;grid-row:2;overflow:auto;padding:18px 0;min-height:0}
+ .chat-panel{grid-column:3;grid-row:2;margin:14px 0;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+ .admin-mode .messages{height:auto;flex:1 1 0;min-height:100px}
 }
-@media(max-width:1099px){
- .admin-mode .workspace{display:grid;grid-template-rows:auto auto auto minmax(170px,32vh) auto auto auto auto}
- .admin-mode .admin-dashboard{min-height:0}
+@media(max-width:1099px) and (min-height:640px){
+ .workspace-top{position:sticky;top:0;z-index:8}
+}
+@media(max-width:379px){
+ .admin-mode .admin-nav{padding:5px 6px;gap:3px}
+ .admin-nav button,.admin-nav a{font-size:11px;padding-inline:2px}
+ .chat-panel{margin-inline:6px}
+ .admin-mode .goal-grid{gap:3px}
+ .admin-mode .goal{font-size:10px}
 }
 @media(max-width:620px){
  .admin-mode .admin-two{grid-template-columns:1fr}
@@ -354,20 +361,10 @@ html,body{height:100%;overflow:hidden}
 #admin-privacy-link[hidden]{display:none!important}
 .shipping-controls{display:flex;flex-direction:column;gap:8px;align-items:stretch;width:100%}
 .shipping-controls .admin-action{min-height:44px}
-:not(.admin-mode) .shipping-controls .admin-action{background:var(--soft);color:var(--text);border-color:var(--border)}
-:not(.admin-mode) .shipping-controls .admin-shipment{border-color:var(--border)}
-@media(max-width:1099px){.admin-mode .workspace-heading{position:sticky;top:0;z-index:8}.admin-mode .admin-nav{position:sticky;top:64px;z-index:7}.admin-mode .admin-dashboard{scroll-margin-top:132px}.admin-mode #chat-form{scroll-margin-top:132px}.admin-mode .messages{scroll-margin-top:132px}}
 
-/* Unified workspace: assistant is always mounted. Mobile home keeps composer in the first screen; management follows. */
-@media(min-width:1100px){.admin-mode .workspace{grid-template-columns:minmax(150px,190px) minmax(0,1fr) minmax(420px,36%)}.admin-mode .owner-tools.is-open{flex-direction:column;gap:12px}}
-@media(max-width:1099px){.admin-mode .workspace{grid-template-rows:auto auto auto minmax(100px,calc(100dvh - 356px)) auto auto auto auto;align-content:start}.admin-mode .workspace-heading{min-height:64px}.admin-mode .goal{min-height:44px}.admin-mode .goals{min-height:0}.admin-mode .messages{min-height:100px}.admin-mode .owner-tools.is-open{flex-direction:column;gap:12px}}
-@media(max-height:500px) and (max-width:1099px){.admin-mode .workspace{grid-template-rows:auto auto auto minmax(100px,1fr) auto auto auto auto}.admin-mode .admin-nav{position:static}.admin-mode .workspace-heading{position:static;min-height:52px}}
-
-.admin-mode .admin-chat-title{justify-content:space-between;min-width:0;flex-wrap:wrap}
 .admin-mode #operation-status{overflow-wrap:anywhere;color:var(--sub)}
-.admin-mode .owner-tools.is-open{grid-column:auto;grid-row:auto;border:1px solid var(--border);padding:14px}
-.admin-mode .admin-nav>*{flex:none}
 .admin-mode .draft-actions button:hover,.admin-mode .assist button:hover,.admin-mode .goal:hover,.admin-mode #show-library:hover{background:#e9e4fa;color:#3e2b92}
 .admin-mode #confirm:hover{background:#5738b0;color:white}
 .admin-mode .result-table th,.admin-mode .result-table td{border-color:var(--border)}
 .admin-mode .attachment-chip{background:var(--soft)}
+@media(max-height:500px){.admin-mode .owner-tools.is-open{top:4px;max-height:calc(100dvh - 8px)}}
