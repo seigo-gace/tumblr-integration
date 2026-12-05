@@ -84,49 +84,82 @@ class OfficialTransport:
 
 
 
+def media_identity(url,kind):
+    """Identity of known Tumblr size variants; unknown URL shapes stay distinct."""
+    parsed=urlsplit(url)
+    path=parsed.path
+    if kind=="image":
+        # NPF CDN paths share the asset namespace before the size segment.
+        match=re.fullmatch(r"(/[^/]+/[^/]+)/s[0-9]+x[0-9]+(?:_[^/]+)?/[^/]+",path)
+        if match:
+            return (kind,"npf",match.group(1))
+        # Legacy Tumblr filenames share the asset stem across size classes.
+        match=re.fullmatch(r"(.*/tumblr_[A-Za-z0-9_]+)_(?:[0-9]+|raw)(\.[A-Za-z0-9]+)",path)
+        if match:
+            return (kind,"legacy",match.group(1),match.group(2).lower())
+    return (kind,url)
+
+
 def discovery_media_refs(post):
-    """Read-only list of public Tumblr-hosted preview/media references, no downloads."""
+    """One safe representative per NPF media block, not per size variant."""
     if not isinstance(post,dict):
         return []
     found,seen=[],set()
     def accept(url,kind):
         if not isinstance(url,str) or len(url)>500:
-            return
-        parsed=urlsplit(url)
-        host=(parsed.hostname or "").lower()
-        if (parsed.scheme!="https" or parsed.username or parsed.password
-                or not (host=="media.tumblr.com" or host.endswith(".media.tumblr.com"))
-                or url in seen):
-            return
-        seen.add(url)
-        found.append({"url":url,"type":kind})
+            return False
+        try:
+            parsed=urlsplit(url)
+            host=(parsed.hostname or "").lower()
+            if (parsed.scheme!="https" or parsed.username or parsed.password or parsed.port is not None
+                    or not (host=="media.tumblr.com" or host.endswith(".media.tumblr.com"))):
+                return False
+            key=media_identity(url,kind)
+        except ValueError:
+            return False
+        if key not in seen:
+            seen.add(key)
+            found.append({"url":url,"type":kind})
+        return True
+
+    def first_safe(variants,kind):
+        if isinstance(variants,dict):
+            variants=[variants]
+        if isinstance(variants,list):
+            # NPF specifies widest-first for image sizes.
+            for entry in variants:
+                if isinstance(entry,dict) and accept(entry.get("url"),kind):
+                    return True
+        return False
+
+    has_image=False
+    has_video=False
     for block in post.get("content",[]) if isinstance(post.get("content"),list) else []:
         if not isinstance(block,dict) or block.get("type") not in ("image","video"):
             continue
         kind=block["type"]
-        media=block.get("media")
-        if isinstance(media,dict): media=[media]
-        if isinstance(media,list):
-            for entry in media:
-                if isinstance(entry,dict): accept(entry.get("url"),kind)
-        if kind=="video":
-            poster=block.get("poster")
-            if isinstance(poster,dict): poster=[poster]
-            if isinstance(poster,list):
-                for entry in poster:
-                    if isinstance(entry,dict): accept(entry.get("url"),"image")
+        if kind=="image":
+            has_image=first_safe(block.get("media"),"image") or has_image
+        else:
+            direct=first_safe(block.get("media"),"video")
+            has_video=direct or has_video
+            if not direct:
+                first_safe(block.get("poster"),"image")
+    # Legacy fields may mirror NPF. Use them only as a fallback for that type.
     photos=post.get("photos")
-    if isinstance(photos,list):
+    if not has_image and isinstance(photos,list):
         for photo in photos:
-            if not isinstance(photo,dict): continue
-            variants=photo.get("alt_sizes")
-            if not isinstance(variants,list):
-                variants=[photo.get("original_size")]
-            for variant in variants[:1]:
-                if isinstance(variant,dict): accept(variant.get("url"),"image")
-    accept(post.get("video_url"),"video")
-    accept(post.get("thumbnail_url"),"image")
+            if not isinstance(photo,dict):
+                continue
+            if not first_safe(photo.get("original_size"),"image"):
+                first_safe(photo.get("alt_sizes"),"image")
+    if not has_video:
+        accept(post.get("video_url"),"video")
+    # A preview is not another attachment.
+    if not found:
+        accept(post.get("thumbnail_url"),"image")
     return found
+
 
 def media_thumbnail(post):
     """Extract a Tumblr-hosted preview from NPF image/video blocks, if present."""
