@@ -450,12 +450,12 @@ def main():
                     candidates=page.locator(".result-view").filter(has=page.get_by_role("heading",name="保存済みのブログ候補（フォロー未実施）"))
                     expect(candidates).to_contain_text("全102件")
                     expect(candidates).to_contain_text("candidate-001")
-                    expect(candidates.get_by_role("button",name="フォロー")).to_have_count(50)
+                    expect(candidates.get_by_role("button",name="フォロー",exact=True)).to_have_count(50)
                     candidates.get_by_role("button",name="次へ").click()
                     expect(candidates).to_contain_text("candidate-051")
                     candidates.get_by_role("button",name="次へ").click()
                     expect(candidates).to_contain_text("candidate-102")
-                    expect(candidates.get_by_role("button",name="フォロー")).to_have_count(2)
+                    expect(candidates.get_by_role("button",name="フォロー",exact=True)).to_have_count(2)
                     expect(candidates.get_by_role("button",name="次へ")).to_be_disabled()
                     # Click the actual auxiliary follow button through the authenticated
                     # HTTP assistant and inspect the exact fake adapter invocation.
