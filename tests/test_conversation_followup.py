@@ -405,6 +405,22 @@ function harness() {
     assert.equal(h.rendered.length,0);
   }
   {
+    const h=harness();
+    await h.send("タグから探す",{...h.done,action:"tumblr.discover",context_id:"ctx-1",next_context:{target:"tag:cats"}});
+    const nav=h.rendered.find(x=>x.className==="next-actions");
+    const next=nav.children.find(x=>x.textContent==="差分を見る");
+    assert.ok(next);
+    h.replies.push(h.done);
+    next.handlers.click({preventDefault(){}});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(h.calls[1].request_id,"ctx-1");
+    assert.equal(h.calls[1].message,"差分を見る\n対象: tag:cats");
+    vm.runInContext("assistantBusy=true",h.context);
+    await h.context.post({selected_action:"engagement.like",selected_target:"demo:1"});
+    assert.equal(h.calls.length,2);
+    assert.ok(h.notices.some(text=>text.includes("今回の操作はまだ送信していません")));
+  }
+  {
     const h = harness();
     await h.send("本文付きの初回依頼", null);
     await h.click("retry");
