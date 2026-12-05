@@ -278,7 +278,7 @@ html,body{height:100%;overflow:hidden}
 .chat-panel{display:flex;flex-direction:column;flex:none;min-width:0;min-height:0;background:white;margin:10px 10px 0;border:1px solid var(--border);border-radius:14px;overflow:hidden}
 .admin-mode .admin-chat-title{display:flex;flex:none;justify-content:space-between;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--border)}
 .admin-chat-title small{font-size:11px;color:var(--sub);overflow-wrap:anywhere}
-.admin-mode .messages{flex:1 1 auto;min-height:100px;height:clamp(100px,calc(100dvh - 450px),340px);margin:0;padding:12px;overflow:auto}
+.admin-mode .messages{flex:1 1 auto;min-height:100px;height:clamp(300px,calc(100dvh - 310px),720px);margin:0;padding:12px;overflow:auto}
 .admin-mode .message.system{background:#f0ebfc;border-color:#e6def8;color:#232038}
 .admin-mode .message.user{background:#6c4bdb;border-color:#6c4bdb;color:white}
 .admin-mode .result-view,.admin-mode .next-actions,.admin-mode .draft-item{background:#f8f7fc;border-color:var(--border);color:var(--text)}
@@ -323,14 +323,14 @@ html,body{height:100%;overflow:hidden}
 .admin-table th{background:#f3f3f8;font-weight:600}
 .admin-pager{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:5px 0}
 @media(min-width:1100px){
- .admin-mode .workspace{display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr) minmax(424px,36%);grid-template-rows:auto minmax(0,1fr);gap:0 12px;padding:0 12px;overflow:hidden}
+ .admin-mode .workspace{display:grid;grid-template-columns:minmax(120px,155px) minmax(260px,1fr) minmax(540px,62%);grid-template-rows:auto minmax(0,1fr);gap:0 12px;padding:0 12px;overflow:hidden}
  .workspace-top{display:contents}
  .admin-mode .workspace-heading{grid-column:1/-1;grid-row:1}
  .admin-mode .admin-nav{grid-column:1;grid-row:2;display:flex;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;padding:14px 6px;gap:6px;border-bottom:0;border-right:1px solid var(--border);background:transparent;min-height:0}
  .admin-nav button,.admin-nav a{flex:none;justify-content:flex-start;text-align:left;padding:10px 12px}
  .admin-mode .admin-dashboard{grid-column:2;grid-row:2;overflow:auto;padding:18px 0;min-height:0}
  .chat-panel{grid-column:3;grid-row:2;margin:14px 0;min-height:0;overflow-y:auto;overscroll-behavior:contain}
- .admin-mode .messages{height:auto;flex:1 1 0;min-height:100px}
+ .admin-mode .messages{height:auto;flex:1 1 0;min-height:300px}
 }
 @media(max-width:1099px) and (min-height:640px){
  .workspace-top{position:sticky;top:0;z-index:8}
@@ -368,3 +368,22 @@ html,body{height:100%;overflow:hidden}
 .admin-mode .result-table th,.admin-mode .result-table td{border-color:var(--border)}
 .admin-mode .attachment-chip{background:var(--soft)}
 @media(max-height:500px){.admin-mode .owner-tools.is-open{top:4px;max-height:calc(100dvh - 8px)}}
+
+/* Chat-first integrated layout: readable results and selection without constricting the composer. */
+.admin-mode .messages{font-size:15px;line-height:1.65;scroll-padding:12px}
+.admin-mode .message.system{max-width:100%;font-size:15px;line-height:1.65}
+.admin-mode .result-view{flex:none}
+.admin-mode .result-table{font-size:14px}
+.admin-mode .result-table td,.admin-mode .result-table th{padding:10px 6px}
+.admin-mode .result-thumbnail{width:96px;height:88px}
+.admin-mode #instruction{font-size:15px;min-height:60px}
+.admin-mode .admin-two{grid-template-columns:1fr}
+.admin-mode .admin-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+.follow-selection{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0}
+.follow-selection button{min-height:40px;padding:6px 9px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--soft);font:inherit;font-size:12px}
+.follow-selection button:disabled{opacity:.5}
+.follow-selection label,.follow-choice{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.follow-choice input{width:19px;height:19px;accent-color:var(--accent);flex:none}
+.follow-selection .bulk-follow{background:#6848d7;color:white;border-color:#6848d7}
+@media(max-width:1099px){.admin-mode .messages{height:clamp(300px,calc(100dvh - 310px),720px)}.workspace-top{position:static}.chat-panel{overflow:visible}.admin-mode .messages{overflow:auto}}
+@media(min-width:1500px){.admin-mode .admin-stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
