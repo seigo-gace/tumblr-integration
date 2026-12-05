@@ -497,7 +497,7 @@ class Assistant:
                 args["confirm"]=True
             elif not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
                 return self._pack("confirmation_required", "表示した対象を実行する場合は「実行して」と返信するか、別の対象を指定してください。",
-                                  False, request_id=request_id)
+                                  False, recovery=True, request_id=request_id)
         # Serialize the existing stateful engine and restore direct-call state.
         # Each scoped operation has its own dialog and pending dictionary.
         previous_dialog, previous_pending = self.dialog, self.pending
@@ -562,6 +562,7 @@ class Assistant:
                 next_id = response.get("request_id") if confirmation else None
                 next_id = next_id or uuid.uuid4().hex
                 response["request_id"] = next_id
+                response["patrol_active"]=bool(self.dialog.get("registered_active"))
                 if waiting:
                     response["state"] = "input_required"
                 self._scoped_turns[(session_id, next_id)] = {
@@ -636,7 +637,7 @@ class Assistant:
                 return self._single_owner_action("follow",self.dialog["single_follow_pending"])
             registration=tag_registration_request(message)
             single=single_owner_request(message)
-            if registration is not None or (self.dialog.get("tag_import_mode") and not single):
+            if registration is not None or (self.dialog.get("tag_import_mode") and not single and not find_actions(uttered) and not registered_patrol(uttered)):
                 if self.dialog.get("paused"):
                     self.pending.clear()
                 mode,data=registration if registration is not None else (self.dialog["tag_import_mode"],(message or "").strip())
