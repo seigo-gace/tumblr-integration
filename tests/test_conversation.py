@@ -533,6 +533,22 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(opened["view"]["rows"][0]["url"],"https://www.tumblr.com/tag6/123")
         self.assertEqual(len(probe.seen),8)
 
+    def test_registered_patrol_same_post_multiple_tags_has_one_result_number(self):
+        probe=Probe()
+        def scan(action,target,payload):
+            return {"verified":True,"rows":[{"blog":"one","candidate_id":"one:123","title":"same post","type":"image","url":"https://one.tumblr.com/post/123"}]}
+        probe.perform=scan
+        bot=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["a","b","c","d","e","f"]})
+        first=bot.turn("登録タグを巡回して",session_id="owner")
+        self.assertEqual(sum(len(v["rows"]) for v in first["views"]),1)
+        self.assertEqual(first["views"][0]["rows"][0]["result_index"],1)
+        final=bot.turn("続ける",session_id="owner",request_id=first["request_id"])
+        self.assertEqual(final["views"][0]["duplicate_count"],1)
+        self.assertEqual(final["views"][0]["rows"],[])
+        opened=bot.turn("1番の本投稿を開いて",session_id="owner",request_id=final["context_id"])
+        self.assertEqual(opened["view"]["rows"][0]["url"],"https://www.tumblr.com/one/123")
+
     def test_individual_follow_and_original_link_do_not_drop_remaining_patrol(self):
         probe=Probe()
         tags=["tag"+str(i) for i in range(7)]
