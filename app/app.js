@@ -1659,6 +1659,7 @@
     if(!payload.draft)cancelPatrolTimer();
     assistantBusy=true;
     sendButton.disabled=true;
+    const previousStatus=document.getElementById("operation-status").textContent;
     document.getElementById("operation-status").textContent="AI応答を処理中";
     let sent=JSON.parse(JSON.stringify(payload));
     const continued=new Set();
@@ -1682,6 +1683,7 @@
         display(turn.text||"応答を受け取りました。","system");
         // A local save or attachment acknowledgement must not reset waiting timers.
         if(patrolTimer===null&&followWaitTimer===null)showAssist({state:pendingState,request_id:pending,recovery:true});
+        document.getElementById("operation-status").textContent=previousStatus;
       }else{
         apply(turn);
       }
