@@ -509,7 +509,36 @@ class Assistant:
             self._scoped_turns.pop(key, None)
         try:
             previous_rows=list(self.dialog.get("last_rows",[]))
+            suspended=None
+            direct=single_owner_request(args["message"])
+            registration=tag_registration_request(args["message"])
+            if (record and record["kind"]=="input" and self.dialog.get("registered_active")
+                    and (direct or registration or (args["message"] or "").strip() in
+                         ("登録タグ一覧","登録タグを表示","登録したタグを確認","登録済みタグ一覧"))):
+                suspended=self.dialog
+                self.dialog={"last_rows":previous_rows,**blank_dialog()}
             response = self._turn(**args)
+            if suspended is not None:
+                # The independent instruction must not discard the outstanding
+                # read-only patrol. If it needs input, retain it as a side dialog.
+                if response.get("state")=="guidance":
+                    self.dialog["suspended_patrol"]=suspended
+                else:
+                    self.dialog=suspended
+                    response["operation_state"]=response["state"]
+                    response["state"]="guidance"
+                    response["recovery"]=True
+                    response["text"]+="\n未巡回の登録タグ "+str(len(suspended["tag_queue"]))+"件を保持しました。「続ける」で再開します。"
+            elif record and record["dialog"].get("suspended_patrol"):
+                suspended=record["dialog"]["suspended_patrol"]
+                if response.get("state")=="guidance":
+                    self.dialog["suspended_patrol"]=suspended
+                elif response.get("state")!="confirmation_required":
+                    self.dialog=suspended
+                    response["operation_state"]=response["state"]
+                    response["state"]="guidance"
+                    response["recovery"]=True
+                    response["text"]+="\n未巡回の登録タグ "+str(len(suspended["tag_queue"]))+"件を保持しました。「続ける」で再開します。"
             if previous_rows and "last_rows" not in self.dialog:
                 self.dialog["last_rows"]=previous_rows
             self._remember_result(response)
@@ -613,7 +642,7 @@ class Assistant:
                 and unlisted_management_request(uttered)):
             return self._pack("refused_unlisted","その管理操作は登録された道具に無いため実行していません。",
                               False,recovery=True)
-        if not consultation and (uttered or self.dialog.get("current") or self.dialog.get("queue") or self.dialog.get("paused") or self.dialog.get("registered_active")):
+        if selected_action is None and not consultation and (uttered or self.dialog.get("current") or self.dialog.get("queue") or self.dialog.get("paused") or self.dialog.get("registered_active")):
             handled = self._conversation(uttered, goals)
             if handled is not None:
                 return handled
@@ -1059,7 +1088,9 @@ class Assistant:
                 break
             executed = executed or response["executed"] is True
             texts.append(response["text"])
-            if isinstance(response.get("view"), dict):
+            if isinstance(response.get("views"),list):
+                views.extend(v for v in response["views"] if isinstance(v,dict))
+            elif isinstance(response.get("view"), dict):
                 views.append(response["view"])
             self._note_blogs(response)
             self.dialog["current"] = None
@@ -1223,6 +1254,12 @@ class Assistant:
             response["next_context"] = context
         if action == "discovery.01":
             response["view"] = self._result_view("tumblr.discover", result)
+        if action=="discovery.06" and isinstance(result.get("tags"),list):
+            tags=result["tags"]
+            response["views"]=[{"kind":"records","status":"connected","title":"登録タグ "+str(i+1)+"〜"+str(min(i+100,len(tags))),
+                                "columns":["name"],"rows":[{"name":"#"+tag} for tag in tags[i:i+100]],"total":len(tags[i:i+100])}
+                               for i in range(0,len(tags),100)]
+            return response
         if isinstance(result.get("view"), dict) and result["view"].get("kind") in (
                 "draft_preview", "draft_cards", "library_page", "library_viewer", "library_source",
                 "media_history", "media_download", "analytics_download", "follow_candidates", "records"): 
@@ -1246,16 +1283,30 @@ class Assistant:
         views=response.get("views") or ([response["view"]] if isinstance(response.get("view"),dict) else [])
         append_patrol=self.dialog.pop("append_patrol_rows",False)
         rows=list(self.dialog.get("last_rows",[])) if append_patrol else []
+        indexed={(r.get("candidate_id") or "blog:"+r["blog"]):r for r in rows}
         for view in views:
             if not isinstance(view,dict) or view.get("action")!="tumblr.discover":
                 continue
+            unique=[]
+            duplicate_count=0
             for row in view.get("rows",[]):
                 if not isinstance(row,dict):
                     continue
                 blog=row.get("blog")
                 if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog):
+                    ident=row.get("candidate_id") or "blog:"+blog
+                    if append_patrol and ident in indexed:
+                        duplicate_count+=1
+                        continue
                     row["result_index"]=len(rows)+1
-                    rows.append({k:row.get(k) for k in ("blog","candidate_id","title","url","result_index")})
+                    record={k:row.get(k) for k in ("blog","candidate_id","title","url","result_index")}
+                    rows.append(record)
+                    indexed[ident]=record
+                unique.append(row)
+            if duplicate_count:
+                view["source_rows_count"]=len(view["rows"])
+                view["duplicate_count"]=duplicate_count
+                view["rows"]=unique
         if any(isinstance(v,dict) and v.get("action")=="tumblr.discover" for v in views):
             self.dialog["last_rows"]=rows
 
@@ -1287,9 +1338,11 @@ class Assistant:
                 return ask("どの候補ですか？\n"+"\n".join(str(r["result_index"])+"番："+r["blog"]+" "+str(r.get("title") or "") for r in options))
         if kind in ("original","original_read"):
             candidate=chosen.get("candidate_id") if chosen else None
-            if not candidate and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",target):
-                candidate=target
-                chosen=next((r for r in rows if r.get("candidate_id")==candidate),{"title":candidate})
+            if not candidate:
+                from tumblrkit.conversation import explicit_post_target
+                candidate=explicit_post_target(target)
+                if candidate:
+                    chosen=next((r for r in rows if r.get("candidate_id")==candidate),{"title":candidate})
             if not isinstance(candidate,str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",candidate):
                 return ask("参照する投稿の番号を指定してください。")
             blog,post_id=candidate.split(":")

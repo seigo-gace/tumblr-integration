@@ -488,7 +488,7 @@
         propose.type="button";propose.textContent="フォロー";
         propose.addEventListener("click",function(){
           propose.disabled=true;
-          post({message:blog.name+"をフォローして"})
+          post({message:blog.name+"をフォローして"},false,true)
             .finally(function(){propose.disabled=false;});
         });
         row.append(label,propose);panel.appendChild(row);
@@ -1242,7 +1242,7 @@
                   button.addEventListener("click",function(){
                     button.disabled=true;
                     const payload=spec[0]==="engagement.follow"?{message:spec[3]+"をフォローして"}:{selected_action:spec[0],selected_target:spec[3]};
-                    post(payload)
+                    post(payload,false,spec[0]==="engagement.follow")
                       .finally(function(){button.disabled=false;});
                   });
                   td.appendChild(button);
@@ -1401,9 +1401,12 @@
        Number.isInteger(view.stored_total)&&Number.isInteger(view.stored_offset)){
       const progress=document.createElement("p");
       progress.textContent="保存済み候補 "+(view.stored_total?view.stored_offset+1:0)+"～"+
-        Math.min(view.stored_offset+view.rows.length,view.stored_total)+
+        Math.min(view.stored_offset+(view.source_rows_count||view.rows.length),view.stored_total)+
         " / "+view.stored_total+"件";
       section.appendChild(progress);
+      if(Number.isSafeInteger(view.duplicate_count)&&view.duplicate_count>0){
+        const note=document.createElement("p");note.textContent="既出の投稿 "+view.duplicate_count+"件は重複表示していません。";section.appendChild(note);
+      }
       const pager=document.createElement("div");
       pager.className="draft-actions";
       [["stored_prev_target","保存済みの前100件"],
@@ -1673,7 +1676,8 @@
     }
     if(contextual){
       payload={...payload};
-      if(conversationContext)payload.request_id=conversationContext;
+      if(pendingState==="input_required"&&pending)payload.request_id=pending;
+      else if(conversationContext)payload.request_id=conversationContext;
     }
     if(!fromForm&&!payload.confirm&&!payload.abort&&!payload.draft){
       const label=payload.message||payload.selected_target||"";
