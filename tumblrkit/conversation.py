@@ -516,9 +516,11 @@ def bulk_follow_request(text):
     verb=r"(?:一括(?:で)?|まとめて)?フォロ(?:ー)?"
     if re.fullmatch(r"(?:全部|全件|すべて|全て)(?:を)?\s*"+verb+end,text):
         return ("all",None)
-    m=re.fullmatch(r"(.+?)(?:を|は)\s*"+verb+end,text)
+    m=re.fullmatch(r"(.+?)(?:を|は)\s*((?:全部|全件|すべて|全て)\s*)?"+verb+end,text)
     if m:
         target=m.group(1).strip()
+        if m.group(2) and not re.fullmatch(r"(?:この|今回の|直近の|さっきの)?(?:巡回結果|表示(?:中|した)?(?:の)?(?:ブログ|候補|結果|投稿)?|候補)(?:の)?(?:全部|全件|すべて|全て)?",target):
+            return ("invalid",None)
         if re.fullmatch(r"(?:この|今回の|直近の|さっきの)?(?:巡回結果|表示(?:中|した)?(?:の)?(?:ブログ|候補|結果|投稿)?|候補)(?:の)?(?:全部|全件|すべて|全て)?",target) and (re.search(r"全部|全件|すべて|全て|一括|まとめて",text) or target.endswith("巡回結果")):
             return ("all",None)
         if target in ("全部","全件","すべて","全て"):

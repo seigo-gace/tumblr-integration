@@ -704,6 +704,10 @@ class ConversationTests(unittest.TestCase):
         proposal=bot.turn("この巡回結果を全部フォローして",session_id="owner",request_id=invalid["context_id"])
         self.assertEqual(proposal["state"],"confirmation_required",proposal)
         self.assertIn("50件",proposal["text"])
+        from tumblrkit.conversation import bulk_follow_request
+        for phrase in ("この巡回結果を全部フォローして","今回の巡回結果をすべてフォローして","表示中のブログを全件フォローして","この巡回結果をまとめてフォローして","全部フォローして"):
+            self.assertEqual(bulk_follow_request(phrase),("all",None),phrase)
+        self.assertEqual(bulk_follow_request("知らないブログを全部フォローして"),("invalid",None))
 
     def test_bulk_follow_exhaustion_preserves_unprocessed_and_unknown_is_not_replayed(self):
         probe=Probe()
