@@ -344,7 +344,7 @@ function harness() {
     messages,
     form: node("form"), confirm: node("confirm"), assist: node("assist"),
     connection: node("connection"), instruction: node("instruction"),
-    sendButton: node("send"), selectedGoals: new Set(["投稿"]),
+    sendButton: node("send"),
     pendingFiles: [], display: text => notices.push(text),
     renderView() {}, renderPlan() {}, resetDraftEdit() {},
     refreshAttachmentList() {}, displayAttachments() {},
@@ -433,7 +433,7 @@ function harness() {
     const h = harness();
     await h.send("依頼", h.waiting("id-a"));
     await h.send("回答", null);
-    assert.deepEqual(h.calls[1], {message:"回答", goals:["投稿"],
+    assert.deepEqual(h.calls[1], {message:"回答", goals:[],
                                   attachments:[], request_id:"id-a"});
     h.replies.push(h.done);
     await h.click("retry");
@@ -457,7 +457,7 @@ function harness() {
     const h=harness();
     await h.send("タグから探す",{...h.done,context_id:"result-context"});
     await h.send("1番をフォローして",h.done);
-    assert.deepEqual(h.calls[1],{message:"1番をフォローして",goals:["投稿"],attachments:[],request_id:"result-context"});
+    assert.deepEqual(h.calls[1],{message:"1番をフォローして",goals:[],attachments:[],request_id:"result-context"});
     await h.send("次の候補",{state:"confirmation_required",request_id:"follow-text",recovery:true,text:"確認"});
     await h.send("フォロして",h.done);
     assert.equal(h.calls.at(-1).request_id,"follow-text");
@@ -510,6 +510,22 @@ function harness() {
     assert.equal(h.timers.size,0);
     await h.fireTimers();
     assert.equal(h.calls.length,2);
+  }
+  {
+    const h=harness();
+    await h.send("demoをフォローして",{...h.waiting("follow-wait"),follow_resume_after_seconds:46});
+    h.replies.push(h.done);
+    await h.fireTimers();
+    assert.deepEqual(h.calls[1],{message:"続ける",request_id:"follow-wait"});
+  }
+  {
+    const h=harness();
+    await h.send("フォローする",{state:"confirmation_required",request_id:"approved",recovery:true,text:"確認"});
+    h.replies.push({state:"confirmation_required",request_id:"approved",recovery:true,retry_after_seconds:46,follow_resume_after_seconds:46,text:"待機"});
+    await h.click("confirm");
+    h.replies.push(h.done);
+    await h.fireTimers();
+    assert.deepEqual(h.calls[2],{confirm:true,request_id:"approved"});
   }
   for (const id of ["confirm", "abort", "draft"]) {
     const h = harness();
