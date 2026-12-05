@@ -11,6 +11,7 @@ from contextlib import closing
 from urllib.parse import urlsplit
 
 from tumblrkit.discovery_store import DiscoveryStore
+from tumblrkit.tumblr_read import media_identity
 
 IDENT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}\Z")
 SAFE_MEDIA_HOST = re.compile(r"(?:[a-z0-9-]+\.)?media\.tumblr\.com\Z")
@@ -48,6 +49,18 @@ def _safe_media(value):
     if not valid:
         return None
     return {"url":url,"type":value["type"]}
+
+def _display_indices(media):
+    # Existing receipts, downloads and resume positions use the original
+    # safe-list index. Do not renumber or rewrite stored media_json.
+    seen=set()
+    indices=[]
+    for index,entry in enumerate(media):
+        key=media_identity(entry["url"],entry["type"])
+        if key not in seen:
+            seen.add(key)
+            indices.append(index)
+    return indices
 
 class Library:
     def __init__(self, discovery_store):
@@ -119,6 +132,7 @@ class Library:
             media=[item for item in (_safe_media(x) for x in raw) if item] if isinstance(raw,list) else []
             records.append({"candidate_id":candidate,"blog":blog,"post_id":post_id,
                 "title":title,"url":url,"type":kind,"date":date,"media":media,
+                "media_display_indices":_display_indices(media),
                 "thumbnail_url":thumbnail,"state":state,"seen":bool(seen),
                 "favorite":bool(fav),"watch_later":bool(later),
                 "last_media_index":min(index,max(0,len(media)-1))})
@@ -180,7 +194,7 @@ class Library:
         index=min(session[1],len(media)-1)
         return {"candidate_id":ident,"blog":blog,"post_id":post_id,
                 "title":title,"url":url,"type":kind,"date":date,
-                "media":media,"thumbnail_url":thumbnail,"state":state,
+                "media":media,"media_display_indices":_display_indices(media),"thumbnail_url":thumbnail,"state":state,
                 "seen":bool(seen),"favorite":bool(favorite),"watch_later":bool(later),
                 "last_media_index":index}
 
