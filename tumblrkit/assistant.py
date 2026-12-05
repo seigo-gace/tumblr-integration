@@ -484,7 +484,12 @@ class Assistant:
         if args["abort"]:
             if record is not None:
                 self._scoped_turns.pop(key, None)
-            return self._pack("aborted", "中断しました。実行していません。", False)
+            response=self._pack("aborted", "中断しました。未実行の操作を終了しました。", False)
+            if record and record["dialog"].get("last_rows"):
+                context=uuid.uuid4().hex
+                response["context_id"]=context
+                self._scoped_turns[(session_id,context)]={"kind":"context","dialog":{**blank_dialog(),"last_rows":record["dialog"]["last_rows"]},"pending":{},"goals":[],"expires":now+12*60*60}
+            return response
         if args["confirm"] and (record is None or record["kind"] != "confirm"):
             return self._pack("failed", "確認できる提案がありません。実行していません。",
                               False, recovery=True, request_id=request_id if record else None)
@@ -497,7 +502,7 @@ class Assistant:
                 args["confirm"]=True
             elif not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
                 return self._pack("confirmation_required", "表示した対象を実行する場合は「実行して」と返信するか、別の対象を指定してください。",
-                                  False, request_id=request_id)
+                                  False, recovery=True, request_id=request_id)
         # Serialize the existing stateful engine and restore direct-call state.
         # Each scoped operation has its own dialog and pending dictionary.
         previous_dialog, previous_pending = self.dialog, self.pending
@@ -513,7 +518,7 @@ class Assistant:
             direct=single_owner_request(args["message"])
             registration=tag_registration_request(args["message"])
             if (record and record["kind"]=="input" and self.dialog.get("registered_active")
-                    and (direct or registration or (args["message"] or "").strip() in
+                    and (direct or registration or args.get("selected_action") in ("tumblr.discover","tumblr.list_posts","engagement.like","engagement.reblog") or (args["message"] or "").strip() in
                          ("登録タグ一覧","登録タグを表示","登録したタグを確認","登録済みタグ一覧"))):
                 suspended=self.dialog
                 self.dialog={"last_rows":previous_rows,**blank_dialog()}
@@ -549,7 +554,7 @@ class Assistant:
                         response["text"]+="残りの巡回を再開します。"
                     else:
                         response["text"]+="「続ける」で再開します。"
-            if previous_rows and "last_rows" not in self.dialog:
+            if previous_rows and not self.dialog.get("last_rows"):
                 self.dialog["last_rows"]=previous_rows
             self._remember_result(response)
             confirmation = response.get("state") == "confirmation_required"
@@ -562,6 +567,7 @@ class Assistant:
                 next_id = response.get("request_id") if confirmation else None
                 next_id = next_id or uuid.uuid4().hex
                 response["request_id"] = next_id
+                response["patrol_active"]=bool(self.dialog.get("registered_active"))
                 if waiting:
                     response["state"] = "input_required"
                 self._scoped_turns[(session_id, next_id)] = {
@@ -671,7 +677,9 @@ class Assistant:
             source_discovery=(selected_action=="tumblr.discover" and
                               isinstance(selected_target,str) and
                               selected_target.startswith(("tag:","related:")))
-            maximum=150 if saved_discovery else (72 if source_discovery else (65 if edit_target else 64))
+            post_target=(selected_action in ("engagement.like","engagement.reblog") and isinstance(selected_target,str)
+                         and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",selected_target))
+            maximum=150 if saved_discovery else (89 if post_target else (72 if source_discovery else (65 if edit_target else 64)))
             if (not isinstance(selected_action,str) or selected_action not in ALLOWED
                     or not isinstance(selected_target,str) or not 0<len(selected_target)<=maximum):
                 return self._pack("invalid_tool","未登録の操作または不正な対象を拒否しました。実行していません。",False,recovery=True)
@@ -1294,8 +1302,9 @@ class Assistant:
     def _remember_result(self,response):
         views=response.get("views") or ([response["view"]] if isinstance(response.get("view"),dict) else [])
         append_patrol=self.dialog.pop("append_patrol_rows",False)
-        rows=list(self.dialog.get("last_rows",[])) if append_patrol else []
+        rows=list(self.dialog.get("last_rows",[]))
         indexed={(r.get("candidate_id") or "blog:"+r["blog"]):r for r in rows}
+        patrol_seen=self.dialog.setdefault("patrol_seen_ids",set()) if append_patrol else set()
         for view in views:
             if not isinstance(view,dict) or view.get("action")!="tumblr.discover":
                 continue
@@ -1307,8 +1316,14 @@ class Assistant:
                 blog=row.get("blog")
                 if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog):
                     ident=row.get("candidate_id") or "blog:"+blog
-                    if append_patrol and ident in indexed:
+                    if append_patrol and ident in patrol_seen:
                         duplicate_count+=1
+                        continue
+                    if append_patrol:
+                        patrol_seen.add(ident)
+                    if ident in indexed:
+                        row["result_index"]=indexed[ident]["result_index"]
+                        unique.append(row)
                         continue
                     row["result_index"]=len(rows)+1
                     record={k:row.get(k) for k in ("blog","candidate_id","title","url","result_index")}
@@ -1491,6 +1506,7 @@ class Assistant:
             return response
         self.dialog["tag_queue"] = tags
         self.dialog["last_rows"] = []
+        self.dialog["patrol_seen_ids"] = set()
         self.dialog["registered_active"] = True
         self.dialog["registered_total"] = len(tags)
         self.dialog["registered_ok"] = 0
@@ -1921,7 +1937,7 @@ class Assistant:
         delay=result.detail.get("retry_after_seconds")
         if action=="engagement.follow" and result.state=="failed" and result.detail.get("error_code")=="tumblr_budget_cooldown" and type(delay) is int and 1<=delay<=60:
             # The typed preflight exception proves no write was attempted.
-            # Keep the exact pending target; never replay the write automatically.
+            # Keep the exact approved target; only resume a typed preflight failure.
             self.pending[request_id]=item
             response=self._pack("confirmation_required","フォロー対象："+target+"\n承認済みです。アプリのAPI利用間隔 "+str(delay)+"秒後に自動で実行します。まだフォローしていません。",False,recovery=True,request_id=request_id,action=action,provider="confirmed")
             response["retry_after_seconds"]=delay

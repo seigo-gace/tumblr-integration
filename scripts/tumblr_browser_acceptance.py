@@ -90,6 +90,9 @@ def main():
                     assert page.locator("#messages").bounding_box()["x"]>page.locator("#admin-dashboard").bounding_box()["x"]
                     page.locator('[data-admin="entries"]').click()
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
+                    for tab,heading in [("shipping","当選・発送状況"),("mail","結果通知・メール"),("privacy","個人情報保護"),("settings","接続・運営設定"),("logs","操作履歴")]:
+                        page.locator('[data-admin="'+tab+'"]').click()
+                        expect(page.locator("#admin-content")).to_contain_text(heading)
                     page.locator('[data-admin="campaign"]').click()
                     with page.expect_response(lambda res:res.url==base+"/assistant") as shortcut:
                         page.locator("#admin-content").get_by_role("button",name="新規企画を作る").click()

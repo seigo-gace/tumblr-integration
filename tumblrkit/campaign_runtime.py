@@ -1049,7 +1049,7 @@ class CampaignContest:
             campaigns.append({"campaign_id":ident,"title":row.get("campaign_title",row["prize"]),
                  "prize":row["prize"],"starts_at":starts[0] if starts else None,"deadline":row["deadline"],"state":row["state"],
                  "accepting":row["state"]=="open" and row["deadline"]>now,
-                 "planned_winners":row["winner_count"],
+                 "planned_winners":row["winner_count"],"result_mode":row["result_mode"],
                  "entries":retention[2] if purged else counts[0],
                  "winners":retention[3] if purged else counts[1],
                  "shipped":retention[0] if retention else None,

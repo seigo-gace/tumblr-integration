@@ -234,9 +234,9 @@
           const choose=document.createElement("button");
           choose.type="button";choose.textContent="修正案へ添付";
           choose.addEventListener("click",function(){
-            if(sending||assistantBusy||saveDraft.disabled)return;
+            if(sending||assistantBusy||saveDraft.disabled||pendingState){display("先の操作を完了または中断してから編集してください。入力は変更していません。","system");return;}
             if(!editingPublishedSourceId){display("先に下書き一覧から公開済み投稿の編集を選んでください。","system");return;}
-            if(pendingRevisionJobs.some(item=>item.id===job.id))return;
+            if(pendingRevisionJobs.some(item=>item.id===job.id)){display("このメディアは添付済みです。","system");return;}
             if(pendingRevisionJobs.length+pendingFiles.length>=5){display("添付は合計5件までです。","system");return;}
             pendingRevisionJobs.push({id:job.id,name:job.output_name||job.candidate_id});
             refreshAttachmentList();
@@ -795,7 +795,7 @@
       remove.textContent="×";
       remove.setAttribute("aria-label",file.name+"を添付から外す");
       remove.addEventListener("click",function(){
-        if(sending||assistantBusy)return;
+        if(sending||assistantBusy){display("先の操作を処理中です。今回の変更は行っていません。","system");return;}
         pendingFiles.splice(index,1);
         refreshAttachmentList();
       });
@@ -807,13 +807,13 @@
       const title=document.createElement("span");title.textContent=job.name;
       const remove=document.createElement("button");remove.type="button";remove.textContent="×";
       remove.setAttribute("aria-label",job.name+"を添付から外す");
-      remove.addEventListener("click",function(){if(sending||assistantBusy)return;pendingRevisionJobs.splice(index,1);refreshAttachmentList();});
+      remove.addEventListener("click",function(){if(sending||assistantBusy){display("先の操作を処理中です。今回の変更は行っていません。","system");return;}pendingRevisionJobs.splice(index,1);refreshAttachmentList();});
       chip.append(title,remove);attachmentList.appendChild(chip);
     });
     instruction.required=pendingFiles.length===0;
   }
   attachmentPicker.addEventListener("change",function(){
-    if(sending||assistantBusy){attachmentPicker.value="";return;}
+    if(sending||assistantBusy){attachmentPicker.value="";display("処理中のため追加添付は受け付けていません。処理後に選択してください。","system");return;}
     const chosen=Array.from(attachmentPicker.files||[]);
     for(const file of chosen){
       if(pendingFiles.length+pendingRevisionJobs.length>=5){display("添付は一度に5件までです。","system");break;}
@@ -989,7 +989,7 @@
         });
         const edit=document.createElement("button");edit.type="button";edit.textContent="編集する";edit.disabled=data.locked===true;
         edit.addEventListener("click",async()=>{
-          if(sending||assistantBusy||saveDraft.disabled||pendingState)return;
+          if(sending||assistantBusy||saveDraft.disabled||pendingState){display("先の操作を完了または中断してから編集してください。入力は変更していません。","system");return;}
           edit.disabled=true;
           try{
             const fresh=await draftRequest("/drafts/"+encodeURIComponent(data.draft_id)+"/preview","GET");
@@ -1041,42 +1041,10 @@
       shipping.href="/campaigns/shipping?"+new URLSearchParams({campaign:view.shipping_campaign});
       shipping.textContent="発送先を確認（運営者専用）";shipping.rel="noopener noreferrer";
       section.appendChild(shipping);
-      const control=document.createElement("div");control.className="draft-actions";
+      shipping.target="_blank";
+      const control=document.createElement("div");control.className="draft-actions shipping-controls";
       section.appendChild(control);
-      async function shippingControls(){
-        try{
-          const data=await libraryRequest("/campaigns",{action:"shipping_status",campaign_id:view.shipping_campaign});
-          control.replaceChildren();
-          const state=document.createElement("p");
-          state.textContent=data.purged_at?"個人情報削除済み":data.expires_at?"受取期限・削除予定："+new Date(data.expires_at*1000).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}):"結果通知完了後、14日間で受付終了・個人情報削除";
-          control.appendChild(state);
-          for(const claim of data.claims||[]){
-            const row=document.createElement("div");
-            const label=document.createElement("span");label.textContent=claim.applicant_id;
-            const button=document.createElement("button");button.type="button";button.textContent="発送済み・削除";
-            button.addEventListener("click",async function(){
-              if(!window.confirm("発送済みですか？この応募者の氏名・郵便番号・住所を削除します。元に戻せません。"))return;
-              button.disabled=true;
-              try{
-                const result=await libraryRequest("/campaigns",{action:"shipping_delete",campaign_id:view.shipping_campaign,applicant_id:claim.applicant_id,submitted_at:claim.submitted_at});
-                if(result.deleted!==true)throw new Error("shipping_delete_unverified");
-                label.textContent="発送済み・発送先削除済み";button.remove();
-              }catch(error){button.disabled=false;window.alert("削除を確認できませんでした。再表示して状態を確認してください。");}
-            });
-            row.append(label,button);control.appendChild(row);
-          }
-          if(data.supported===true&&!data.completed_at&&!data.purged_at){
-            const finish=document.createElement("button");finish.type="button";finish.textContent="結果通知完了（14日開始）";
-            finish.addEventListener("click",async function(){
-              if(!window.confirm("結果通知を終了しますか？未完の通知がなければ14日後にキャンペーンの個人情報を削除します。"))return;
-              finish.disabled=true;
-              try{await libraryRequest("/campaigns",{action:"notification_complete",campaign_id:view.shipping_campaign});await shippingControls();}
-              catch(error){finish.disabled=false;window.alert("結果通知が未完了、または対象外です。送信状況を確認してください。");}
-            });control.appendChild(finish);
-          }
-        }catch(error){control.textContent="発送・削除状況を取得できませんでした。";}
-      }
-      shippingControls();
+      renderShippingControls(control,view.shipping_campaign,()=>{if(adminMode)refreshAdmin();});
     }
     const rows=view.rows.filter(function(item){return item&&typeof item==="object"&&!Array.isArray(item);});
     const pageSize=25;let pageIndex=0;
@@ -1174,8 +1142,7 @@
                   inspect.setAttribute("aria-label",record.blog+"の投稿候補を取得");
                   inspect.addEventListener("click",function(){
                     inspect.disabled=true;
-                    const text="検索して 対象: blog:"+record.blog;
-                    post({message:text}).finally(function(){inspect.disabled=false;});
+                    post({selected_action:"tumblr.discover",selected_target:"blog:"+record.blog}).finally(function(){inspect.disabled=false;});
                   });
                   td.appendChild(inspect);
                 }
@@ -1337,8 +1304,7 @@
           button.setAttribute("aria-label","関連タグ "+item.tag+" の公開投稿を取得");
           button.addEventListener("click",function(){
             button.disabled=true;
-            const text="検索して 対象: "+item.target;
-            post({message:text}).finally(function(){button.disabled=false;});
+            post({selected_action:"tumblr.discover",selected_target:item.target}).finally(function(){button.disabled=false;});
           });
           tagList.appendChild(button);
         }
@@ -1528,9 +1494,19 @@
     // 79操作は会話が選ぶ。目的ボタン、プレビュー、確認、結果表示は別の箇所に残す。
   }
   let patrolTimer=null, followWaitTimer=null;
+  let patrolActive=false;
   let conversationContext=null;
   function cancelPatrolTimer(){
     if(patrolTimer!==null){clearTimeout(patrolTimer);patrolTimer=null;}
+  }
+  function queueContinuation(id,kind,seconds){
+    const run=()=>{
+      patrolTimer=null;
+      if(pending!==id||pendingState!==kind)return;
+      if(assistantBusy||sending){patrolTimer=setTimeout(run,1100);return;}
+      post(kind==="confirmation_required"?{confirm:true,request_id:id}:{message:"続ける",request_id:id});
+    };
+    patrolTimer=setTimeout(run,seconds*1000+100);
   }
   function showAssist(turn){
     const open=Boolean(turn&&turn.recovery);
@@ -1635,6 +1611,7 @@
     pendingState=turn.state==="input_required"||turn.state==="confirmation_required"?turn.state:null;
     tagImportPending=turn.tag_import_pending===true;
     pending=pendingState&&turn.request_id?turn.request_id:null;
+    patrolActive=turn.patrol_active===true;
     conversationContext=typeof turn.context_id==="string"?turn.context_id:null;
     document.getElementById("operation-status").textContent=turn.state==="confirmation_required"?"実行確認待ち":turn.state==="input_required"?"追加入力待ち":turn.state==="completed"?"応答完了":turn.state==="aborted"?"中断": "応答を確認";
     showAssist(turn);
@@ -1663,7 +1640,13 @@
       display("先の操作を処理中です。今回の操作はまだ送信していません。","system");
       return;
     }
-    if(contextual){
+    const independentFollow=contextual&&patrolActive&&pendingState==="input_required"&&typeof payload.message==="string"&&/^[a-z0-9][a-z0-9-]{0,62}をフォローして$/.test(payload.message);
+    const independentSelected=patrolActive&&pendingState==="input_required"&&["tumblr.discover","tumblr.list_posts","engagement.like","engagement.reblog"].includes(payload.selected_action);
+    if(pending&&!fromForm&&!payload.confirm&&!payload.abort&&!payload.draft&&payload.request_id!==pending&&!independentFollow&&!independentSelected){
+      display("先の操作を継続中です。回答・確認または中断を行ってから、新しい操作を開始してください。今回の操作は送信していません。","system");
+      return;
+    }
+    if(contextual||independentSelected||(!pending&&!payload.request_id&&!payload.draft&&!payload.abort&&!payload.confirm)){
       payload={...payload};
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
       else if(conversationContext)payload.request_id=conversationContext;
@@ -1673,9 +1656,10 @@
       if(label){lastText=label;display(label,"user");}
       display("操作を受け付けました。結果を確認しています。","system");
     }
-    cancelPatrolTimer();
+    if(!payload.draft)cancelPatrolTimer();
     assistantBusy=true;
     sendButton.disabled=true;
+    const previousStatus=document.getElementById("operation-status").textContent;
     document.getElementById("operation-status").textContent="AI応答を処理中";
     let sent=JSON.parse(JSON.stringify(payload));
     const continued=new Set();
@@ -1697,7 +1681,9 @@
       lastRequest=null;
       if((sent.draft||turn.state==="attachments_received")&&pending){
         display(turn.text||"応答を受け取りました。","system");
-        showAssist({state:pendingState,request_id:pending,recovery:true});
+        // A local save or attachment acknowledgement must not reset waiting timers.
+        if(patrolTimer===null&&followWaitTimer===null)showAssist({state:pendingState,request_id:pending,recovery:true});
+        document.getElementById("operation-status").textContent=previousStatus;
       }else{
         apply(turn);
       }
@@ -1705,22 +1691,14 @@
       if((turn.state==="input_required"||turn.state==="confirmation_required")&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(followDelay)&&followDelay>=1&&followDelay<=60){
         const id=turn.request_id,kind=turn.state;
         document.getElementById("operation-status").textContent="フォロー実行まで："+followDelay+"秒";
-        patrolTimer=setTimeout(()=>{
-          patrolTimer=null;
-          if(pending===id&&pendingState===kind&&!assistantBusy&&!sending)
-            post(kind==="confirmation_required"?{confirm:true,request_id:id}:{message:"続ける",request_id:id});
-        },followDelay*1000+100);
+        queueContinuation(id,kind,followDelay);
         break;
       }
       const delay=turn.patrol_resume_after_seconds;
       if(turn.state==="input_required"&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(delay)&&delay>=1&&delay<=60){
         const id=turn.request_id;
         document.getElementById("operation-status").textContent="巡回再開まで："+delay+"秒";
-        patrolTimer=setTimeout(()=>{
-          patrolTimer=null;
-          if(pending===id&&pendingState==="input_required"&&!assistantBusy&&!sending)
-            post({message:"続ける",request_id:id});
-        },delay*1000+100);
+        queueContinuation(id,"input_required",delay);
         break;
       }
       if(turn.continue_patrol!==true||turn.state!=="input_required"||
@@ -1733,7 +1711,7 @@
   }
   form.addEventListener("submit",async function(event){
     event.preventDefault();
-    if(sending||assistantBusy)return;
+    if(sending||assistantBusy){display("先の操作を処理中です。入力は保持しています。","system");return;}
     const text=instruction.value.trim();
     const longTagInput=tagImportPending||/^(?:登録タグ|タグ|Tumblrのフォロー中タグ|下記|以下|次の|これらの)/.test(text)||/^#[^\n]+を登録/.test(text);
     const maxLength=longTagInput?16064:2000;
@@ -1766,7 +1744,7 @@
     }
   });
   document.getElementById("retry").addEventListener("click",function(){
-    if(assistantBusy||sending)return;
+    if(assistantBusy||sending){display("先の操作を処理中です。再送していません。","system");return;}
     if(!canRetryInput(lastRequest)){
       lastRequest=null;
       display("再送できる回答はありません。実行結果が不明な送信は、重複を避けるため再送しません。","system");
@@ -1779,7 +1757,7 @@
     post({draft:true,message:lastText});
   });
   document.getElementById("abort").addEventListener("click",function(){
-    if(assistantBusy||sending)return;
+    if(assistantBusy||sending){display("送信済みの操作を処理中です。結果確認後に中断できます。","system");return;}
     const payload={abort:true};
     if(pending)payload.request_id=pending;
     post(payload);
@@ -1937,7 +1915,7 @@
         load.textContent=draft.publish_state==="published"?"投稿後編集":"編集する";
         load.disabled=draft.publish_state==="deleted"||draft.publish_state==="changing";
         load.addEventListener("click",function(){
-          if(sending||assistantBusy||saveDraft.disabled)return;
+          if(sending||assistantBusy||saveDraft.disabled||pendingState){display("先の操作を完了または中断してから編集してください。入力は変更していません。","system");return;}
           if(draft.publish_state==="published"){
             resetDraftEdit();
             editingPublishedSourceId=draft.id;
@@ -2017,15 +1995,13 @@
         attach.type="button";attach.textContent="画像・動画を添付";
         attach.disabled=draft.locked===true;
         attach.addEventListener("click",async function(){
-          const raw=window.prompt("画像は a:添付ID、保存済み動画は m:job id。カンマ区切り。Tumblrへは送りません。");
+          const raw=window.prompt("画像は a:添付ID、保存済み動画は m:job id。カンマ区切り。現在の添付一覧を置き換えます。Tumblrへは送りません。");
           if(!raw||!raw.trim())return;
           const attachmentIds=[];
           const mediaJobIds=[];
-          raw.split(",").forEach(function(part){
-            const value=part.trim();
-            if(value.startsWith("a:"))attachmentIds.push(value.slice(2));
-            else if(value.startsWith("m:"))mediaJobIds.push(value.slice(2));
-          });
+          const parts=raw.split(",").map(value=>value.trim());
+          if(parts.some(value=>!/^[am]:[0-9a-f]{32}$/.test(value))||parts.length>5){display("添付IDの形式または件数が不正です。既存の添付は変更していません。","system");return;}
+          for(const value of parts){(value.startsWith("a:")?attachmentIds:mediaJobIds).push(value.slice(2));}
           attach.disabled=true;
           try{
             const response=await fetch("/catalog-operations",{
@@ -2039,8 +2015,7 @@
             display("下書きへ添付しました。Tumblrへのアップロードはしていません。","system");
           }catch(error){
             display("添付できませんでした。Tumblrへは送っていません。","system");
-            attach.disabled=false;
-          }
+          }finally{attach.disabled=false;}
         });
         const publish=document.createElement("button");
         publish.type="button";
@@ -2226,7 +2201,7 @@
   saveDraft.addEventListener("click",function(){
     const value=instruction.value.trim();
     if(!value){draftNotice("保存する文章を入力してください。");return;}
-    if(draftBusy||assistantBusy||sending||saveDraft.disabled)return;
+    if(draftBusy||assistantBusy||sending||saveDraft.disabled){draftNotice("処理中です。入力は保持しています。");return;}
     saveDraft.disabled=true;
     const sourcePost=editingPublishedSourceId;
     if(sourcePost){
@@ -2400,37 +2375,48 @@
       adminTable(parent,columns,data[key]);
     }catch(error){if(generation===adminRender)status.textContent="取得できませんでした。更新してください。";}
   }
-  async function adminShipping(parent,row,generation){
-    const area=adminCard("発送処理",parent);
+  async function renderShippingControls(area,campaign,onChanged=()=>{},isCurrent=()=>true){
+    area.replaceChildren();
     const state=adminElement("p","取得中…");area.append(state);
     try{
-      const data=await libraryRequest("/campaigns",{action:"shipping_status",campaign_id:row.campaign_id});
-      if(generation!==adminRender)return;
+      const data=await libraryRequest("/campaigns",{action:"shipping_status",campaign_id:campaign});
+      if(!isCurrent())return;
       if(!Array.isArray(data.claims))throw Error("invalid");
-      state.textContent=data.purged_at?"個人情報削除済み":data.expires_at?"個人情報削除予定："+adminDate(data.expires_at):"発送先登録："+data.claims.length+"件";
+      state.textContent=data.purged_at?"個人情報削除済み":data.expires_at?
+        "受取期限・削除予定："+adminDate(data.expires_at):
+        data.supported===true?"結果通知完了後、14日間で受付終了・個人情報削除":"発送先登録："+data.claims.length+"件（14日ルール対象外）";
       for(const claim of data.claims){
         const line=adminElement("div",undefined,"admin-shipment");
-        line.append(adminElement("span",claim.applicant_id+"／登録："+adminDate(claim.submitted_at)));
+        const label=adminElement("span",claim.applicant_id+"／登録："+adminDate(claim.submitted_at));
+        line.append(label);
         const button=adminButton(line,"発送済み・削除",async()=>{
           if(!window.confirm("発送済みですか？この応募者の氏名・郵便番号・住所を削除します。元に戻せません。"))return;
           button.disabled=true;
           try{
-            const result=await libraryRequest("/campaigns",{action:"shipping_delete",campaign_id:row.campaign_id,applicant_id:claim.applicant_id,submitted_at:claim.submitted_at});
+            const result=await libraryRequest("/campaigns",{action:"shipping_delete",campaign_id:campaign,applicant_id:claim.applicant_id,submitted_at:claim.submitted_at});
             if(result.deleted!==true)throw Error("unverified");
-            line.replaceChildren(adminElement("span","発送済み・発送先削除済み"));
-            refreshAdmin();
+            label.textContent="発送済み・発送先削除済み";button.remove();
+            onChanged();
           }catch(error){button.disabled=false;state.textContent="削除結果を確認できません。更新して状態を確認してください。";}
         });
         area.append(line);
       }
       if(data.supported===true&&!data.completed_at&&!data.purged_at){
-        adminButton(area,"結果通知完了（14日開始）",async()=>{
+        const finish=adminButton(area,"結果通知完了（14日開始）",async()=>{
           if(!window.confirm("結果通知を終了しますか？通知完了が確認できる場合、14日後に個人情報を削除します。"))return;
-          try{await libraryRequest("/campaigns",{action:"notification_complete",campaign_id:row.campaign_id});refreshAdmin();}
-          catch(error){state.textContent="結果通知が未完了、または対象外です。";}
+          finish.disabled=true;
+          try{
+            await libraryRequest("/campaigns",{action:"notification_complete",campaign_id:campaign});
+            await renderShippingControls(area,campaign,onChanged,isCurrent);onChanged();
+          }catch(error){finish.disabled=false;state.textContent="結果通知が未完了、または対象外です。";}
         });
       }
-    }catch(error){if(generation===adminRender)state.textContent="発送状況を取得できません。";}
+    }catch(error){if(isCurrent())state.textContent="発送状況を取得できません。";}
+  }
+  function adminShipping(parent,row,generation){
+    const card=adminCard("発送処理",parent),area=adminElement("div",undefined,"shipping-controls");
+    card.append(area);
+    renderShippingControls(area,row.campaign_id,()=>refreshAdmin(),()=>generation===adminRender);
   }
   function renderAdmin(){
     const generation=++adminRender;
@@ -2451,18 +2437,20 @@
     }else if(adminPage==="campaign"){
       adminCampaignCard(adminContent,row);
       const card=adminCard("キャンペーン操作",adminContent);
-      adminActions(card,[["新規企画を作る",()=>adminAsk("新規企画を作る")],
+      const actions=adminActions(card,[["新規企画を作る",()=>adminAsk("新規企画を作る")],
         ["企画文を作る",()=>adminAsk("企画文を作る",true)],
         ["応募条件を設定",()=>adminAsk("応募条件を設定",true)],
         ["応募締切を変更",()=>adminAsk("応募締切を変更",true)],
         ["抽選を実行",()=>adminAsk("抽選を実行",true)],
         ["企画結果を見る",()=>adminAsk("企画結果を見る",true)],
         ["企画を終了",()=>adminAsk("企画を終了",true)]]);
+      const buttons=actions.querySelectorAll("button");
+      for(let i=1;i<buttons.length;i++)buttons[i].disabled=!row||row.purged||(i===2||i===3||i===4?row.state!=="open":i===6?row.state==="closed":false);
     }else if(adminPage==="entries"){
       const card=adminCard("応募者一覧",adminContent);
       if(row)adminRows(card,row,"entries",entryCols.concat([["Tumblr",r=>r.tumblr_blog||"—"],["Telegram",r=>r.telegram_username||"—"]]),"entries",generation);
       else card.append(adminElement("p","対象キャンペーンがありません。"));
-      adminButton(card,"重複・無効候補を見る",()=>adminAsk("重複・無効候補を見る",true));
+      adminButton(card,"重複・無効候補を見る",()=>adminAsk("重複・無効候補を見る",true)).disabled=!row||row.purged;
     }else if(adminPage==="shipping"){
       const card=adminCard("当選・発送状況",adminContent);
       if(row){
@@ -2471,14 +2459,15 @@
           adminElement("p","発送先登録済み・未発送処理："+adminCount(row.shipping_pending)+"件"));
         adminLink(card,"発送先一覧（運営者専用）","/campaigns/shipping?"+new URLSearchParams({campaign:row.campaign_id}));
         adminShipping(adminContent,row,generation);
-        adminActions(card,[["当選・発送の管理操作",()=>adminAsk("応募状況を見る",true)],
+        adminActions(card,[["応募状況を見る",()=>adminAsk("応募状況を見る",true)],
           ["企画結果を見る",()=>adminAsk("企画結果を見る",true)],
           ["期限切れを確認",()=>adminAsk("期限切れを確認",true)]]);
       }else card.append(adminElement("p","対象キャンペーンがありません。"));
     }else if(adminPage==="mail"){
       const card=adminCard("結果通知・メール",adminContent);
       card.append(adminElement("p",adminData.mail_configured?"送信設定あり。実際の配信成功は通知記録で確認してください。":"送信設定を確認できません。"));
-      adminButton(card,"結果確認の案内を送る",()=>adminAsk("結果確認の案内を送る",true));
+      const notice=adminButton(card,row?.result_mode==="self_check"?"結果確認の案内を送る":"当選者へ通知",()=>adminAsk(row?.result_mode==="self_check"?"結果確認の案内を送る":"当選者へ通知",true));
+      notice.disabled=!row||row.state!=="drawn"||row.purged;
       if(row)adminRows(card,row,"notices",[["通知ID",r=>r.event_id],["通知状態",r=>adminStates[r.state]||r.state]],"notices",generation);
     }else if(adminPage==="privacy"){
       const card=adminCard("個人情報保護",adminContent);
@@ -2514,6 +2503,7 @@
       if(!Array.isArray(data.campaigns))throw Error("invalid_admin");
       const selected=adminSelect.value;
       adminData=data;adminSelect.replaceChildren();
+      document.getElementById("admin-privacy-link").hidden=data.privacy_published!==true;
       for(const row of data.campaigns){
         const opt=adminElement("option",row.title+"（"+row.campaign_id+"）");opt.value=row.campaign_id;adminSelect.append(opt);
       }

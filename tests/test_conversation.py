@@ -507,6 +507,28 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(len(probe.seen),12)
             self.assertEqual(set(target for _,target in probe.seen),{"refresh:tag:"+tag for tag in tags})
 
+    def test_numbered_results_remain_exact_across_searches_and_abort(self):
+        probe=Probe()
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            if action=="tumblr.discover":
+                blog=target.rsplit(":",1)[1]
+                return {"verified":True,"rows":[{"blog":blog,"candidate_id":blog+":123","title":blog,"type":"text","url":"https://"+blog+".tumblr.com/post/123"}]}
+            return {"verified":True,"rows":[]}
+        probe.perform=scan
+        bot=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[])
+        first=bot.turn("タグから探す\n対象: one",session_id="owner")
+        second=bot.turn("タグから探す\n対象: two",session_id="owner",request_id=first["context_id"])
+        self.assertEqual(second["view"]["rows"][0]["result_index"],2)
+        third=bot.turn("1番の本投稿を開いて",session_id="owner",request_id=second["context_id"])
+        self.assertEqual(third["view"]["rows"][0]["url"],"https://www.tumblr.com/one/123")
+        pending=bot.turn("2番をいいねして",session_id="owner",request_id=third["context_id"])
+        self.assertEqual(pending["state"],"confirmation_required")
+        aborted=bot.turn(abort=True,session_id="owner",request_id=pending["request_id"])
+        reopened=bot.turn("2番の本投稿を開いて",session_id="owner",request_id=aborted["context_id"])
+        self.assertEqual(reopened["view"]["rows"][0]["url"],"https://www.tumblr.com/two/123")
+        self.assertFalse(any(action=="engagement.like" for action,_ in probe.seen))
+
     def test_registered_patrol_preserves_numbered_results_across_batches(self):
         probe=Probe()
         tags=["tag"+str(i) for i in range(7)]
@@ -603,6 +625,18 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(final["views"][0]["rows"],[])
         opened=bot.turn("1番の本投稿を開いて",session_id="owner",request_id=final["context_id"])
         self.assertEqual(opened["view"]["rows"][0]["url"],"https://www.tumblr.com/one/123")
+
+    def test_repeat_patrol_displays_post_again_with_same_number_not_a_new_number(self):
+        probe=Probe()
+        probe.perform=lambda *_:{"verified":True,"rows":[{"blog":"one","candidate_id":"one:123","title":"same post","type":"image","url":"https://one.tumblr.com/post/123"}]}
+        bot=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["a","b"]})
+        first=bot.turn("登録タグを巡回して",session_id="owner")
+        self.assertEqual(sum(len(v["rows"]) for v in first["views"]),1)
+        second=bot.turn("登録タグを巡回して",session_id="owner",request_id=first["context_id"])
+        self.assertEqual(second["state"],"completed")
+        self.assertEqual(sum(len(v["rows"]) for v in second["views"]),1)
+        self.assertEqual(second["views"][0]["rows"][0]["result_index"],1)
 
     def test_individual_follow_and_original_link_do_not_drop_remaining_patrol(self):
         probe=Probe()
