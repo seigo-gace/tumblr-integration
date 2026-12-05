@@ -767,6 +767,25 @@ class DiscoveryEngineTests(unittest.TestCase):
         self.assertEqual(result["state"],"visible")
         self.assertEqual(DiscoveryStore(self.root/"discovery.sqlite3").candidate("one:995")["state"],"visible")
 
+    def test_original_read_uses_exact_provider_post_not_discovery_summary(self):
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.bridge import Bridge
+        initial={"blog_name":"one","id_string":"995",
+                 "post_url":"https://one.tumblr.com/post/995",
+                 "summary":"old preview","timestamp":212}
+        current={**initial,"content":[{"type":"text","text":"Actual body"},
+                                     {"type":"text","text":"Second paragraph"}]}
+        adapter,stub=self.scanner([envelope([initial]),envelope({"posts":[current]})])
+        chat=Assistant(bridge=Bridge({"tumblr":adapter}),providers=[])
+        found=chat.turn("検索して 対象: tag:valid",session_id="owner")
+        opened=chat.turn("1番の本投稿を参照して",session_id="owner",request_id=found["context_id"])
+        self.assertEqual(opened["state"],"completed",opened)
+        self.assertTrue(opened["executed"])
+        self.assertIn("Actual body\nSecond paragraph",opened["text"])
+        self.assertNotIn("old preview",opened["text"])
+        self.assertIn("id=995",stub.calls[-1])
+        self.assertEqual(len(stub.calls),2)
+
     def test_network_failure_never_marks_candidate_deleted(self):
         initial=envelope([{"blog_name":"one","id_string":"992",
             "post_url":"https://one.tumblr.com/post/992","summary":"post","timestamp":212}])

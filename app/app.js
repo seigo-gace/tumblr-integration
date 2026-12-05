@@ -1133,6 +1133,21 @@
               const url=new URL(value);
               if(url.protocol!=="https:"||url.username||url.password)throw new Error("bad_url");
               const link=document.createElement("a");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";link.textContent="開く";
+              if(view.action==="tumblr.discover"&&typeof record.candidate_id==="string"&&
+                 /^[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}$/.test(record.candidate_id)){
+                const [blog,id]=record.candidate_id.split(":");
+                const canonical=new URL(url.href);
+                canonical.host="www.tumblr.com";canonical.port="";canonical.pathname="/"+blog+"/"+id;
+                canonical.search="";canonical.hash="";
+                link.href=canonical.href;
+                link.textContent="本投稿を開く";
+                const fallback=document.createElement("a");
+                const blogPost=new URL(canonical.href);
+                blogPost.host=blog+".tumblr.com";blogPost.pathname="/post/"+id;
+                fallback.href=blogPost.href;
+                fallback.target="_blank";fallback.rel="noopener noreferrer";fallback.textContent="ブログ側で開く";
+                td.appendChild(fallback);
+              }
               td.appendChild(link);
               if(view.action==="tumblr.discover"&&typeof record.blog==="string"&&
                  /^[a-z0-9][a-z0-9-]{0,62}$/.test(record.blog)){
@@ -1166,8 +1181,7 @@
                   inspect.textContent="投稿を見る";
                   inspect.setAttribute("aria-label",record.blog+"の投稿候補を取得");
                   inspect.addEventListener("click",function(){
-                    if(!window.confirm(record.blog+"の公開投稿候補を公式APIから1ページ取得しますか？"))return;
-                    inspect.disabled=true;
+                     inspect.disabled=true;
                     const text="検索して 対象: blog:"+record.blog;
                     lastText=text;display(text,"user");
                     post({message:text}).finally(function(){inspect.disabled=false;});
@@ -1182,8 +1196,7 @@
                   check.textContent="状態確認";
                   check.setAttribute("aria-label","この投稿が閲覧できるか1件だけ確認");
                   check.addEventListener("click",async function(){
-                    if(!window.confirm("Tumblr公式APIへこの投稿1件の状態確認を行います。続行しますか？"))return;
-                    check.disabled=true;
+                     check.disabled=true;
                     try{
                       const response=await fetch("/discovery/recheck",{
                         method:"POST",credentials:"same-origin",
@@ -1224,7 +1237,8 @@
                   button.setAttribute("aria-label",record.blog+"への"+spec[1]+"を事前確認");
                   button.addEventListener("click",function(){
                     button.disabled=true;
-                    post({selected_action:spec[0],selected_target:spec[3]})
+                    const payload=spec[0]==="engagement.follow"?{message:spec[3]+"をフォローして"}:{selected_action:spec[0],selected_target:spec[3]};
+                    post(payload)
                       .finally(function(){button.disabled=false;});
                   });
                   td.appendChild(button);
@@ -1260,6 +1274,7 @@
               }
             }catch(error){td.textContent="リンク無効";}
           }else{td.textContent=value||"—";}
+          if(key==="title"&&Number.isSafeInteger(record.result_index))td.prepend(document.createTextNode(record.result_index+"番："));
           tr.appendChild(td);
         });
         body.appendChild(tr);
@@ -1526,6 +1541,7 @@
     // 79操作は会話が選ぶ。目的ボタン、プレビュー、確認、結果表示は別の箇所に残す。
   }
   let patrolTimer=null, followWaitTimer=null;
+  let conversationContext=null;
   function cancelPatrolTimer(){
     if(patrolTimer!==null){clearTimeout(patrolTimer);patrolTimer=null;}
   }
@@ -1632,6 +1648,7 @@
     connection.textContent=turn.executed?"外部操作：結果を確認":"外部接続：未実行";
     pendingState=turn.state==="input_required"||turn.state==="confirmation_required"?turn.state:null;
     pending=pendingState&&turn.request_id?turn.request_id:null;
+    conversationContext=typeof turn.context_id==="string"?turn.context_id:null;
     document.getElementById("operation-status").textContent=turn.state==="confirmation_required"?"実行確認待ち":turn.state==="input_required"?"追加入力待ち":turn.state==="completed"?"応答完了":turn.state==="aborted"?"中断": "応答を確認";
     showAssist(turn);
     renderFollowups(turn);
@@ -1722,6 +1739,8 @@
       refreshAttachmentList();
       const payload={message:message,goals:goals,attachments:uploaded.map(function(item){return item.id;})};
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
+      else if(pendingState==="confirmation_required"&&pending)payload.request_id=pending;
+      else if(conversationContext)payload.request_id=conversationContext;
       await post(payload,true);
     }catch(error){
       display("添付の送信に失敗しました。選択したファイルと入力文は残しています。","system");

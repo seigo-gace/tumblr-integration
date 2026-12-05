@@ -191,6 +191,20 @@ class EngagementTests(unittest.TestCase):
         self.assertTrue(replay["reused_existing_receipt"])
         self.assertEqual(len(self.writer.calls),1)
 
+    def test_explicit_single_follow_does_not_require_prior_discovery_or_second_confirmation(self):
+        chat=self.bot()
+        # No observed row is needed if the owner names the exact blog;
+        # the real adapter performs the official identity read first.
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("DELETE FROM discovery_blogs WHERE name='source'")
+        result=chat.turn("https://source.tumblr.com をフォロして",session_id="owner")
+        self.assertEqual(result["state"],"completed",result)
+        self.assertEqual(self.writer.calls,[("/v2/user/follow",{"url":"https://source.tumblr.com"})])
+        self.assertEqual(len(self.reader.calls),2)
+        self.assertEqual(self.budget.calls,[3])
+        self.assertEqual(chat.turn("フォロして",session_id="owner")["state"],"input_required")
+        self.assertEqual(len(self.writer.calls),1)
+
     def test_follow_selected_blog_with_explicit_authorization(self):
         chat=self.bot()
         preview=chat.turn(selected_action="engagement.follow",

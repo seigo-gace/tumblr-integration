@@ -357,7 +357,7 @@ class DiscoveryEngine:
             result["related_basis"]="observed_cooccurring_tags"
         return result
 
-    def recheck_candidate(self,candidate_id):
+    def recheck_candidate(self,candidate_id,include_content=False):
         """Explicit one-post inspection only; never periodic availability probing.
 
         404 from the official exact-id endpoint may mean deleted or non-public.
@@ -391,7 +391,7 @@ class DiscoveryEngine:
         # A 200 with no matching post can be incomplete, stale, or unrelated.
         # Only the verified exact-ID 404 branch above permits marking it
         # unavailable; never turn an ambiguous success into a deletion.
-        matched=False
+        matched=None
         for item in posts:
             if not isinstance(item,dict):
                 raise ValueError("discovery_candidate_check_unverified")
@@ -399,7 +399,37 @@ class DiscoveryEngine:
                 continue
             if normalize_blog(item.get("blog_name"))!=blog:
                 raise ValueError("discovery_candidate_check_unverified")
-            matched=True
-        if not matched:
+            matched=item
+        if matched is None:
             raise ValueError("discovery_candidate_check_unverified")
-        return {"verified":True,"candidate_id":candidate_id,"state":"visible"}
+        result={"verified":True,"candidate_id":candidate_id,"state":"visible"}
+        if include_content:
+            # Use the actual exact-ID response, never the discovery summary.
+            blocks=matched.get("content")
+            if isinstance(blocks,list):
+                texts=[b["text"] for b in blocks if isinstance(b,dict)
+                       and b.get("type")=="text" and isinstance(b.get("text"),str)]
+                result["body"]="\n".join(texts)
+                result["body_format"]="npf_text"
+            elif isinstance(matched.get("body"),str):
+                from html.parser import HTMLParser
+                class PlainText(HTMLParser):
+                    def __init__(self):
+                        super().__init__(convert_charrefs=True)
+                        self.parts=[]
+                    def handle_data(self,data):
+                        self.parts.append(data)
+                    def handle_starttag(self,tag,attrs):
+                        if tag in ("p","br","div","li","blockquote"):
+                            self.parts.append("\n")
+                parser=PlainText()
+                parser.feed(matched["body"])
+                parser.close()
+                result["body"]="".join(parser.parts).strip()
+                result["body_format"]="legacy_text"
+            else:
+                result["body"]=None
+                result["body_format"]="unavailable"
+            result["media_refs"]=discovery_media_refs(matched)
+            result["title"]=matched.get("title") if isinstance(matched.get("title"),str) else record["title"]
+        return result

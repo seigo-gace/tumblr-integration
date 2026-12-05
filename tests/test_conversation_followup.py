@@ -438,6 +438,15 @@ function harness() {
     assert.ok(h.notices.some(text => text.includes("再送")));
   }
   {
+    const h=harness();
+    await h.send("タグから探す",{...h.done,context_id:"result-context"});
+    await h.send("1番をフォローして",h.done);
+    assert.deepEqual(h.calls[1],{message:"1番をフォローして",goals:["投稿"],attachments:[],request_id:"result-context"});
+    await h.send("次の候補",{state:"confirmation_required",request_id:"follow-text",recovery:true,text:"確認"});
+    await h.send("フォロして",h.done);
+    assert.equal(h.calls.at(-1).request_id,"follow-text");
+  }
+  {
     const h = harness();
     h.replies.push({...h.waiting("patrol-a"),continue_patrol:true},
                    {...h.waiting("patrol-b"),continue_patrol:true},
