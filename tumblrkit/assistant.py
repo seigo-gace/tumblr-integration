@@ -485,6 +485,9 @@ class Assistant:
             if record is not None:
                 self._scoped_turns.pop(key, None)
             response=self._pack("aborted", "中断しました。未実行の操作を終了しました。", False)
+            if record and record["dialog"].get("bulk_follow_total"):
+                state=record["dialog"]
+                response["text"]+="\n一括フォロー：確認済み "+str(len(state["bulk_follow_done"]))+"件、未確認・失敗 "+str(len(state["bulk_follow_failed"]))+"件、未処理 "+str(len(state["bulk_follow_queue"]))+"件。実行済みの操作は取り消していません。"
             if record and record["dialog"].get("last_rows"):
                 context=uuid.uuid4().hex
                 response["context_id"]=context
@@ -500,7 +503,7 @@ class Assistant:
             if (re.fullmatch(r"(?:はい|実行して|実行|承認|確認しました|お願いします)[。！!]*",message)
                     or (isinstance(item,tuple) and item[0]=="engagement.follow" and direct==("follow",""))):
                 args["confirm"]=True
-            elif not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
+            elif (isinstance(item,dict) and item.get("kind")=="bulk_follow") or not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
                 return self._pack("confirmation_required", "表示した対象を実行する場合は「実行して」と返信するか、別の対象を指定してください。",
                                   False, recovery=True, request_id=request_id)
         # Serialize the existing stateful engine and restore direct-call state.
@@ -1494,6 +1497,7 @@ class Assistant:
         if result.state=="completed":
             queue.pop(0);done.append(blog)
             response=self._from_bridge(result,"confirmed",confirmed=True,target=blog)
+            response["bulk_follow_finished_target"]=blog
             response["text"]=blog+"：公式APIでフォロー状態を確認。"
         elif code in ("tumblr_budget_cooldown","tumblr_budget_exhausted","tumblr_budget_unavailable","tumblr_budget_directory_unsafe","tumblr_budget_file_unsafe","tumblr_budget_symlink") or result.state=="not_connected":
             response=self._from_bridge(result,"confirmed",confirmed=True,target=blog)
@@ -1506,6 +1510,7 @@ class Assistant:
             # Do not replay a write with an unknown remote outcome.
             queue.pop(0);failed.append(blog)
             response=self._from_bridge(result,"confirmed",confirmed=True,target=blog)
+            response["bulk_follow_finished_target"]=blog
             response["text"]=blog+"：結果未確認・失敗。"+response["text"]+"\nこの対象は再送しません。"
         response["text"]+="\n一括フォロー：確認済み "+str(len(done))+"/"+str(total)+"件、未確認・失敗 "+str(len(failed))+"件、未処理 "+str(len(queue))+"件。"
         if queue:
