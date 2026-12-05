@@ -353,3 +353,9 @@ html,body{height:100%;overflow:hidden}
  .admin-mode .workspace-heading{padding-inline:10px}
  .admin-mode #layout-toggle{padding:6px 9px;font-size:12px}
 }
+
+.admin-shipment{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.admin-shipment span{font-size:13px;overflow-wrap:anywhere;min-width:0}
+.admin-mode .assistant-brand h1{font-size:17px;overflow-wrap:anywhere}
+.admin-mode .assistant-brand small{font-size:11px;overflow-wrap:anywhere}
+@media(max-width:400px){.admin-mode .assistant-brand img{width:30px;height:30px}.admin-mode .assistant-brand h1{font-size:13px}.admin-mode .assistant-brand small{font-size:10px}.admin-mode .header-actions{gap:4px}.admin-mode #tools-toggle{min-width:40px}}
