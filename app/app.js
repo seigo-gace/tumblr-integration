@@ -902,6 +902,7 @@
   let lastText="";
   let pending=null;
   let pendingState=null;
+  let tagImportPending=false;
   let assistantBusy=false;
   let lastRequest=null;
   function display(text,role){
@@ -1646,6 +1647,7 @@
     renderPlan(turn.plan);
     connection.textContent=turn.executed?"外部操作：結果を確認":"外部接続：未実行";
     pendingState=turn.state==="input_required"||turn.state==="confirmation_required"?turn.state:null;
+    tagImportPending=turn.tag_import_pending===true;
     pending=pendingState&&turn.request_id?turn.request_id:null;
     conversationContext=typeof turn.context_id==="string"?turn.context_id:null;
     document.getElementById("operation-status").textContent=turn.state==="confirmation_required"?"実行確認待ち":turn.state==="input_required"?"追加入力待ち":turn.state==="completed"?"応答完了":turn.state==="aborted"?"中断": "応答を確認";
@@ -1734,6 +1736,9 @@
     event.preventDefault();
     if(sending||assistantBusy)return;
     const text=instruction.value.trim();
+    const longTagInput=tagImportPending||/^(?:登録タグ|タグ|Tumblrのフォロー中タグ)/.test(text)||/^#[^\n]+を登録/.test(text);
+    const maxLength=longTagInput?16064:2000;
+    if(Array.from(text).length>maxLength){display("入力が長すぎます。切り捨てず、入力欄に保持しました。"+(longTagInput?"タグ一覧を分けて送信してください。":"タグ一覧の場合は「登録タグを追加」と送信してから入力してください。"),"system");return;}
     const goals=Array.from(selectedGoals);
     const files=pendingFiles.slice();
     if(!text&&!goals.length&&!files.length)return;
