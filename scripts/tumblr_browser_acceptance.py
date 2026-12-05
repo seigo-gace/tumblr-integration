@@ -83,6 +83,8 @@ def main():
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
                     assert page.url==base+"/"
                     assert page.locator("#messages").bounding_box()["x"]>page.locator("#admin-dashboard").bounding_box()["x"]
+                    assert page.locator("#messages").bounding_box()["width"]>=700
+                    assert page.locator("#messages").bounding_box()["height"]>=450
                     assert page.locator("#layout-toggle").count()==0
                     def assert_layout(page,width,height):
                         page.set_viewport_size({"width":width,"height":height})
@@ -148,6 +150,7 @@ def main():
                     expect(page.locator("#admin-title")).to_be_in_viewport()
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
                     page.locator('[data-admin="home"]').click()
+                    page.locator("#send").scroll_into_view_if_needed()
                     expect(page.locator("#send")).to_be_in_viewport()
                     page.set_viewport_size({"width":1280,"height":900})
                     # A failed summary must not disable chat; refresh recovers without reload.
@@ -459,6 +462,8 @@ def main():
                     class FollowProbe:
                         def __init__(self):
                             self.calls=[]
+                        def preview(self,action,target):
+                            return {"blog":target,"title":target}
                         def perform(self,action,target,payload):
                             self.calls.append((action,target,payload))
                             return {"verified":True,"rows":[]}
@@ -472,6 +477,19 @@ def main():
                         assert probe.calls==[("engagement.follow","candidate-102",{"explicit_target":True})],probe.calls
                         expect(page.locator("#messages")).to_contain_text("candidate-102 のフォロー状態を公式APIで確認しました。")
                         expect(page.locator("#messages")).to_contain_text("操作を受け付けました。結果を確認しています。")
+                        expect(page.locator("#send")).to_be_enabled()
+                        candidates.get_by_role("button",name="表示中を全選択").click()
+                        expect(candidates.locator(".follow-count")).to_have_text("2ブログ選択中（最大50件）")
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as proposal:
+                            candidates.get_by_role("button",name="選択したブログを一括フォロー").click()
+                        assert proposal.value.json()["state"]=="confirmation_required"
+                        assert len(probe.calls)==1
+                        page.locator("#confirm").click()
+                        expect(page.locator("#messages")).to_contain_text("確認済み 2/2件")
+                        expect(page.locator("#send")).to_be_enabled()
+                        assert probe.calls[1:]==[("engagement.follow","candidate-101",{}),("engagement.follow","candidate-102",{})],probe.calls
+                        expect(candidates.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
+                        print("CHROMIUM_SELECTED_BULK_FOLLOW_ONE_CONFIRMATION=PASS",flush=True)
                     finally:
                         server.httpd.assistant.bridge.adapters["engagement"]=adapter
                     print("CHROMIUM_AUXILIARY_FOLLOW_BUTTON_DISPATCH=PASS",flush=True)
