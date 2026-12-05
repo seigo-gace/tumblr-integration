@@ -1546,7 +1546,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._unauthorized()
             return
         try:
-            payload = json.loads(self._read_body(32768).decode("utf-8"))
+            # Existing 16k-character tag import may occupy >32 KiB in UTF-8.
+            payload = json.loads(self._read_body(131072).decode("utf-8"))
         except (ValueError, json.JSONDecodeError, UnicodeError):
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
@@ -1554,6 +1555,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
         message = payload.get("message") if isinstance(payload.get("message"), str) else ""
+        # Allow the existing 16k tag payload plus its short instruction prefix,
+        # not an unbounded assistant request or a silently truncated message.
+        if len(message)>16064:
+            self._json(400, {"error": "assistant_message_too_long"})
+            return
         request_id = payload.get("request_id") if isinstance(payload.get("request_id"), str) else None
         attachments = payload.get("attachments", [])
         try:
