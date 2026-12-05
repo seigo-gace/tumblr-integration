@@ -2280,8 +2280,15 @@
   function adminDate(value){return Number.isFinite(value)?new Date(value*1000).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}):"未確認";}
   function adminCount(value){return Number.isSafeInteger(value)&&value>=0?value.toLocaleString("ja-JP"):"未確認";}
   function adminCampaign(){return adminData?.campaigns.find(row=>row.campaign_id===adminSelect.value);}
+  function scrollWorkspaceTo(element){
+    if(!window.matchMedia("(max-width:1099px)").matches)return;
+    const workspace=document.querySelector(".workspace");
+    const top=document.querySelector(".workspace-top");
+    const sticky=window.getComputedStyle(top).position==="sticky"?top.getBoundingClientRect().height:0;
+    workspace.scrollTop+=element.getBoundingClientRect().top-workspace.getBoundingClientRect().top-sticky;
+  }
   function adminAsk(command,withCampaign=false){
-    messages.scrollIntoView({block:"nearest"});
+    scrollWorkspaceTo(document.getElementById("chat-panel"));
     if(assistantBusy||sending||pending){
       display("進行中の会話があります。回答・実行確認または中断後にこの操作を開始してください。","system");
       return;
@@ -2303,7 +2310,7 @@
     }
     document.getElementById("admin-title").textContent=adminTitles[page];
     renderAdmin();adminDashboard.scrollTop=0;
-    if(window.matchMedia("(max-width:1099px)").matches&&page!=="home")adminDashboard.scrollIntoView({block:"start"});
+    if(page!=="home")scrollWorkspaceTo(adminDashboard);
     else if(window.matchMedia("(max-width:1099px)").matches&&page==="home")document.querySelector(".workspace").scrollTop=0;
   }
   function adminTable(parent,columns,rows,emptyText){
