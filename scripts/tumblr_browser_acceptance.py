@@ -70,6 +70,55 @@ def main():
                     page.get_by_role("button",name="ログイン").click()
                     expect(page.locator("#chat-form")).to_be_visible()
                     print("CHROMIUM_ADMIN_LOGIN_READY",flush=True)
+                    # The dashboard and conversation share the exact same DOM and request state.
+                    from tumblrkit.core import connect as dashboard_connect
+                    from tumblrkit.campaign_runtime import CampaignContest as DashboardContest
+                    from contextlib import closing as dashboard_closing
+                    with dashboard_closing(dashboard_connect(str(server.httpd.draft_store.path))) as db:
+                        DashboardContest(db).create("dashboard-browser","検証景品",deadline=4_000_000_000,winners=3,campaign_title="ダッシュボード実データ")
+                        with db:db.execute("INSERT INTO campaign_entries(campaign_id,applicant_id,entered_at,status) VALUES(?,?,?,?)",
+                            ("dashboard-browser","dashboard-applicant",100,"entered"))
+                    page.locator("#instruction").fill("切替前の入力を保持")
+                    page.evaluate("window.savedChatNode=document.getElementById('messages')")
+                    with page.expect_response(lambda res:res.url==base+"/admin/summary"):
+                        page.locator("#layout-toggle").click()
+                    expect(page.locator("#admin-dashboard")).to_be_visible()
+                    expect(page.locator("#admin-content")).to_contain_text("ダッシュボード実データ")
+                    expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
+                    expect(page.locator("#instruction")).to_have_value("切替前の入力を保持")
+                    assert page.url==base+"/admin"
+                    assert page.locator("#messages").bounding_box()["x"]>page.locator("#admin-dashboard").bounding_box()["x"]
+                    page.locator('[data-admin="entries"]').click()
+                    expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
+                    page.locator('[data-admin="campaign"]').click()
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as shortcut:
+                        page.locator("#admin-content").get_by_role("button",name="新規企画を作る").click()
+                    assert shortcut.value.json()["state"]=="input_required"
+                    expect(page.locator("#messages")).to_contain_text("企画ID")
+                    page.locator("#layout-toggle").click()
+                    expect(page.locator("#admin-dashboard")).to_be_hidden()
+                    expect(page.locator("#instruction")).to_have_value("切替前の入力を保持")
+                    assert page.evaluate("window.savedChatNode===document.getElementById('messages')")
+                    expect(page.locator("#messages")).to_contain_text("企画ID")
+                    assert page.url==base+"/"
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as aborted:
+                        page.locator("#abort").click()
+                    assert aborted.value.json()["state"]=="aborted"
+                    expect(page.locator("#send")).to_be_enabled()
+                    page.locator("#instruction").fill("")
+                    # Actual viewport changes on the same dashboard: no document overflow.
+                    page.locator("#layout-toggle").click()
+                    expect(page.locator("#admin-dashboard")).to_be_visible()
+                    for width,height in [(320,568),(390,844),(768,1024),(1280,900)]:
+                        page.set_viewport_size({"width":width,"height":height})
+                        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),(width,height)
+                        expect(page.locator("#layout-toggle")).to_be_visible()
+                        expect(page.locator("#chat-form")).to_be_visible()
+                        expect(page.locator("#admin-dashboard")).to_be_visible()
+                    page.locator("#layout-toggle").click()
+                    page.reload()
+                    expect(page.locator("#chat-form")).to_be_visible()
+                    print("CHROMIUM_DUAL_LAYOUT_REAL_DATA_AND_CONTINUATION=PASS",flush=True)
                     tags=["検証"+str(i)+"日"*50 for i in range(220)]
                     data="\n".join(tags)
                     assert len(data)>2000 and len(data.encode("utf-8"))>32768
