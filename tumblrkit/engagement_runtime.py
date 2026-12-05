@@ -125,15 +125,15 @@ class EngagementAdapter:
                           "undone":undone.get((a,target))=="verified"}
                          for a,target,state,post_id,updated in rows]}
 
-    def _lookup(self, db, action, target):
+    def _lookup(self, db, action, target, explicit=False):
         if action not in ACTIONS or not isinstance(target,str):
             raise ValueError("engagement_target_invalid")
         if action=="engagement.follow":
             if not BLOG_TARGET.fullmatch(target) or target==self.owner:
                 raise ValueError("engagement_target_invalid")
-            row=db.execute("SELECT name FROM discovery_blogs WHERE name=? AND blocked=0",
+            row=db.execute("SELECT name,blocked FROM discovery_blogs WHERE name=?",
                            (target,)).fetchone()
-            if not row:
+            if (row and row[1]) or (row is None and not explicit):
                 raise ValueError("engagement_target_missing")
             return {"blog":target,"post_id":"","title":target,
                     "url":"https://"+target+".tumblr.com"}
@@ -334,8 +334,9 @@ class EngagementAdapter:
         """Reverse one verified like, reblog, or follow. No second write after uncertainty."""
         if action not in ACTIONS or not isinstance(target,str):
             raise ValueError("engagement_target_invalid")
-        candidate=self.preview(action, target)
         receipt=self._receipt(action, target)
+        with closing(self.store._open()) as db:
+            candidate=self._lookup(db,action,target,explicit=bool(action=="engagement.follow" and receipt and receipt[0]=="verified"))
         if not receipt or receipt[0]!="verified":
             raise ValueError("engagement_undo_not_verified")
         existing=self._undo_state(action, target)
@@ -423,9 +424,11 @@ class EngagementAdapter:
         raise ValueError("engagement_readback_unverified")
 
     def perform(self, action, target, payload):
-        if action not in ACTIONS or payload not in ({},None):
+        explicit=(action=="engagement.follow" and payload=={"explicit_target":True})
+        if action not in ACTIONS or (not explicit and payload not in ({},None)):
             raise ValueError("engagement_action_invalid")
-        candidate=self.preview(action,target)
+        with closing(self.store._open()) as db:
+            candidate=self._lookup(db,action,target,explicit=explicit)
         earlier=self._receipt(action,target)
         if earlier and earlier[0]=="verified" and self._undo_state(action,target)!="verified":
             return self._result(action,candidate,earlier[2],reused=True,

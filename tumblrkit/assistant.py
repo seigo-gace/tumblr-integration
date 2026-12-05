@@ -22,6 +22,7 @@ from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
     everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting, consultation_request,
     registered_patrol, step, tag_registration_request, unlisted_management_request,
+    single_owner_request, explicit_blog_target,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
 
@@ -488,8 +489,14 @@ class Assistant:
             return self._pack("failed", "確認できる提案がありません。実行していません。",
                               False, recovery=True, request_id=request_id if record else None)
         if record is not None and record["kind"] == "confirm" and not args["confirm"]:
-            if not find_actions(redact((args["message"] or "").strip())):
-                return self._pack("confirmation_required", "確認を押すまで実行しません。",
+            message=(args["message"] or "").strip()
+            item=record["pending"].get(request_id)
+            direct=single_owner_request(message)
+            if (re.fullmatch(r"(?:はい|実行して|実行|承認|確認しました|お願いします)[。！!]*",message)
+                    or (isinstance(item,tuple) and item[0]=="engagement.follow" and direct==("follow",""))):
+                args["confirm"]=True
+            elif not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
+                return self._pack("confirmation_required", "表示した対象を実行する場合は「実行して」と返信するか、別の対象を指定してください。",
                                   False, request_id=request_id)
         # Serialize the existing stateful engine and restore direct-call state.
         # Each scoped operation has its own dialog and pending dictionary.
@@ -502,11 +509,13 @@ class Assistant:
             self._scoped_turns.pop(key, None)
         try:
             response = self._turn(**args)
+            self._remember_result(response)
             confirmation = response.get("state") == "confirmation_required"
             waiting = (not confirmation and response.get("state") == "guidance"
                        and bool(self.dialog.get("current") or self.dialog.get("queue")
                                 or self.dialog.get("choices") or self.dialog.get("tag_queue")
-                                or self.dialog.get("follow_after") or self.dialog.get("follow_queue")))
+                                or self.dialog.get("follow_after") or self.dialog.get("follow_queue")
+                                or self.dialog.get("single_wait")))
             if confirmation or waiting:
                 next_id = response.get("request_id") if confirmation else None
                 next_id = next_id or uuid.uuid4().hex
@@ -518,6 +527,16 @@ class Assistant:
                     "dialog": self.dialog, "pending": self.pending,
                     "goals": list(args["goals"] or []), "expires": now + 12 * 60 * 60,
                 }
+            elif self.dialog.get("last_rows"):
+                # Reuse the scoped continuation record for completed read context.
+                # It is not an approval and cannot be confirmed or replayed.
+                next_id=uuid.uuid4().hex
+                response["context_id"]=next_id
+                self._scoped_turns[(session_id,next_id)]={
+                    "kind":"context","dialog":{"last_rows":self.dialog["last_rows"],
+                                              **blank_dialog()},
+                    "pending":{},"goals":list(args["goals"] or []),
+                    "expires":now+12*60*60}
             return response
         finally:
             self.dialog, self.pending = previous_dialog, previous_pending
@@ -570,11 +589,20 @@ class Assistant:
             return self._turn(message="",goals=goals,
                              selected_action=action,selected_target=target)
         uttered = redact((message or "").strip())
-        if selected_action is None and not self.dialog.get("paused"):
+        if selected_action is None:
             registration=tag_registration_request(message)
-            if registration is not None or self.dialog.get("tag_import_mode"):
+            single=single_owner_request(message)
+            if registration is not None or (self.dialog.get("tag_import_mode") and not single):
+                if self.dialog.get("paused"):
+                    self.pending.clear()
                 mode,data=registration if registration is not None else (self.dialog["tag_import_mode"],(message or "").strip())
                 return self._import_registered_tags(mode,data)
+            if single is not None or self.dialog.get("single_wait"):
+                if single is None and (find_actions(uttered) or registered_patrol(uttered)):
+                    self.dialog.pop("single_wait",None)
+                else:
+                    kind,target=single if single is not None else (self.dialog["single_wait"],(message or "").strip())
+                    return self._single_owner_action(kind,target)
         consultation=(selected_action is None and not self.dialog.get("current")
                       and not self.dialog.get("queue") and not self.dialog.get("paused")
                       and not self.dialog.get("registered_active") and consultation_request(uttered))
@@ -1210,6 +1238,78 @@ class Assistant:
         for blog in candidates:
             if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog) and blog not in found:
                 found.append(blog)
+
+    def _remember_result(self,response):
+        views=response.get("views") or ([response["view"]] if isinstance(response.get("view"),dict) else [])
+        rows=[]
+        for view in views:
+            if not isinstance(view,dict) or view.get("action")!="tumblr.discover":
+                continue
+            for row in view.get("rows",[]):
+                if not isinstance(row,dict):
+                    continue
+                blog=row.get("blog")
+                if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog):
+                    row["result_index"]=len(rows)+1
+                    rows.append({k:row.get(k) for k in ("blog","candidate_id","title","url","result_index")})
+        if rows:
+            self.dialog["last_rows"]=rows
+
+    def _single_owner_action(self,kind,target):
+        rows=self.dialog.get("last_rows",[])
+        # New explicit instruction supersedes any unrelated pending operation.
+        self.pending.clear()
+        self.dialog=blank_dialog()
+        if rows:
+            self.dialog["last_rows"]=rows
+        def ask(text):
+            self.dialog["single_wait"]=kind
+            return self._pack("guidance",text,False,recovery=True,provider="conversation")
+        number=re.fullmatch(r"(?:第)?([0-9]+)(?:番目|番|件目)(?:の投稿|のブログ)?",target)
+        chosen=None
+        if number:
+            n=int(number.group(1))
+            if not 1<=n<=len(rows):
+                return ask("表示した候補の番号を指定してください。")
+            chosen=rows[n-1]
+        reference=target in ("","この","その","この投稿","その投稿","このブログ","そのブログ","さっきの投稿","さっきのブログ")
+        if chosen is None and reference:
+            options=rows if kind=="original" else list({r["blog"]:r for r in rows}.values())
+            if kind=="original":
+                options=[r for r in options if r.get("candidate_id")]
+            if len(options)==1:
+                chosen=options[0]
+            elif options:
+                return ask("どの候補ですか？\n"+"\n".join(str(r["result_index"])+"番："+r["blog"]+" "+str(r.get("title") or "") for r in options))
+        if kind=="original":
+            candidate=chosen.get("candidate_id") if chosen else None
+            if not isinstance(candidate,str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",candidate):
+                return ask("参照する投稿の番号を指定してください。")
+            blog,post_id=candidate.split(":")
+            url="https://www.tumblr.com/"+blog+"/"+post_id
+            response=self._pack("completed","Tumblrの本投稿へのリンクです。投稿本文はまだ取得していません。",False,provider="conversation")
+            response["view"]={"kind":"records","status":"connected","title":"本投稿："+blog,
+                              "columns":["title","url"],"rows":[{"title":chosen.get("title") or blog,"url":url},
+                              {"title":"ブログ側の投稿リンク","url":"https://"+blog+".tumblr.com/post/"+post_id}],"total":2}
+            return response
+        blog=chosen.get("blog") if chosen else explicit_blog_target(target)
+        if not blog:
+            return ask("フォローするブログ名、TumblrのURL、または表示した候補の番号を指定してください。")
+        # A named, authenticated owner instruction is the approval for exactly
+        # one follow. The normal adapter still verifies identity, scope, quota,
+        # write and readback; no bulk or automatic retry.
+        result=self.bridge.dispatch(ActionRequest(uuid.uuid4().hex,"engagement.follow",blog,
+                                    payload={"explicit_target":True},confirmed=True))
+        response=self._from_bridge(result,"conversation",confirmed=True,target=blog)
+        if result.state=="completed":
+            response["text"]=blog+" のフォロー状態を公式APIで確認しました。"
+        else:
+            response["text"]=blog+"："+response["text"]
+            delay=result.detail.get("retry_after_seconds")
+            if type(delay) is int and 1<=delay<=60:
+                response["text"]+="\nAPI利用間隔："+str(delay)+"秒。経過後にフォローを依頼できます。"
+            self.dialog["last_rows"]=[{"blog":blog,"title":blog,"candidate_id":None,"result_index":1}]
+        return response
 
     def _import_registered_tags(self,mode,data):
         # Reuse discovery.06 and its atomic validation, with no provider call.

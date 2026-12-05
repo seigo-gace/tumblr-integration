@@ -488,7 +488,69 @@ def tag_registration_request(text):
     heads={"登録タグを追加":"登録","登録タグを登録":"登録",
            "Tumblrのフォロー中タグを登録":"登録","登録タグを解除":"解除"}
     mode=heads.get(first.strip())
-    return (mode,rest.strip()) if mode else None
+    if mode:
+        return mode,rest.strip()
+    # Common direct instructions, not discussion, negation, or a new tool.
+    suffix=r"(?:して(?:ください|くれ)?|しろ|する|お願い)?[。！!]*"
+    command=r"(?:タグ(?:を)?(?:登録|追加)|登録タグ(?:を)?追加)"
+    match=re.fullmatch(command+suffix+r"(?:[ \t:：]+(.+))?",first.strip())
+    if match:
+        return "登録","\n".join(p for p in (match.group(1) or "",rest) if p).strip()
+    match=re.fullmatch(r"(.+?)(?:をタグ(?:に)?登録|を登録|をタグ追加)"+suffix,first.strip())
+    if match and (match.group(1).startswith("#") or "タグ" in first):
+        return "登録","\n".join(p for p in (match.group(1),rest) if p).strip()
+    return None
+
+
+def single_owner_request(text):
+    """Resolve explicitly requested single operations, never inferred bulk writes."""
+    if not isinstance(text,str):
+        return None
+    text=text.strip()
+    end=r"(?:して(?:ください|くれ|こい)?|しろ|お願い)[。！!]*"
+    m=re.fullmatch(r"(?:(.+?)\s*を\s*)?フォロ(?:ー)?"+end,text)
+    if m:
+        return "follow",(m.group(1) or "").strip()
+    m=re.fullmatch(r"フォロ(?:ー)?"+end+r"[ \t:：]+(.+)",text)
+    if m:
+        return "follow",m.group(1).strip()
+    m=re.fullmatch(r"フォロ(?:ー)?"+end+r"\s*\n対象[:：]\s*(.+)",text)
+    if m:
+        return "follow",m.group(1).strip()
+    m=re.fullmatch(r"(?:(.+?)の)?(?:本投稿|元の投稿|元投稿|オリジナル投稿)(?:を)?(?:見せて|開いて|見たい|表示して|参照して)[。！!]*",text)
+    if m:
+        return "original",(m.group(1) or "").strip()
+    return None
+
+
+def explicit_blog_target(value):
+    """Exact Tumblr blog name or first-party URL; no guessed external targets."""
+    from urllib.parse import urlsplit
+    if not isinstance(value,str):
+        return None
+    value=value.strip()
+    if value.startswith("@"):
+        value=value[1:]
+    if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,62}",value):
+        return value.lower()
+    if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,62}\.tumblr\.com",value,re.I):
+        return value.split(".")[0].lower()
+    try:
+        url=urlsplit(value)
+        if url.scheme!="https" or url.username or url.password or url.port not in (None,443):
+            return None
+        host=(url.hostname or "").lower()
+        if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}\.tumblr\.com",host) and host!="www.tumblr.com":
+            return host.split(".")[0]
+        if host in ("www.tumblr.com","tumblr.com"):
+            parts=[p for p in url.path.split("/") if p]
+            if parts[:2]==["blog","view"]:
+                parts=parts[2:]
+            if parts and parts[0] not in ("dashboard","login","search","tagged","settings","explore","blog","register"):
+                return explicit_blog_target(parts[0]) if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,62}",parts[0]) else None
+    except ValueError:
+        pass
+    return None
 
 
 def registered_patrol(text):

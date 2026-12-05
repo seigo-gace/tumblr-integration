@@ -444,6 +444,42 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(probe.seen[1:],[("engagement.follow",b) for b in candidates])
         self.assertNotIn(("engagement.follow","oldcache"),probe.seen)
 
+    def test_natural_single_commands_and_scoped_read_context(self):
+        probe=Probe()
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            if action=="tumblr.discover":
+                return {"verified":True,"rows":[{"blog":"one","candidate_id":"one:123","title":"first","type":"text","url":"https://one.tumblr.com/post/123"},
+                    {"blog":"two","candidate_id":"two:456","title":"second","type":"text","url":"https://two.tumblr.com/post/456"}]}
+            self.assertEqual(payload,{"explicit_target":True})
+            return {"verified":True,"rows":[]}
+        probe.perform=scan
+        assistant=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[])
+        first=assistant.turn("タグから探す\n対象: cats",session_id="owner")
+        self.assertEqual(first["state"],"completed")
+        self.assertTrue(first.get("context_id"))
+        self.assertEqual(first["views"][0]["rows"][1]["result_index"],2)
+        foreign=assistant.turn("2番をフォロして",session_id="other",request_id=first["context_id"])
+        self.assertEqual(foreign["state"],"failed")
+        question=assistant.turn("フォロして",session_id="owner",request_id=first["context_id"])
+        self.assertEqual(question["state"],"input_required")
+        self.assertEqual(probe.seen,[("tumblr.discover","tag:cats")])
+        followed=assistant.turn("2番",session_id="owner",request_id=question["request_id"])
+        self.assertEqual(followed["state"],"completed",followed)
+        self.assertEqual(probe.seen[-1],("engagement.follow","two"))
+        opened=assistant.turn("1番の本投稿を開いて",session_id="owner",request_id=followed["context_id"])
+        self.assertEqual(opened["state"],"completed",opened)
+        self.assertEqual(opened["view"]["rows"][0]["url"],"https://www.tumblr.com/one/123")
+        self.assertEqual(len(probe.seen),2)
+        with tempfile.TemporaryDirectory() as folder:
+            store=DiscoveryStore(Path(folder)/"discovery.sqlite3")
+            bot=Assistant(providers=[],catalog_perform=lambda action,payload:perform(action,payload,{"discovery":store}))
+            self.assertEqual(bot.turn("#catsを登録して",session_id="owner")["state"],"completed")
+            ask=bot.turn("タグ登録して",session_id="owner")
+            self.assertEqual(ask["state"],"input_required")
+            self.assertEqual(bot.turn("dogs\n日本語",session_id="owner",request_id=ask["request_id"])["state"],"completed")
+            self.assertEqual(set(store.registered_tags()),{"cats","dogs","日本語"})
+
     def test_registered_patrol_continues_all_tags_and_reports_individual_failure(self):
         with tempfile.TemporaryDirectory() as folder:
             store=DiscoveryStore(Path(folder)/"discovery.sqlite3")
