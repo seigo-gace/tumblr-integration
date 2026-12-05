@@ -2330,6 +2330,8 @@
     }
     document.getElementById("admin-title").textContent=adminTitles[page];
     renderAdmin();adminDashboard.scrollTop=0;
+    if(window.matchMedia("(max-width:1099px)").matches&&page!=="home")adminDashboard.scrollIntoView({block:"start"});
+    else if(window.matchMedia("(max-width:1099px)").matches&&page==="home")document.querySelector(".workspace").scrollTop=0;
   }
   function adminTable(parent,columns,rows,emptyText){
     if(!rows.length){parent.append(adminElement("p",emptyText||"記録はありません。"));return;}
