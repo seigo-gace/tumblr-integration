@@ -84,6 +84,28 @@ def main():
                     assert page.url==base+"/"
                     assert page.locator("#messages").bounding_box()["x"]>page.locator("#admin-dashboard").bounding_box()["x"]
                     assert page.locator("#layout-toggle").count()==0
+                    def assert_layout(page,width,height):
+                        page.set_viewport_size({"width":width,"height":height})
+                        # Check geometry rather than Playwright visibility (which permits overlapping controls).
+                        info=page.evaluate("""() => {
+                          const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,b:r.bottom,t:r.top,l:r.left,r:r.right}};
+                          const order=['#admin-chat-title','#messages','.goals','#assist','#chat-form'].map(s=>document.querySelector(s)).filter(e=>e.getClientRects().length);
+                          const overlaps=[];
+                          for(let i=1;i<order.length;i++)if(rect(order[i-1]).b>rect(order[i]).t+1)overlaps.push([order[i-1].id||order[i-1].className,order[i].id||order[i].className]);
+                          const nav=document.querySelector('#admin-nav'),n=rect(nav);
+                          const clipped=[...nav.querySelectorAll('button,a')].filter(e=>e.getClientRects().length).filter(e=>{const r=rect(e);return r.l<n.l-1||r.r>n.r+1||(innerWidth<1100&&(r.t<n.t-1||r.b>n.b+1))}).map(e=>e.textContent);
+                          const form=rect(document.querySelector('#chat-form')),panel=rect(document.querySelector('#chat-panel'));
+                          return {overlaps,clipped,formContained:form.b<=panel.b+1&&form.l>=panel.l-1&&form.r<=panel.r+1,overflow:document.documentElement.scrollWidth>innerWidth+1};
+                        }""")
+                        assert not info["overlaps"] and not info["clipped"] and info["formContained"] and not info["overflow"],(width,height,info)
+                        for selector in ('[data-goal="巡回"]','#send'):
+                            control=page.locator(selector)
+                            control.scroll_into_view_if_needed()
+                            assert control.evaluate("""e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return e.contains(hit)}"""),(width,height,selector)
+                    for width,height in [(320,568),(375,812),(390,844),(650,600),(660,610),(680,610),(740,360),(768,1024),(1024,600),(1100,700),(1280,900),(1920,1080)]:
+                        assert_layout(page,width,height)
+                    page.set_viewport_size({"width":1280,"height":900})
+                    print("CHROMIUM_NONOVERLAPPING_CONTROLS=PASS",flush=True)
                     print("CHROMIUM_ADMIN_LOGIN_READY",flush=True)
                     # Both legacy URLs resolve to the same authenticated page.
                     for alias in ("/admin","/admin/"):
@@ -179,12 +201,8 @@ def main():
                         expect(page.locator("#messages")).to_contain_text("巡回を実行します")
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"), (width,height,"root overflow")
                         assert page.locator("#messages").bounding_box()["width"]>=min(width-32,420), (width,height,"chat too narrow")
-                        if height>360:
-                            composer=page.locator("#chat-form").bounding_box()
-                            assert composer["y"]+composer["height"]<=height+1,(width,height,"composer clipped")
-                        else:
-                            page.locator("#send").scroll_into_view_if_needed()
-                            expect(page.locator("#send")).to_be_in_viewport()
+                        assert_layout(page,width,height)
+                        expect(page.locator("#send")).to_be_in_viewport()
                         page.locator("#tools-toggle").click()
                         expect(page.locator("#owner-tools")).to_be_visible()
                         expect(page.locator("#show-library")).to_be_visible()
@@ -559,7 +577,7 @@ def main():
                     expect(mobile.locator("#owner-tools")).to_be_hidden()
                     boxes=[b.bounding_box() for b in mobile.locator("#goal-grid button").all()]
                     assert all(abs(b["y"]-boxes[0]["y"])<1 and b["height"]>=44 for b in boxes)
-                    assert mobile.locator("#chat-form").bounding_box()["y"]+mobile.locator("#chat-form").bounding_box()["height"]<=813
+                    assert_layout(mobile,375,812)
                     print("CHROMIUM_ANDROID_ASSISTANT_LAYOUT=PASS",flush=True)
                     assert mobile.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "mobile root overflows"
                     mobile.locator("#instruction").fill("アプリ内の好みの印を付けてください。\n候補ID: candidate-001:1")
@@ -587,6 +605,7 @@ def main():
                     for width,height in [(680,610),(768,1024),(740,360),(375,812)]:
                         mobile.set_viewport_size({"width":width,"height":height})
                         expect(mobile.locator("#confirm")).to_be_visible()
+                        assert_layout(mobile,width,height)
                         expect(mobile.locator("#messages")).to_contain_text(draft["text"])
                         assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
                         assert server.httpd.scheduler.list()==before
