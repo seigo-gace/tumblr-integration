@@ -14,7 +14,7 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T08 | GET | `/v2/blog/{blog-identifier}/following` | R blog_following | [L994](https://github.com/tumblr/docs/blob/master/api.md#L994) |
 | T09 | GET | `/v2/blog/{blog-identifier}/followers` | E discovery.02 | [L1022](https://github.com/tumblr/docs/blob/master/api.md#L1022) |
 | T10 | GET | `/v2/blog/{blog-identifier}/followed_by` | R followed_by | [L1087](https://github.com/tumblr/docs/blob/master/api.md#L1087) |
-| T11 | GET | `/v2/blog/{blog-identifier}/posts[/type]` | E discovery.01/04; type/params partial | [L1125](https://github.com/tumblr/docs/blob/master/api.md#L1125) |
+| T11 | GET | `/v2/blog/{blog-identifier}/posts[/type]` | E discovery.01/04 + R blog_posts (explicit documented query conditions, existing public candidate owner) | [L1125](https://github.com/tumblr/docs/blob/master/api.md#L1125) |
 | T12 | GET | `/v2/blog/{blog-identifier}/posts/queue` | R queue | [L1803](https://github.com/tumblr/docs/blob/master/api.md#L1803) |
 | T13 | POST | `/v2/blog/{blog-identifier}/posts/queue/reorder` | W queue_reorder (bounded state readback; fixture tested in PR59) | [L1827](https://github.com/tumblr/docs/blob/master/api.md#L1827) |
 | T14 | POST | `/v2/blog/{blog-identifier}/posts/queue/shuffle` | W queue_shuffle (provider ack only; fixture tested in PR59) | [L1850](https://github.com/tumblr/docs/blob/master/api.md#L1850) |
@@ -81,3 +81,5 @@ Community read operations accept both documented named handles and opaque `t:` U
 Invite-code join uses the existing community_join ID via the authenticated owner-only form, a volatile one-shot confirmation, and the same membership receipt. No secret is passed to the model, conversation checkpoint or receipt digest. Model-generated invite hashes are not executable.
 
 Post mute/unmute uses documented `muted` and `mute_end_timestamp` from the blog posts list with explicit ID and owner identity. Timed readback allows bounded clock/network skew around the durable original send time, not arbitrary future expiry; missing fields, unknown legacy send time and expired effects remain unverified. No live write has been tested.
+
+The direct blog_posts operation supports type, exact ID, one/four tags, page limit, offset, before/after, order, NPF/legacy, text/raw, and reblog/notes request flags. It displays bounded summary data rather than exposing arbitrary provider fields. Explicit published state alone enters existing discovery storage and candidate controls. Timestamp pagination is marked partial rather than silently skipping ties.

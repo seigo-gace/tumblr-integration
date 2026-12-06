@@ -882,7 +882,7 @@ def perform(action, payload, services):
     if action in CONTROLS:
         return perform_control(services.get("tumblr"),action,payload,services.get("drafts"))
     if action in OFFICIAL_OPERATIONS:
-        return perform_official(services.get("tumblr"),action,payload)
+        return perform_official(services.get("tumblr"),action,payload,services.get("discovery"))
     if action=="publisher.schedule_preview":
         if not isinstance(payload,dict):raise ValueError("schedule_preview_invalid")
         return _schedule_preview(services,payload)

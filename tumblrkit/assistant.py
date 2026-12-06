@@ -1642,6 +1642,8 @@ class Assistant:
             if not isinstance(view,dict) or view.get("action")!="tumblr.discover" or view.get("candidate_selection"):
                 continue
             fresh=True
+            if view.get("replace_result_context") is True:
+                rows=[];indexed={};snapshot=[]
             unique=[]
             duplicate_count=0
             for row in view.get("rows",[]):
