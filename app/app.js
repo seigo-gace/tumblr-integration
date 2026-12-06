@@ -834,6 +834,7 @@
   const sendButton=document.getElementById("send");
   const pendingFiles=[];
   let recentChatMedia=[];
+  let pendingChatMedia=null;
   let explicitMediaPost=false;
   const mediaTools=document.getElementById("chat-media-tools");
   const mediaPostButton=document.getElementById("chat-media-post");
@@ -971,7 +972,12 @@
       if(/^(image\/|audio\/|video\/)/.test(record.media_type)&&/^[0-9a-f]{32}$/.test(record.id)){
         const ref=document.createElement("button");
         ref.type="button";ref.textContent="このメディアを投稿に使う";
-        ref.addEventListener("click",()=>{recentChatMedia=[record];refreshAttachmentList();instruction.focus();});
+        ref.addEventListener("click",()=>{
+          if(sending||assistantBusy||pending||pendingFiles.length){display("進行中の操作または新規添付を先に完了してください。","system");return;}
+          if(recentChatMedia.some(item=>item.id===record.id)){instruction.focus();return;}
+          if(recentChatMedia.length>=5){display("添付は一度に5件までです。","system");return;}
+          recentChatMedia.push(record);refreshAttachmentList();instruction.focus();
+        });
         row.appendChild(ref);
       }
       bubble.appendChild(row);
@@ -2024,6 +2030,7 @@
       else if(conversationContext)payload.request_id=conversationContext;
       const answer=await post(payload,true);
       if(answer&&answer.state==="confirmation_required"&&answer.action==="tumblr_api.post_npf_create"){
+        pendingChatMedia={id:answer.request_id,records:selectedMedia.slice(),message,state:mediaState.value,tags:document.getElementById("chat-media-tags").value,schedule:mediaSchedule.value};
         recentChatMedia=[];refreshAttachmentList();
       }else if(!answer&&(files.length||reuseMedia||mediaButton)){
         instruction.value=message;
@@ -2051,15 +2058,30 @@
   document.getElementById("draft").addEventListener("click",function(){
     post({draft:true,message:lastText});
   });
-  document.getElementById("abort").addEventListener("click",function(){
+  document.getElementById("abort").addEventListener("click",async function(){
     if(assistantBusy||sending){display("送信済みの操作を処理中です。結果確認後に中断できます。","system");return;}
     const payload={abort:true};
     if(pending)payload.request_id=pending;
-    post(payload);
+    const media=pendingChatMedia&&pendingChatMedia.id===payload.request_id?pendingChatMedia:null;
+    const result=await post(payload);
+    if(media&&result&&result.state==="aborted"){
+      pendingChatMedia=null;
+      recentChatMedia=media.records;
+      if(!instruction.value)instruction.value=media.message;
+      mediaState.value=media.state;
+      document.getElementById("chat-media-tags").value=media.tags;
+      mediaSchedule.value=media.schedule;
+      syncMediaSchedule();refreshAttachmentList();
+    }
   });
-  confirm.addEventListener("click",function(){
+  confirm.addEventListener("click",async function(){
     if(!pending||pendingState!=="confirmation_required"||confirm.disabled||assistantBusy||sending)return;
-    post({confirm:true,request_id:pending});
+    const id=pending;
+    const result=await post({confirm:true,request_id:id});
+    if(pendingChatMedia&&pendingChatMedia.id===id&&(!result||result.state!=="confirmation_required")){
+      // Never automatically re-propose a potentially sent publication.
+      pendingChatMedia=null;
+    }
   });
   // Real app-owned drafts: server-side SQLite, not browser storage or AI.
   const draftList=document.getElementById("draft-list");

@@ -363,7 +363,7 @@ function harness() {
     }
   });
   const names = ["sending", "lastText", "pending", "pendingState", "tagImportPending",
-                 "assistantBusy", "lastRequest", "explicitMediaPost", "recentChatMedia"];
+                 "assistantBusy", "lastRequest", "explicitMediaPost", "recentChatMedia", "pendingChatMedia"];
   const declarations = names.map(name => {
     const line = source.split("\n").find(line => line.trimStart().startsWith("let " + name + "="));
     assert.ok(line, "missing production state: " + name);
