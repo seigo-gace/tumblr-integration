@@ -182,6 +182,24 @@ def main():
                         page.locator("#abort").click()
                     assert aborted.value.json()["state"]=="aborted"
                     expect(page.locator("#send")).to_be_enabled()
+                    expect(page.locator("#attachment-list")).to_contain_text("phone.png")
+                    expect(page.locator("#instruction")).to_have_value("この画像を投稿して")
+                    page.locator("#chat-media-state").select_option("queue")
+                    expect(page.locator("#chat-media-schedule")).to_be_visible()
+                    page.locator("#chat-media-schedule").fill("2099-01-02T12:00")
+                    page.locator("#instruction").fill("予約する本文")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as scheduled:
+                        page.locator("#chat-media-post").click()
+                    schedule_result=scheduled.value.json()
+                    assert schedule_result["state"]=="confirmation_required",schedule_result
+                    assert schedule_result["executed"] is False
+                    assert "publish_on" in schedule_result["text"]
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as cancelled:
+                        page.locator("#abort").click()
+                    assert cancelled.value.json()["state"]=="aborted"
+                    expect(page.locator("#chat-media-schedule")).to_have_value("2099-01-02T12:00")
+                    page.locator("#attachment-list button").click()
+                    page.locator("#instruction").fill("")
                     page.set_viewport_size({"width":1280,"height":900})
                     print("CHROMIUM_MOBILE_ATTACHMENT_TO_POST_PROPOSAL=PASS",flush=True)
                     # An API acknowledgement does not establish its actual effect.
