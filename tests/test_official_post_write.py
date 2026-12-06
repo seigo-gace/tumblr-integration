@@ -97,3 +97,31 @@ class OfficialPostWriteTests(unittest.TestCase):
                      {"content":[{"type":"text","text":"a"}],"state":"queue"}):
             with self.assertRaises(ValueError):
                 prepare("tumblr_api.post_npf_edit",{"target":"123","post_spec":json.dumps(body)})
+
+
+    def test_npf_mentions_attribution_and_embeds(self):
+        body={"state":"draft","content":[
+            {"type":"text","text":"🌳 @a","formatting":[{"start":2,"end":4,"type":"mention","blog":{"uuid":"t:abc"}}]},
+            {"type":"image","media":[{"url":"https://example.org/a.jpg","type":"image/jpeg"}],"attribution":{"type":"post","url":"https://source.tumblr.com/post/123","post":{"id":123},"blog":{"uuid":"t:abc"}}},
+            {"type":"video","provider":"youtube","url":"https://www.youtube.com/watch?v=abc","embed_iframe":{"url":"https://www.youtube.com/embed/abc","width":640,"height":360},"embed_html":"<iframe src='https://www.youtube.com/embed/abc'></iframe>"}]}
+        fields,_=prepare("tumblr_api.post_npf_create",{"post_spec":json.dumps(body,ensure_ascii=False)})
+        self.assertEqual(json.loads(fields["post_spec"])["content"],body["content"])
+        bad=dict(body)
+        bad["content"]=[{"type":"text","text":"hi","formatting":[{"type":"mention","start":0,"end":2,"blog":{"uuid":"fake"}}]}]
+        with self.assertRaises(ValueError):prepare("tumblr_api.post_npf_create",{"post_spec":json.dumps(bad)})
+
+    def test_returned_identity_can_edit_and_delete_only_configured_owner(self):
+        f=PostFixture()
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            action,payload=next(cases())
+            made=perform(f.adapter(),action,payload,drafts)
+            target=made["target"]
+            self.assertTrue(target.startswith("owner:"))
+            edited=perform(f.adapter(),"tumblr_api.post_npf_edit",{"target":target,"post_spec":json.dumps({"state":"draft","content":[{"type":"text","text":"updated"}]})},drafts)
+            self.assertEqual(edited["target"],target)
+            before=list(f.calls)
+            with self.assertRaisesRegex(ValueError,"oauth_owner_not_verified"):
+                perform(f.adapter(),"tumblr_api.post_delete",{"target":"other:123"},drafts)
+            self.assertEqual(f.calls,before)
+            self.assertTrue(perform(f.adapter(),"tumblr_api.post_delete",{"target":target},drafts)["verified"])
