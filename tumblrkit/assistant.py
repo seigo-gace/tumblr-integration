@@ -759,7 +759,9 @@ class Assistant:
             item=record["pending"].get(request_id)
             direct=single_owner_request(message)
             if (re.fullmatch(r"(?:はい|実行して|実行|承認|確認しました|お願いします)[。！!]*",message)
-                    or (isinstance(item,tuple) and item[0]=="engagement.follow" and direct==("follow",""))):
+                    or (isinstance(item,tuple) and item[0]=="engagement.follow" and direct==("follow",""))
+                    or (isinstance(item,dict) and item.get("kind")=="bulk_follow" and item.get("all_results") is True
+                        and bulk_follow_request(message)==("all",None))):
                 args["confirm"]=True
             elif record["dialog"].get("dependent_plan") or (isinstance(item,dict) and item.get("kind") in ("bulk_follow","registered_bulk_follow")) or not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
                 return self._pack("confirmation_required", "表示した対象を実行する場合は「実行して」と返信するか、別の対象を指定してください。",
@@ -778,6 +780,7 @@ class Assistant:
             previous_rows=list(self.dialog.get("last_rows",[]))
             previous_snapshot=list(self.dialog.get("result_snapshot",[]))
             previous_selection=self.dialog.get("result_selection")
+            previous_source=self.dialog.get("result_source")
             suspended=None
             direct=single_owner_request(args["message"])
             registration=tag_registration_request(args["message"])
@@ -785,7 +788,8 @@ class Assistant:
                     and (direct or registration or (args["message"] or "").startswith("一括フォロー\n") or bulk_follow_request(args["message"]) is not None or args.get("selected_action") in ("tumblr.discover","tumblr.list_posts","engagement.like","engagement.reblog") or (args["message"] or "").strip() in
                          ("登録タグ一覧","登録タグを表示","登録したタグを確認","登録済みタグ一覧"))):
                 suspended=self.dialog
-                self.dialog={**blank_dialog(),"last_rows":previous_rows,"result_snapshot":previous_snapshot}
+                self.dialog={**blank_dialog(),"last_rows":previous_rows,"result_snapshot":previous_snapshot,
+                             "result_selection":previous_selection,"result_source":previous_source}
             response = self._turn(**args)
             if suspended is not None:
                 # The independent instruction must not discard the outstanding
@@ -824,6 +828,8 @@ class Assistant:
                 self.dialog["result_snapshot"]=previous_snapshot
             if previous_selection is not None and "result_selection" not in self.dialog:
                 self.dialog["result_selection"]=previous_selection
+            if previous_source is not None and "result_source" not in self.dialog:
+                self.dialog["result_source"]=previous_source
             remembered=False if self.dialog.pop("fresh_result_composed",False) else self._remember_result(response)
             if response.get("state") == "completed" and self.dialog.get("result_steps") and (remembered or self.dialog.get("result_snapshot") and self.dialog.get("registered_active") is False):
                 steps=self.dialog.pop("result_steps")
@@ -860,6 +866,7 @@ class Assistant:
                                               "last_rows":self.dialog.get("last_rows",[]),
                                               "result_snapshot":self.dialog.get("result_snapshot",[]),
                                               "result_selection":self.dialog.get("result_selection"),
+                                              "result_source":self.dialog.get("result_source"),
                                               "model_question":self.dialog.get("model_question")},
                     "pending":{},"goals":list(args["goals"] or []),
                     "expires":now+12*60*60}
@@ -1872,10 +1879,18 @@ class Assistant:
         indexed={(r.get("candidate_id") or "blog:"+r["blog"]):r for r in rows}
         patrol_seen=self.dialog.setdefault("patrol_seen_ids",set()) if append_patrol else set()
         snapshot=list(self.dialog.get("result_snapshot",[])) if append_patrol else []
+        source=self.dialog.get("result_source")
         fresh=False
         for view in views:
             if not isinstance(view,dict) or view.get("action")!="tumblr.discover" or view.get("candidate_selection"):
                 continue
+            view_source=view.get("next_target")
+            if not isinstance(view_source,str) or not view_source:view_source=None
+            if not append_patrol and not fresh and source and source==view_source and view.get("replace_result_context") is not True:
+                snapshot=list(self.dialog.get("result_snapshot",[]))
+            if not append_patrol:
+                if fresh and source!=view_source:snapshot=[]
+                source=view_source
             fresh=True
             if view.get("replace_result_context") is True:
                 rows=[];indexed={};snapshot=[]
@@ -1908,7 +1923,14 @@ class Assistant:
                 view["rows"]=unique
         if fresh:
             self.dialog["last_rows"]=rows
-            self.dialog["result_snapshot"]=snapshot
+            # Same-source continuation can repeat the first stored page. Keep
+            # exactly one copy of each actual returned identity.
+            merged={}
+            for row in snapshot:
+                key=row.get("candidate_id") or ("blog:"+row["blog"] if row.get("blog") else None)
+                if key:merged[key]=row
+            self.dialog["result_snapshot"]=list(merged.values())
+            self.dialog["result_source"]=source if not append_patrol else None
             self.dialog.pop("result_selection",None)
         return fresh
 
@@ -2072,8 +2094,12 @@ class Assistant:
         if mode=="names":
             names=targets
         elif mode=="all":
-            names=list(dict.fromkeys(row["blog"] for row in rows
-                      if isinstance(row.get("blog"),str)))
+            # Number history may contain earlier searches. Use only the active
+            # filtered selection or current verified result snapshot.
+            snapshot=self.dialog.get("result_snapshot")
+            scoped=active if isinstance(active,list) else snapshot if isinstance(snapshot,list) else rows
+            names=list(dict.fromkeys(row["blog"] for row in scoped
+                      if isinstance(row,dict) and isinstance(row.get("blog"),str)))
         elif mode=="numbers":
             indexed={row.get("result_index"):row.get("blog") for row in rows}
             if any(not indexed.get(n) for n in targets):
@@ -2081,37 +2107,49 @@ class Assistant:
             names=list(dict.fromkeys(indexed[n] for n in targets))
         else:
             names=[]
-        if not names or len(names)>50:
+        if not names or (mode!="all" and len(names)>50):
             return self._pack("guidance",
-                "一括フォローする対象を確定できません。巡回結果の番号（例：1〜10番を一括フォローして）または選択済みブログを指定してください。1回につき最大50ブログです。フォローしていません。",
+                "現在の取得結果にフォロー対象がありません。巡回・投稿取得を行うか、対象ブログを指定してください。フォローは実行していません。" if not names else
+                "番号・名前の個別指定は一度に50ブログまでです。取得済み結果をすべて対象にする場合は「全部フォローして」と指示してください。",
                 False,recovery=True,provider="conversation")
-        return self._prepare_bulk_follow(names)
+        return self._prepare_bulk_follow(names,all_results=(mode=="all"))
 
-    def _prepare_bulk_follow(self, names):
+    def _prepare_bulk_follow(self, names, all_results=False):
         # Exact owner-selected, locally observed targets only. No automatic
         # selection from a patrol and no provider calls before approval.
-        if not 1<=len(names)<=50 or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",name) for name in names):
+        if not names or (not all_results and len(names)>50) or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",name) for name in names):
             return self._pack("failed","一括フォロー対象が不正です。実行していません。",False,recovery=True)
         names=list(dict.fromkeys(names))
         adapter=self.bridge.adapters.get("engagement")
         preview=getattr(adapter,"preview",None)
         if not callable(preview):
             return self._pack("not_connected","フォロー機能が未接続です。実行していません。",False,recovery=True)
+        eligible=[]
+        excluded=[]
         try:
             for name in names:
-                candidate=preview("engagement.follow",name)
-                if not isinstance(candidate,dict) or candidate.get("blog")!=name:
-                    raise ValueError("engagement_target_missing")
+                try:
+                    candidate=preview("engagement.follow",name)
+                    if not isinstance(candidate,dict) or candidate.get("blog")!=name:
+                        raise ValueError("engagement_target_missing")
+                except ValueError:
+                    if not all_results:raise
+                    excluded.append(name)
+                else:
+                    eligible.append(name)
         except (ValueError,OSError,sqlite3.Error):
             return self._pack("failed","対象に保存されていない、除外済み、または確認できないブログがあります。フォローしていません。",False,recovery=True)
-        rows=self.dialog.get("last_rows",[])
-        self.dialog=blank_dialog()
-        self.dialog["last_rows"]=rows
+        if not eligible:
+            return self._pack("guidance","現在の取得結果に実行可能なフォロー対象がありません。フォローしていません。",False,recovery=True,provider="conversation")
+        names=eligible
+        context={k:self.dialog[k] for k in ("last_rows","result_snapshot","result_selection","result_source") if k in self.dialog}
+        self.dialog={**blank_dialog(),**context}
         self.pending.clear()
         request_id=uuid.uuid4().hex
-        self.pending[request_id]={"kind":"bulk_follow","names":names}
+        self.pending[request_id]={"kind":"bulk_follow","names":names,"all_results":all_results}
         return self._pack("confirmation_required",
-            "選択したブログ "+str(len(names))+"件を一括フォローします。\n"+"\n".join(names)+
+            "選択したブログ "+str(len(names))+"件のフォロー状態を確認し、未フォローの対象をフォローします。\n"+"\n".join(names)+
+            ("\n除外・確認不可 "+str(len(excluded))+"件は実行対象外です。" if excluded else "")+
             "\n確認後は順次実行し、既存の利用間隔・上限を守ります。結果未確認の操作は自動再送しません。画面を開いたままにしてください。",
             False,recovery=True,request_id=request_id,action="engagement.follow",provider="conversation")
 
