@@ -229,9 +229,10 @@ def perform(adapter, action, payload, discovery_store=None):
             from tumblrkit.official_posts import TYPES
             if not isinstance(data.get("type"),str) or data["type"] not in TYPES:raise ValueError("tumblr_api_response_unverified")
             kinds=[data["type"]]
+        from tumblrkit.official_details import post_rows
         view=_view(spec.name,["label","value"],[_metric("ブログ",target),_metric("投稿ID",post_id),
             _metric("種類",",".join(kinds)),_metric("リブログ許可",data.get("interactability_reblog")),
-            _metric("予約時刻",data.get("scheduled_publish_time"))])
+            _metric("予約時刻",data.get("scheduled_publish_time"))]+post_rows(data,params["post_format"]))
     elif action=="tumblr_api.community_timeline":
         # Beta endpoint documents a standard timeline, not a stable expanded schema.
         # Accept the recognized envelope only; never follow provider-supplied links.
@@ -274,14 +275,18 @@ def perform(adapter, action, payload, discovery_store=None):
         view=_view(spec.name,["name","title","value","uuid"],[{"name":_field(x["name"]),"title":_field(x.get("title")),
             "value":str(x["member_count"]) if type(x.get("member_count")) is int else "未確認",
             "uuid":x["uuid"] if isinstance(x.get("uuid"),str) and re.fullmatch(r"t:[A-Za-z0-9_-]{1,100}",x["uuid"]) else ""} for x in values])
-        if action=="tumblr_api.community_info" and args.get("community_context")=="edit":
+        if action=="tumblr_api.community_info":
+            from tumblrkit.official_details import community_rows
             item=values[0]
-            settings=item.get("settings")
-            if not isinstance(settings,dict):raise ValueError("tumblr_api_response_unverified")
-            rows=[_metric("名称",item["name"]),_metric("タイトル",item.get("title")),_metric("UUID",item.get("uuid"))]
-            for label,key in (("説明","description"),("公開範囲","visibility"),("参加方式","join_type"),("ハンドル変更可否","handle_can_change"),("招待リンク有効","invite_links_enabled")):
-                rows.append(_metric(label,(settings if key=="invite_links_enabled" else item).get(key)))
-            view=_view(spec.name,["label","value"],rows)
+            edit=args.get("community_context")=="edit"
+            if edit and not isinstance(item.get("settings"),dict):raise ValueError("tumblr_api_response_unverified")
+            details=community_rows(item,edit)
+            if edit:
+                rows=[_metric("名称",item["name"]),_metric("タイトル",item.get("title")),_metric("UUID",item.get("uuid"))]+details
+                view=_view(spec.name,["label","value"],rows)
+            else:
+                rows=view["rows"]+[{"name":row["label"],"value":row["value"]} for row in details]
+                view=_view(spec.name,["name","title","value","uuid"],rows)
     else:
         values=data.get(spec.response_key) if isinstance(data,dict) else None
         if not isinstance(values,list) or any(not isinstance(x,dict) for x in values):

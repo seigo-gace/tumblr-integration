@@ -407,3 +407,36 @@ class ExplicitRelationshipAndTagTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"oauth_owner_not_verified"):
             perform(a,"tumblr_api.community_invite_status",{"target":"sample","member_blog":"stranger"})
         self.assertEqual(t.calls[-1],"/v2/user/info")
+
+
+class FullDetailProjectionTests(unittest.TestCase):
+    def test_post_content_and_safe_community_details(self):
+        class Details(Transport):
+            def get(self,path,bearer):
+                if path=="/v2/user/info":return super().get(path,bearer)
+                self.calls.append(path)
+                if path.startswith("/v2/blog/source.tumblr.com/posts/123"):
+                    data={"id":"123","blog_name":"source","state":"draft","tags":["first","second"],
+                          "reblog_key":"DO_NOT_EXPOSE","anonymous_email":"private@example.com",
+                          "content":[{"type":"text","text":"a"*650},{"type":"image","alt_text":"alt",
+                                      "media":[{"type":"image/png","url":"https://example.org/a.png?token=private-token","width":10,"height":20}]}]}
+                else:
+                    data={"name":"sample","title":"title","uuid":"t:abc","about":"b"*700,
+                          "guidelines":["one","two"],"can_edit":True,"member_count":12,
+                          "settings":{"invite_links_enabled":True},"invite_link":"https://www.tumblr.com/join/private-invite",
+                          "handle_next_change_ts":1800000000}
+                return {"meta":{"status":200},"response":data}
+        t=Details();a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        post=perform(a,"tumblr_api.post",{"target":"source:123"})["view"]
+        parts=[r["value"] for r in post["rows"] if r["label"].startswith("ブロック 1 本文")]
+        self.assertEqual("".join(parts),"a"*650)
+        self.assertIn("alt",str(post))
+        for secret in ("DO_NOT_EXPOSE","private@example.com","private-token"):
+            self.assertNotIn(secret,str(post))
+        community=perform(a,"tumblr_api.community_info",{"target":"sample"})["view"]
+        self.assertEqual(community["rows"][0]["uuid"],"t:abc")
+        self.assertEqual("".join(r["value"] for r in community["rows"] if r["name"].startswith("概要")),"b"*700)
+        self.assertIn("two",str(community))
+        edit=perform(a,"tumblr_api.community_info",{"target":"sample","community_context":"edit"})["view"]
+        self.assertIn("1800000000",str(edit))
+        self.assertNotIn("private-invite",str(edit))
