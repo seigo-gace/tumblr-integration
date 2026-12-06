@@ -176,7 +176,7 @@ class EngagementTests(unittest.TestCase):
         done=chat.turn(confirm=True,request_id=preview["request_id"])
         self.assertEqual(done["state"],"completed")
         self.assertTrue(done["executed"])
-        self.assertEqual(done["view"]["title"],"いいね確認結果")
+        self.assertEqual(done["view"]["title"],"スキ確認結果")
         self.assertEqual(len(self.writer.calls),1)
         self.assertEqual(self.writer.calls[0][0],"/v2/user/like")
         self.assertEqual(self.writer.calls[0][1],

@@ -38,7 +38,7 @@ def post_rows(data,fmt):
     rows=[]
     add_fields(rows,data,(("公開状態","state"),("投稿日時","date"),("Unix時刻","timestamp"),
                           ("タイトル","title"),("概要","summary"),("親投稿ID","parent_post_id"),
-                          ("投稿者UUID","tumblelog_uuid"),("ノート数","note_count"),("いいね済み","liked"),
+                          ("投稿者UUID","tumblelog_uuid"),("ノート数","note_count"),("スキ済み","liked"),
                           ("ミュート","muted"),("ミュート終了時刻","mute_end_timestamp")))
     add_strings(rows,"タグ",data.get("tags"))
     for label,key in (("投稿URL","post_url"),("出典URL","source_url")):

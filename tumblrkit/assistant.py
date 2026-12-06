@@ -46,7 +46,7 @@ INDEX = (
     ("telegram.check_membership", ("参加確認", "メンバー確認")),
     ("telegram.publish_announcement", ("告知",)),
     ("analytics.get_summary", ("分析", "集計")),
-    ("engagement.like", ("いいね", "Like")),
+    ("engagement.like", ("スキ", "好き", "すき", "いいね", "Like")),
     ("engagement.reblog", ("リブログ", "Reblog")),
     ("engagement.follow", ("フォローして", "Follow")),
 )
@@ -975,7 +975,7 @@ class Assistant:
             # single/bulk-follow parsers can treat the entire sentence as a target.
             patrol=registered_patrol(uttered)
             if (patrol and patrol["follow"] and re.search(r"全部|全件|すべて|全て|一括",instruction)
-                    and not re.search(r"(?:フォロ[ー]?)(?:は|を)?(?:しない|するな|せず|不要|解除)|候補|リブログ|いいね|相談|方法|できるか",instruction)
+                    and not re.search(r"(?:フォロ[ー]?)(?:は|を)?(?:しない|するな|せず|不要|解除)|候補|リブログ|スキ|好き|すき|いいね|相談|方法|できるか",instruction)
                     and not self.dialog.get("registered_active") and not self.dialog.get("bulk_follow_queue")
                     and not self.dialog.get("current") and not self.dialog.get("queue") and not self.dialog.get("paused")):
                 return self._start_registered_patrol(True,goals,all_follow=True)
@@ -1843,7 +1843,7 @@ class Assistant:
         # can grant permission to perform an external mutation.
         if not isinstance(text,str) or re.search(r"しない|するな|不要|やめ|しなく|なしで|方法|手順",text):
             return None
-        actions=[name for pattern,name in ((r"フォロ(?:ー)?(?:候補|(?:を)?(?:して|しろ|する|したい))","follow"),(r"リブログ(?:候補|(?:を)?(?:して|しろ|する|したい))","reblog"),(r"いいね(?:候補|(?:を)?(?:して|しろ|する|したい))","like")) if re.search(pattern,text)]
+        actions=[name for pattern,name in ((r"フォロ(?:ー)?(?:候補|(?:を)?(?:して|しろ|する|したい))","follow"),(r"リブログ(?:候補|(?:を)?(?:して|しろ|する|したい))","reblog"),(r"(?:スキ|好き|すき|いいね)(?:候補|(?:を)?(?:して|しろ|する|したい))","like")) if re.search(pattern,text)]
         kind="video" if "動画" in text else "image" if "画像" in text else None
         if not actions and not kind:return None
         steps=[]
@@ -2029,7 +2029,7 @@ class Assistant:
                 request_id=uuid.uuid4().hex
                 self.pending[request_id]={"kind":"explicit_engagement","action":action,"target":candidate}
                 self.dialog["paused"]=True
-                label="いいね" if kind=="engagement.01" else "リブログ"
+                label="スキ" if kind=="engagement.01" else "リブログ"
                 blog,post_id=candidate.split(":")
                 return self._pack("confirmation_required",label+"の対象： "+candidate+"\nhttps://"+blog+".tumblr.com/post/"+post_id+"\n承認後、公式APIで公開状態と対象を確認してから実行します。まだ送信していません。",False,request_id=request_id,action=action,provider="conversation")
         if kind in OPERATION_FIELDS:
@@ -2647,7 +2647,7 @@ class Assistant:
                         text += "\n掲載予定CM：なし"
 
             if engagement_preview is not None:
-                operation={"engagement.like":"いいね",
+                operation={"engagement.like":"スキ",
                            "engagement.reblog":"リブログ",
                            "engagement.follow":"フォロー"}[action]
                 text=("Tumblr本人確認："+operation+"を1件だけ行います。\n"
@@ -2880,7 +2880,7 @@ class Assistant:
             "tumblr.edit_post": ("編集結果", ("title", "status", "date", "url")),
             "tumblr.delete_post": ("削除結果", ("title", "status", "date", "url")),
             "tumblr.reconcile_post": ("投稿変更の照合結果", ("title", "status", "date", "url")),
-            "engagement.like": ("いいね確認結果", ("name", "status", "date", "url")),
+            "engagement.like": ("スキ確認結果", ("name", "status", "date", "url")),
             "engagement.reblog": ("リブログ確認結果", ("name", "status", "date", "url")),
             "engagement.follow": ("フォロー確認結果", ("name", "status", "date", "url")),
             "telegram.publish_announcement": ("告知結果", ("title", "status", "date", "url")),
