@@ -973,7 +973,8 @@ class Assistant:
                         fields[key]=value
                     self.dialog=blank_dialog()
                     self.dialog.update(current=source,fields=fields,ai_provider=provider_name,
-                                       fresh_result_source=source,fresh_result_steps=plan["result_steps"])
+                                       fresh_result_source=source,fresh_result_steps=plan["result_steps"],
+                                       last_rows=[],result_snapshot=[],result_selection=[])
                     return self._drain(goals)
             except ValueError:
                 return self._pack("invalid_response","結果の取得・絞り込み計画が不正です。実行していません。",False,recovery=True,provider=provider_name)
@@ -1149,8 +1150,8 @@ class Assistant:
                "必要な事実が不足する場合はquestionを返し、本文を作らない。公開や他の操作を提案しない。"
                if compose else "")
             + ("。今回は説明のみ。actionは空、operationsは省略し、実行指示を返さない。" if consultation else "")
-            + ("。取得済み巡回結果が存在する。利用者が候補表示・絞り込みを求める場合のみactionを空にし、result_stepsを返せる。最大8段。opはtype（value: text/image/photo/video/audio/quote/link/chat/answer）、limit（value: 1から100の整数）、distinct_blogs（追加キーなし）、最後にcandidates（actions: follow/reblog/like/viewの配列）。外部書込はせず、利用者が対象を選ぶための候補表示だけを行う。" if self.dialog.get("result_snapshot") and not compose and not consultation else "")
-            + ("。新しい検索・取得後に候補を絞る場合に限り、operationsには次の取得操作IDから1件だけを指定し、result_stepsには絞り込みと最後のcandidatesを指定できる。取得操作ID："+",".join(sorted(self.RESULT_SOURCES))+"。既存結果だけの場合はoperationsを含めない。候補の表示と実際の書込は区別し、対象IDを推測しない。" if not compose and not consultation else "")
+            + ("。候補表示・絞り込み計画のresult_stepsは最大8段の配列。各要素はtype（opとvalue: text/image/photo/video/audio/quote/link/chat/answer）、limit（opとvalue: 1から100の整数）、distinct_blogs（opのみ）、最後にcandidates（opとactions: follow/reblog/like/viewの配列）。action,target,questionは空文字、fieldsは空オブジェクト。新しい取得と絞り込みを同時に要求された場合に限りoperationsを併記し、取得操作ID："+",".join(sorted(self.RESULT_SOURCES))+"から1件だけ指定する。dependent_operationsは混在不可。正確なJSON例: "+json.dumps({"action":"","target":"","question":"","reply":"","fields":{},"operations":[{"action":"discovery.05","fields":{"target":"art"}}],"result_steps":[{"op":"type","value":"video"},{"op":"limit","value":1},{"op":"candidates","actions":["follow","reblog"]}]},ensure_ascii=False,separators=(",",":"))+"。例の対象・条件は実際の依頼に合わせる。取得済み結果だけを使う場合はoperationsを含めない。候補の表示と実際の書込は区別し、対象IDを推測しない。" if not compose and not consultation else "")
+            + ("。現在の会話には取得済み結果がある。" if self.dialog.get("result_snapshot") and not compose and not consultation else "")
             + question_prefix + "。利用者の文: " + cleaned
         )
         return self._complete_once(providers, prompt)
@@ -1478,6 +1479,7 @@ class Assistant:
                 self.dialog["fresh_result_composed"]=True
             else:
                 response.update(state="failed",recovery=True)
+                self.dialog.update(last_rows=[],result_snapshot=[],result_selection=[],fresh_result_composed=True)
                 response["text"]+="\n新しい取得結果を照合できません。以前の結果を代用せず、候補操作は行っていません。"
         if self.dialog.get("ai_provider"):
             response["provider"]=self.dialog["ai_provider"]
