@@ -340,7 +340,7 @@ def perform(adapter, action, payload, discovery_store=None):
         has_next=bool(isinstance(links,dict) and links.get("next"))
         partial=has_next
         page_limit=params.get("limit",20)
-        if offset is not None and len(values)==page_limit:
+        if offset is not None and values and (len(values)==page_limit or has_next):
             following=offset+len(values)
             partial=True
             if following<=10**15 and (action not in LIKES or following<=1000):
