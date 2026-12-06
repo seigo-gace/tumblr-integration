@@ -1,6 +1,6 @@
 import unittest
 
-from tumblrkit.official_operations import OPERATIONS, perform
+from tumblrkit.official_operations import READ_OPERATIONS as OPERATIONS, perform
 from tumblrkit.tumblr_read import TumblrReadAdapter
 from tumblrkit.assistant import Assistant, ScriptedProvider
 from tumblrkit.bridge import Bridge
