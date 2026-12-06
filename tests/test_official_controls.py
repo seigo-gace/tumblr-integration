@@ -32,7 +32,7 @@ class FilterFixture:
         self.calls.append(("change",key,value,add))
         if self.uncertain:raise ValueError("filter_write_uncertain")
         if self.mismatch:return
-        if add:self.values[key].append(value)
+        if add:self.values[key].extend(value if isinstance(value,list) else [value])
         else:self.values[key].remove(value)
 
 
@@ -164,3 +164,60 @@ class OfficialControlTests(unittest.TestCase):
         self.assertTrue(calls[1].full_url.endswith("/filtered_tags/a%2Fb%20c"))
         self.assertEqual(json.loads(calls[2].data),{"filtered_content":["a/b c"]})
         self.assertTrue(calls[3].full_url.endswith("/filtered_content?filtered_content=a%2Fb+c"))
+
+
+class BatchFilterTests(unittest.TestCase):
+    def test_existing_actions_accept_one_confirmed_array_without_ai_recall(self):
+        for action,key in (("tumblr_api.filter_tag_add","filtered_tags"),("tumblr_api.filter_content_add","filtered_content")):
+            t=FilterFixture()
+            provider=ScriptedProvider("openrouter",{"action":action,"fields":{"filter_values":'["alpha","beta"]'}},paid=False)
+            with app(adapters={"tumblr":adapter(t)},providers=[provider]) as (server,root,oauth):
+                proposal=request(server,message="この二項目を見えなくしたい")
+                self.assertEqual(proposal["state"],"confirmation_required",proposal)
+                self.assertEqual(t.calls,[])
+                result=request(server,confirm=True,request_id=proposal["request_id"])
+                self.assertEqual(result["state"],"completed",result)
+                self.assertEqual(t.calls,[("reserve",3),("GET","/v2/user/info"),("change",key,["alpha","beta"],True),("GET","/v2/user/"+key)])
+                self.assertEqual(t.values[key],["alpha","beta"])
+                self.assertEqual(result["view"]["total"],2)
+                self.assertEqual(len(provider.prompts),1)
+
+    def test_overlap_with_uncertain_batch_never_resends(self):
+        t=FilterFixture()
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            t.uncertain=True
+            fields={"filter_values":'["alpha","beta"]'}
+            with self.assertRaisesRegex(ValueError,"effect_unknown"):
+                perform(adapter(t),"tumblr_api.filter_tag_add",fields,drafts)
+            t.uncertain=False
+            t.values["filtered_tags"].append("alpha")
+            with self.assertRaisesRegex(ValueError,"reconcile_required"):
+                perform(adapter(t),"tumblr_api.filter_tag_add",fields,drafts)
+            with self.assertRaisesRegex(ValueError,"reconcile_required"):
+                perform(adapter(t),"tumblr_api.filter_tag_add",{"target":"beta"},drafts)
+            t.values["filtered_tags"].append("beta")
+            r=perform(adapter(t),"tumblr_api.filter_tag_add",fields,DraftStore(drafts.path))
+            self.assertTrue(r["verified"])
+            self.assertEqual(len([x for x in t.calls if x[0]=="change"]),1)
+
+    def test_invalid_arrays_and_conflicting_forms_fail_before_io(self):
+        t=FilterFixture()
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            for fields in ({"filter_values":"[]"},{"filter_values":'["a","A"]'},{"filter_values":'[1]'},{"target":"a","filter_values":'["b"]'}):
+                with self.assertRaises(ValueError):
+                    perform(adapter(t),"tumblr_api.filter_tag_add",fields,drafts)
+            with self.assertRaises(ValueError):
+                perform(adapter(t),"tumblr_api.filter_tag_remove",{"filter_values":'["a","b"]'},drafts)
+            self.assertEqual(t.calls,[])
+
+    def test_official_post_body_contains_flat_array(self):
+        import json
+        from unittest.mock import Mock
+        writer=FilterWriter()
+        writer.send=Mock()
+        writer.change("filtered_tags",["alpha","beta"],True,"fixture",None)
+        path,method,body,status,_,_=writer.send.call_args.args
+        self.assertEqual((path,method,status),("/v2/user/filtered_tags","POST",(201,)))
+        self.assertEqual(json.loads(body),{"filtered_tags":["alpha","beta"]})

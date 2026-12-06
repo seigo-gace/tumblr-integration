@@ -78,6 +78,7 @@ QUESTIONS = {
     "expected_text": "現在の本文を書いてください。",
     "draft_id": "下書きIDを書いてください。",
     "target": "対象を書いてください。",
+    "filter_values": "追加するフィルターをJSON文字列配列で指定してください。",
     "size": "画像サイズを指定してください（16、24、30、40、48、64、96、128、512）。",
     "timeline_type": "一覧種類を指定してください（recent、polls、discover）。",
     "community_context": "編集用詳細情報を取得する場合はeditを指定してください。",
@@ -156,6 +157,7 @@ LABELS = (
     ("移動先投稿ID", "insert_after"), ("ミュート秒数", "mute_seconds"),
     ("コミュニティ投稿ID", "community_post_id"), ("リアクション形式", "reaction_kind"), ("リアクション", "reaction"),
     ("コミュニティ設定名", "community_setting"), ("コミュニティ設定値", "community_value"),
+    ("追加フィルター一覧", "filter_values"),
     ("メンバーブログ", "member_blog"), ("メンバー役割", "member_role"), ("除外理由", "removal_reason"), ("除外補足", "removal_note"),
     ("永久参加禁止", "ban_user"), ("招待メッセージ", "invite_message"), ("今後の招待拒否", "do_not_invite"),
     ("取得対象投稿ID", "post_id"), ("投稿種類", "post_type"), ("取得タグ", "post_tags"), ("取得件数", "limit"),
@@ -262,7 +264,7 @@ def _wanted(action):
 def _required(action,fields=None):
     fields=fields or {}
     if action in CONTROLS:
-        return required_fields(action)
+        return required_fields(action,fields)
     if action in OFFICIAL_OPERATIONS:
         return tuple(k for k in ALL_FIELDS[action] if k not in OFFICIAL_OPERATIONS[action].optional)
     multi=action in ("campaign.01","campaign.03") and fields.get("entry_mode") in ("channels","Tumblr・Telegramの条件別")
