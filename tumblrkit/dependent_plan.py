@@ -107,7 +107,7 @@ def mark(dialog,response,wait=None):
         return
     if response.get("state")=="completed":
         record["state"]="SUCCEEDED"
-        context=response.get("next_context")
+        context=response.get("verified_outputs")
         if isinstance(context,dict):
             record["outputs"]={key:val for key,val in context.items()
                 if key in OUTPUTS.get(record["action"],()) and isinstance(val,str)
@@ -128,5 +128,5 @@ def report(dialog,response):
         response["plan_partial"]=True
         if response.get("state")=="completed" and not dialog.get("queue") and not dialog.get("current"):
             response["state"]="failed"
-            response["text"]+="\\n依存関係を満たせない操作があり、全計画は完了していません。"
+            response["text"]+="\n依存関係を満たせない操作があり、全計画は完了していません。"
     return response
