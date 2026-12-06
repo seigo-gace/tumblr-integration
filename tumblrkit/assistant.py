@@ -19,13 +19,14 @@ from urllib.request import Request, urlopen
 
 from tumblrkit.bridge import ALLOWED, CONFIRM, Bridge, ActionRequest, ActionResult
 from tumblrkit.conversation import (
-    BRIDGE_TARGET_FIELD, FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
+    BRIDGE_TARGET_FIELD, ALL_FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
     everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting, consultation_request,
     registered_patrol, step, tag_registration_request, unlisted_management_request,
     single_owner_request, explicit_blog_target, bulk_follow_request,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
 from tumblrkit.result_operations import compose as compose_results, validate_steps
+from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS
 
 MODULES = (
     "account", "discovery", "library", "media", "engagement",
@@ -630,6 +631,8 @@ class Assistant:
                 or any(not isinstance(goal,str) or goal not in GOALS for goal in goals)
                 or len(set(goals))!=len(goals)):
             return self._pack("invalid_goals", "目的の選択が不正です。実行していません。", False, recovery=True)
+        if catalog_action in OFFICIAL_OPERATIONS:
+            return self._execute_owner(catalog_action, catalog_payload if isinstance(catalog_payload,dict) else {})
         if catalog_action in CATALOG_FIELDS:
             payload = catalog_payload if isinstance(catalog_payload, dict) else {}
             return self._catalog(catalog_action, payload, "owner_selected", owner_selected=True)
