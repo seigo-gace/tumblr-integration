@@ -527,7 +527,7 @@ class Assistant:
             if (re.fullmatch(r"(?:はい|実行して|実行|承認|確認しました|お願いします)[。！!]*",message)
                     or (isinstance(item,tuple) and item[0]=="engagement.follow" and direct==("follow",""))):
                 args["confirm"]=True
-            elif (isinstance(item,dict) and item.get("kind")=="bulk_follow") or not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
+            elif record["dialog"].get("dependent_plan") or (isinstance(item,dict) and item.get("kind")=="bulk_follow") or not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
                 return self._pack("confirmation_required", "表示した対象を実行する場合は「実行して」と返信するか、別の対象を指定してください。",
                                   False, recovery=True, request_id=request_id)
         # Serialize the existing stateful engine and restore direct-call state.
@@ -668,6 +668,8 @@ class Assistant:
             return self._drain(goals)
         if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")) and (selected_action is not None or catalog_action is not None):
             return self._pack("guidance","進行中の計画を保持しました。別の作業として開始してください。",False,recovery=True)
+        if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
+            return self._conversation(redact((message or "").strip()),goals)
         if catalog_action in OFFICIAL_OPERATIONS:
             return self._execute_owner(catalog_action, catalog_payload if isinstance(catalog_payload,dict) else {})
         if catalog_action in CATALOG_FIELDS:
@@ -1282,6 +1284,8 @@ class Assistant:
             response = self._pack("guidance", "\n".join(texts + [
                 "残りの操作があります。「続ける」で再開できます。"]), False,
                 recovery=True, provider="conversation")
+        if response is None and self.dialog.get("dependent_plan"):
+            response = self._pack("failed","依存関係を満たす残りの操作はありません。",False,recovery=True,provider="conversation")
         if response is None:
             response = self._pack("guidance", "やりたい操作名を書いてください。実行はまだしていません。",
                                   False, recovery=True, provider="conversation")
@@ -1416,6 +1420,8 @@ class Assistant:
                 context[key] = value
         if context:
             response["next_context"] = context
+        if action in dependent_plan.OUTPUTS:
+            response["verified_outputs"]={k:result[k] for k in dependent_plan.OUTPUTS[action] if k in result and context.get(k)==result[k]}
         if action == "discovery.01":
             response["view"] = self._result_view("tumblr.discover", result)
         if action=="discovery.06" and isinstance(result.get("tags"),list):
