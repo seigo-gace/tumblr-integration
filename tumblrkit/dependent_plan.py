@@ -124,7 +124,9 @@ def report(dialog,response):
     rows=[{"id":key,"action":val["action"],"state":val["state"],
            **({"reason":val["reason"]} if "reason" in val else {})} for key,val in plan.items()]
     response["execution_steps"]=rows
-    if any(row["state"] in ("FAILED","SKIPPED") for row in rows):
+    if dialog.get("plan_resume"):
+        response["resume_plan"]=dialog["plan_resume"]
+    if any(row["state"] in ("FAILED","SKIPPED","UNKNOWN") for row in rows):
         response["plan_partial"]=True
         if response.get("state")=="completed" and not dialog.get("queue") and not dialog.get("current"):
             response["state"]="failed"

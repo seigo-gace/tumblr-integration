@@ -1700,7 +1700,28 @@
     });
     card.appendChild(button);messages.appendChild(card);
   }
+  const planResumeKey="tgtumbler-plan-checkpoint-v1";
+  function rememberPlan(turn){
+    try{
+      if(turn.state==="aborted"&&turn.resume_plan)sessionStorage.removeItem(planResumeKey);
+      else if(typeof turn.resume_plan==="string"&&/^[0-9a-f]{32}$/.test(turn.resume_plan))sessionStorage.setItem(planResumeKey,turn.resume_plan);
+    }catch(error){/* Optional opaque reference only. */}
+  }
+  function offerPlanRestore(){
+    let token;
+    try{token=sessionStorage.getItem(planResumeKey);}catch(error){return;}
+    if(!/^[0-9a-f]{32}$/.test(token||""))return;
+    const card=document.createElement("div");card.className="assistant-card";
+    const button=document.createElement("button");button.type="button";button.textContent="前回の実行計画を復元";
+    button.addEventListener("click",async()=>{
+      if(assistantBusy||pending){display("進行中の会話を終了してから計画を復元してください。","system");return;}
+      button.disabled=true;
+      try{await post({resume_plan:token});}finally{card.remove();}
+    });
+    card.appendChild(button);messages.appendChild(card);
+  }
   function apply(turn){
+    rememberPlan(turn);
     rememberSnapshot(turn);
     const previousScroll=messages.scrollTop;
     const atBottom=messages.scrollHeight-(messages.clientHeight||0)-previousScroll<=100;
@@ -1767,7 +1788,7 @@
       display("先の操作を継続中です。回答・確認または中断を行ってから、新しい操作を開始してください。今回の操作は送信していません。","system");
       return;
     }
-    if(!payload.resume_snapshot&&(contextual||independentSelected||(!pending&&!payload.request_id&&!payload.draft&&!payload.abort&&!payload.confirm))){
+    if(!payload.resume_snapshot&&!payload.resume_plan&&(contextual||independentSelected||(!pending&&!payload.request_id&&!payload.draft&&!payload.abort&&!payload.confirm))){
       payload={...payload};
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
       else if(conversationContext)payload.request_id=conversationContext;
@@ -2655,4 +2676,5 @@
   // A single owner workspace, with independent data loading.
   refreshAdmin();
   offerSnapshotRestore();
+  offerPlanRestore();
 })();

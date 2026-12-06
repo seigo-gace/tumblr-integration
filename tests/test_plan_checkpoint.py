@@ -1,0 +1,74 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from tumblrkit.assistant import Assistant,ScriptedProvider
+from tumblrkit.conversation import blank_dialog
+from tumblrkit.dependent_plan import initialize,advance,mark
+from tumblrkit.drafts import DraftStore
+from tumblrkit.plan_checkpoint import PlanCheckpoint,TTL
+from tests.test_dependent_plan import plan_step
+from tests.assistant_acceptance_support import app,request
+
+
+class PlanCheckpointTests(unittest.TestCase):
+    def test_inflight_unknown_and_cas_after_restart(self):
+        with tempfile.TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"owner.sqlite3")
+            clock=[1000]
+            store=PlanCheckpoint(drafts,"owner",clock=lambda:clock[0])
+            dialog=blank_dialog()
+            initialize(dialog,[plan_step("first","publisher.01",{"text":"draft"}),
+                plan_step("preview","publisher.06",{"draft_id":{"from":"first","key":"draft_id"}},["first"]),
+                plan_step("capacity","media.07")])
+            advance(dialog)
+            mark(dialog,{},wait="RUNNING")
+            token=store.save(dialog)
+            restored=PlanCheckpoint(drafts,"owner",clock=lambda:clock[0]).restore(token)
+            self.assertEqual(restored["dependent_plan"]["first"]["state"],"UNKNOWN")
+            self.assertIsNone(restored["current"])
+            with self.assertRaisesRegex(ValueError,"stale_plan_checkpoint"):
+                store.save(dialog)
+            advance(restored)
+            self.assertEqual(restored["dependent_plan"]["preview"]["state"],"SKIPPED")
+            self.assertEqual(restored["current"],"media.07")
+            with self.assertRaises(ValueError):
+                PlanCheckpoint(drafts,"other",clock=lambda:clock[0]).restore(token)
+            clock[0]+=TTL+1
+            with self.assertRaises(ValueError):store.restore(token)
+
+    def test_http_restart_recovery_requires_new_input_and_preserves_result(self):
+        model=ScriptedProvider("openrouter",{"dependent_operations":[
+            plan_step("draft","publisher.01",{"text":"復元試験"}),
+            plan_step("preview","publisher.06",{},["draft"])]},paid=False)
+        with app(providers=[model]) as (server,root,oauth):
+            first=request(server,message="文章を準備して次の内容を確認したい")
+            self.assertEqual(first["state"],"input_required",first)
+            token=first["resume_plan"]
+            drafts=server.httpd.draft_store.list()
+            self.assertEqual(len(drafts),1)
+            restored=request(server,resume_plan=token)
+            self.assertEqual(restored["state"],"input_required",restored)
+            self.assertFalse(restored["executed"])
+            self.assertEqual([x["state"] for x in restored["execution_steps"]],["SUCCEEDED","NEEDS_INPUT"])
+            # An older tab must not execute anything.
+            stale=request(server,message="下書きID: "+drafts[0]["id"],request_id=first["request_id"])
+            self.assertEqual(stale["state"],"failed",stale)
+            result=request(server,message="下書きID: "+drafts[0]["id"],request_id=restored["request_id"])
+            self.assertEqual(result["state"],"completed",result)
+            self.assertEqual(len(server.httpd.draft_store.list()),1)
+
+    def test_recovered_approval_is_not_reused(self):
+        with tempfile.TemporaryDirectory() as root:
+            store=PlanCheckpoint(DraftStore(Path(root)/"owner.sqlite3"),"owner")
+            d=blank_dialog()
+            initialize(d,[plan_step("draw","campaign.07",{"campaign_id":"a"*32})])
+            advance(d)
+            mark(d,{},wait="NEEDS_USER_ACTION")
+            token=store.save(d)
+            engine=Assistant(providers=[])
+            engine.plan_checkpoint=store
+            result=engine.restore_plan("session",token)
+            self.assertEqual(result["state"],"input_required",result)
+            self.assertEqual(result["execution_steps"][0]["state"],"READY")
+            self.assertEqual(engine.turn(confirm=True,request_id=result["request_id"],session_id="session")["state"],"failed")

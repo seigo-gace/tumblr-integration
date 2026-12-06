@@ -27,6 +27,7 @@ from tumblrkit.conversation import (
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
 from tumblrkit.result_operations import compose as compose_results, validate_steps
 from tumblrkit import dependent_plan
+from tumblrkit.plan_checkpoint import CheckpointError
 from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS
 
 MODULES = (
@@ -446,6 +447,7 @@ class Assistant:
         self.draft_store = draft_store
         self.catalog_perform = catalog_perform
         self.snapshot_store = None
+        self.plan_checkpoint = None
 
     def _available(self):
         if self.providers is not None:
@@ -472,6 +474,31 @@ class Assistant:
                 return self._pack("failed", "会話を識別できません。実行していません。",
                                   False, recovery=True)
             return self._scoped_turn(session_id, args)
+
+    def _save_plan(self):
+        if self.plan_checkpoint and self.dialog.get("dependent_plan"):
+            try:
+                self.plan_checkpoint.save(self.dialog)
+            except (ValueError,OSError,sqlite3.Error) as exc:
+                raise CheckpointError("plan_checkpoint_unavailable") from exc
+
+    def restore_plan(self,session_id,token):
+        with self._turn_lock:
+            try:
+                if not self.plan_checkpoint:raise ValueError("plan_checkpoint_unavailable")
+                dialog=self.plan_checkpoint.restore(token)
+            except (ValueError,OSError,sqlite3.Error):
+                return self._pack("failed","保存済み計画を復元できません。操作は実行していません。",False)
+            active=bool(dialog.get("current") or dialog.get("queue"))
+            response=self._pack("input_required" if active else "completed",
+                "保存済み計画の状態を復元しました。実行済み・結果不明の操作は再送しません。承認は復元していません。"+(" 続行するには「続ける」と指示してください。" if active else ""),
+                False,recovery=active)
+            if active:
+                ident=uuid.uuid4().hex
+                response["request_id"]=ident
+                self._scoped_turns[(session_id,ident)]={"kind":"input","dialog":dialog,"pending":{},
+                    "goals":[],"expires":time.monotonic()+12*60*60}
+            return dependent_plan.report(dialog,response)
 
     def restore_snapshot(self, session_id, token):
         """Restore read context only; never restore pending execution or approval."""
@@ -506,6 +533,21 @@ class Assistant:
             return self._pack("failed", "この会話の操作を確認できません。実行していません。",
                               False, recovery=True)
         if args["abort"]:
+            if record and record["dialog"].get("dependent_plan"):
+                dialog=record["dialog"]
+                for item in dialog["dependent_plan"].values():
+                    if item["state"] in ("PLANNED","READY","NEEDS_INPUT","NEEDS_USER_ACTION"):
+                        item["state"]="CANCELLED"
+                dialog["queue"]=[]
+                dialog["current"]=None
+                dialog["fields"]={}
+                dialog.pop("active_step_id",None)
+                try:
+                    if self.plan_checkpoint:self.plan_checkpoint.save(dialog)
+                except (ValueError,OSError,sqlite3.Error):
+                    return self._pack("failed","保存済み計画の状態が変化したため中断できません。",False)
+                self._scoped_turns.pop(key,None)
+                return dependent_plan.report(dialog,self._pack("aborted","未実行の計画を中断しました。実行済み操作は取り消していません。",False))
             if record is not None:
                 self._scoped_turns.pop(key, None)
             response=self._pack("aborted", "中断しました。未実行の操作を終了しました。", False)
@@ -540,6 +582,7 @@ class Assistant:
         if record is not None:
             self._scoped_turns.pop(key, None)
         try:
+            self._save_plan()
             previous_rows=list(self.dialog.get("last_rows",[]))
             previous_snapshot=list(self.dialog.get("result_snapshot",[]))
             suspended=None
@@ -590,6 +633,7 @@ class Assistant:
             if response.get("state") == "completed" and self.dialog.get("result_steps") and (remembered or self.dialog.get("result_snapshot") and self.dialog.get("registered_active") is False):
                 steps=self.dialog.pop("result_steps")
                 response=self._append_result_candidates(response, steps)
+            self._save_plan()
             response=dependent_plan.report(self.dialog,response)
             confirmation = response.get("state") == "confirmation_required"
             waiting = (not confirmation and response.get("state") == "guidance"
@@ -628,6 +672,10 @@ class Assistant:
                     except (ValueError,OSError,sqlite3.Error):
                         response["resume_unavailable"]=True
             return response
+        except CheckpointError:
+            response=self._pack("failed","計画の保存状態を確認できないため停止しました。実行済みまたは結果不明の操作を再送しないでください。",False,recovery=True)
+            if self.dialog.get("plan_resume"):response["resume_plan"]=self.dialog["plan_resume"]
+            return response
         finally:
             self.dialog, self.pending = previous_dialog, previous_pending
 
@@ -653,6 +701,8 @@ class Assistant:
             result["draft_id"]=stored["id"]
             return result
         if confirm:
+            dependent_plan.mark(self.dialog,{},wait="RUNNING")
+            self._save_plan()
             response = self._confirm(request_id)
             return self._after_dialog(response, goals if isinstance(goals, list) else [])
         if goals is None:
@@ -1078,7 +1128,7 @@ class Assistant:
             self.pending.clear()
             self.dialog = blank_dialog()
         if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
-            if text.strip() in ("続ける","続けて","続行") and not self.dialog.get("current"):
+            if text.strip() in ("続ける","続けて","続行"):
                 return self._drain(goals)
             if find_actions(text):
                 return self._pack("guidance","実行中の依存計画とは別の操作です。未処理の計画を保持しています。新しい操作は別の作業として開始してください。",False,recovery=True)
@@ -1221,25 +1271,21 @@ class Assistant:
                 break
             if decision["kind"] == "ask":
                 dependent_plan.mark(self.dialog,{},wait="NEEDS_INPUT")
+                self._save_plan()
                 response = self._pack("guidance", "\n".join(texts + [decision["text"]]), False,
                                       recovery=True, action=decision["action"], provider="conversation")
                 break
-            if decision["kind"] == "confirm":
-                response = self._hold(decision)
-                if response.get("state")=="confirmation_required":
-                    dependent_plan.mark(self.dialog,response,wait="NEEDS_USER_ACTION")
-                else:
-                    dependent_plan.mark(self.dialog,response)
-                if texts:
-                    response["text"] = "\n".join(texts) + "\n" + response["text"]
-                break
-            response = self._run_decision(decision)
+            dependent_plan.mark(self.dialog,{},wait="RUNNING")
+            self._save_plan()
+            response = self._hold(decision) if decision["kind"]=="confirm" else self._run_decision(decision)
             if response["state"] == "confirmation_required":
                 dependent_plan.mark(self.dialog,response,wait="NEEDS_USER_ACTION")
+                self._save_plan()
                 if texts:
                     response["text"] = "\n".join(texts) + "\n" + response["text"]
                 break
             dependent_plan.mark(self.dialog,response)
+            self._save_plan()
             if response["state"] != "completed":
                 if texts:
                     response["text"] = "\n".join(texts) + "\n" + response["text"]
@@ -1915,11 +1961,14 @@ class Assistant:
 
     def _after_dialog(self, response, goals):
         if response.get("state")=="confirmation_required":
+            dependent_plan.mark(self.dialog,response,wait="NEEDS_USER_ACTION")
+            self._save_plan()
             return response
         if not self.dialog.get("paused"):
             return response
         self.dialog["paused"] = False
         dependent_plan.mark(self.dialog,response)
+        self._save_plan()
         if self.dialog.get("registered_follow_active") and response.get("state")!="completed":
             self.dialog["current"]=None
             self.dialog["fields"]={}
