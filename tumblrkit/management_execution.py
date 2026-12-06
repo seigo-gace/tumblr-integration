@@ -57,7 +57,7 @@ def _assert_aliases(db,owner,scope,community_uuid,canonicalizer):
             raise ValueError("management_unknown_write_no_replay")
 
 
-def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type,ack_result=None,observe_started=False,canonicalizer=None,wire_preflight=None,response_observer=None):
+def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type,ack_result=None,observe_started=False,canonicalizer=None,wire_preflight=None,response_observer=None,wire_preflight_calls=1):
     path,method,body,status,scope=route
     token=getattr(getattr(adapter,"publisher",None),"token_provider",None)
     if not callable(token):raise ValueError("tumblr_write_not_connected")
@@ -92,7 +92,7 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
     if recovery and (previous[0]!=digest or not (observe or (response_observer and previous[3]))):
         raise ValueError("management_unknown_write_no_replay")
     if not resolved:
-        budget.reserve(2 if recovery else 2+int(observe or response_observer is not None)+int(wire_preflight is not None))
+        budget.reserve(2 if recovery else 2+int(observe or response_observer is not None)+(wire_preflight_calls if wire_preflight else 0))
         bearer=token()
         _owner_identity(adapter,bearer)
     def mark(state):

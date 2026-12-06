@@ -104,7 +104,26 @@ class FilterWriter:
             path+="?"+urlencode({key:value})
         return self.send(path,"POST" if add else "DELETE",data,(201,) if add else (200,),bearer,budget)
 
-    def send(self,path,method,data,expected,bearer,budget):
+    def send_legacy(self,path,method,data,files,expected,bearer,budget):
+        if method!="POST" or not re.fullmatch(r"/v2/blog/[a-z0-9-]+\.tumblr\.com/post(?:/edit|/reblog)?",path):
+            raise ValueError("management_wire_invalid")
+        if files:
+            from tumblrkit.official_post_media import legacy_multipart
+            encoded,content_type=legacy_multipart(data,files)
+        else:
+            encoded=urlencode({k:str(v).lower() if type(v) is bool else v for k,v in data.items()}).encode("ascii")
+            content_type="application/x-www-form-urlencoded"
+        return self.send(path,method,encoded,expected,bearer,budget,content_type)
+
+    def send_npf_media(self,path,method,data,files,expected,bearer,budget):
+        if not ((method=="POST" and re.fullmatch(r"/v2/blog/[a-z0-9-]+\.tumblr\.com/posts",path)) or
+                (method=="PUT" and re.fullmatch(r"/v2/blog/[a-z0-9-]+\.tumblr\.com/posts/[0-9]{1,25}",path))):
+            raise ValueError("management_wire_invalid")
+        from tumblrkit.publisher_runtime import PostTransport
+        encoded,content_type=PostTransport._multipart(data,files)
+        return self.send(path,method,encoded,expected,bearer,budget,content_type)
+
+    def send(self,path,method,data,expected,bearer,budget,content_type="application/json"):
         if not path.startswith("/v2/") or "//" in path or method not in ("POST","PUT","DELETE"):
             raise ValueError("management_wire_invalid")
         if isinstance(data,dict):
@@ -116,7 +135,7 @@ class FilterWriter:
                 data=None
             else:data=json.dumps(data,ensure_ascii=False).encode("utf-8")
         request=Request(API+path,data=data,method=method,
-            headers={"Authorization":"Bearer "+bearer,"Content-Type":"application/json",
+            headers={"Authorization":"Bearer "+bearer,"Content-Type":content_type,
             "Accept":"application/json","User-Agent":"TGtumbler-Operation-Assistant/1.0"})
         try:
             with build_opener(NoRedirect()).open(request,timeout=15) as response:
