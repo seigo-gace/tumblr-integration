@@ -837,7 +837,7 @@
   let explicitMediaPost=false;
   const mediaTools=document.getElementById("chat-media-tools");
   const mediaPostButton=document.getElementById("chat-media-post");
-  const isPostMedia=record=>/^(image\/|audio\/|video\/)/.test(record.media_type||record.type||"");
+  const isPostMedia=record=>/^(image\/|audio\/|video\/)/.test(record.media_type||record.type||"")||(!record.media_type&&!record.type&&/\.(png|jpe?g|gif|webp|mp4|mp3)$/i.test(record.name||""));
   document.getElementById("attach-open").addEventListener("click",()=>attachmentPicker.click());
   mediaPostButton.addEventListener("click",()=>{
     if(sending||assistantBusy||pending){display("現在の操作を終了してから投稿してください。添付は保持しています。","system");return;}
@@ -883,6 +883,13 @@
       remove.setAttribute("aria-label",job.name+"を添付から外す");
       remove.addEventListener("click",function(){if(sending||assistantBusy){display("先の操作を処理中です。今回の変更は行っていません。","system");return;}pendingRevisionJobs.splice(index,1);refreshAttachmentList();});
       chip.append(title,remove);attachmentList.appendChild(chip);
+    });
+    if(!pendingFiles.length)recentChatMedia.forEach((record,index)=>{
+      const chip=document.createElement("div");chip.className="attachment-chip";
+      const name=document.createElement("span");name.textContent="投稿用: "+record.name;
+      const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label",record.name+"を投稿対象から外す");
+      remove.addEventListener("click",()=>{if(sending||assistantBusy)return;recentChatMedia.splice(index,1);refreshAttachmentList();});
+      chip.append(name,remove);attachmentList.appendChild(chip);
     });
     mediaTools.hidden=!(pendingFiles.some(isPostMedia)||recentChatMedia.length);
     mediaPostButton.disabled=!pendingFiles.length&&!recentChatMedia.length;
@@ -1888,7 +1895,7 @@
     sendButton.disabled=true;
     const previousStatus=document.getElementById("operation-status").textContent;
     document.getElementById("operation-status").textContent="AI応答を処理中";
-    let sent=JSON.parse(JSON.stringify(payload));
+    let sent=JSON.parse(JSON.stringify(payload)),lastTurn=null;
     const continued=new Set();
     try{
       while(true){
@@ -1903,6 +1910,7 @@
     });
     if(!response.ok) throw new Error("http");
     const turn=await response.json();
+      lastTurn=turn;
       // A completed HTTP response supersedes the previous request. Never
       // replay an answered input as the next question's answer.
       lastRequest=null;
@@ -1939,7 +1947,8 @@
       continued.add(turn.request_id);
       sent={message:"続ける",request_id:turn.request_id};
       }
-    }catch(error){fail();}
+    return lastTurn;
+    }catch(error){fail();return null;}
     finally{assistantBusy=false;if(!sending)sendButton.disabled=false;}
   }
   form.addEventListener("submit",async function(event){
@@ -1992,7 +2001,14 @@
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
       else if(pendingState==="confirmation_required"&&pending)payload.request_id=pending;
       else if(conversationContext)payload.request_id=conversationContext;
-      await post(payload,true);
+      const answer=await post(payload,true);
+      if(answer&&answer.state==="confirmation_required"&&answer.action==="tumblr_api.post_npf_create"){
+        recentChatMedia=[];refreshAttachmentList();
+      }else if(!answer&&(files.length||reuseMedia||mediaButton)){
+        instruction.value=message;
+        // The uploaded references are retained, but do not automatically replay an uncertain request.
+        refreshAttachmentList();
+      }
       for(const file of files)revisionUploads.delete(file);
     }catch(error){
       display("添付の送信に失敗しました。選択したファイルと入力文は残しています。","system");
