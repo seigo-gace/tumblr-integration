@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -17,6 +18,11 @@ class FixtureTransport:
         self.calls=[]
         self.writes=[]
         self.fail=None
+        self.budget=self
+        self.reservations=[]
+
+    def reserve(self,count):
+        self.reservations.append(count)
 
     def get(self,path,bearer):
         self.calls.append(path)
@@ -38,6 +44,7 @@ class FixtureTransport:
 def reader(transport):
     adapter=TumblrReadAdapter("owner","unused",transport=transport,token_provider=lambda:"fixture-token")
     adapter.filter_transport=transport
+    adapter.publisher=SimpleNamespace(token_provider=lambda:"fixture-write-token")
     return adapter
 
 
@@ -91,11 +98,13 @@ class FilterMutationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"effect_unknown"):
                 perform_filter(adapter,action,{"target":"art"},drafts)
             self.assertEqual(len(transport.writes),1)
+            self.assertEqual(transport.reservations,[3])
             self.assertIn("art",transport.values["filtered_tags"])
             transport.fail=None
             result=perform_filter(reader(transport),action,{"target":"art"},DraftStore(drafts.path))
             self.assertTrue(result["verified"])
             self.assertIn("再送していません",result["summary"])
+            self.assertEqual(transport.reservations,[3,2])
             self.assertEqual(len(transport.writes),1)
 
     def test_rejected_and_owner_mismatch_do_not_claim_success(self):
@@ -106,6 +115,11 @@ class FilterMutationTests(unittest.TestCase):
                 perform_filter(reader(transport),"tumblr_api.filter_tag_add",{"target":"art"},drafts)
             self.assertEqual(transport.writes,[])
             transport.owner="owner"
+            blocked=reader(transport)
+            blocked.publisher=None
+            with self.assertRaisesRegex(ValueError,"tumblr_write_not_connected"):
+                perform_filter(blocked,"tumblr_api.filter_tag_add",{"target":"art"},drafts)
+            self.assertEqual(transport.writes,[])
             transport.fail="reject"
             with self.assertRaises(Rejected):
                 perform_filter(reader(transport),"tumblr_api.filter_tag_add",{"target":"art"},drafts)
