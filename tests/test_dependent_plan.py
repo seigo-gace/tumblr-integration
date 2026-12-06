@@ -89,7 +89,7 @@ class DependentPlanTests(unittest.TestCase):
         self.assertEqual(seen,["publisher.01","tumblr_api.limits","tumblr_api.limits","publisher.06"])
         self.assertEqual([x["state"] for x in final["execution_steps"]],["SUCCEEDED"]*3)
 
-    def test_untyped_timeout_never_replays_effect(self):
+    def test_unknown_mutation_never_replays_effect(self):
         seen=[]
         def owner(action,fields):
             seen.append(action)
@@ -102,7 +102,9 @@ class DependentPlanTests(unittest.TestCase):
         assistant=Assistant(providers=[model],catalog_perform=owner)
         first=assistant.turn("文章と上限を確認したい",session_id="owner")
         self.assertEqual(first["state"],"input_required",first)
-        self.assertEqual(first["execution_steps"][0]["state"],"FAILED")
+        self.assertEqual(first["execution_steps"][0]["state"],"UNKNOWN")
+        self.assertEqual(first["execution_steps"][0]["reason"],"tumblr_mutation_uncertain")
         final=assistant.turn("続ける",session_id="owner",request_id=first["request_id"])
         self.assertEqual(final["state"],"failed",final)
         self.assertEqual(seen,["publisher.01","tumblr_api.limits"])
+        self.assertEqual([x["state"] for x in final["execution_steps"]],["UNKNOWN","SKIPPED","SUCCEEDED"])
