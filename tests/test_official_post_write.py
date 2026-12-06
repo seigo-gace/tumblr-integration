@@ -64,6 +64,8 @@ class PostFixture:
         elif path.endswith("/post/edit"):ident=body["id"]
         else:self.seq+=1;ident=str(self.seq)
         data=dict(body)
+        # Tumblr request tags are comma-separated; readback returns an array.
+        if isinstance(data.get("tags"),str):data["tags"]=data["tags"].split(",") if data["tags"] else []
         if "parent_post_id" in data:data["parent_post_id"]=str(data["parent_post_id"])
         if path.endswith("/post/reblog"):data["parent_post_id"]=str(data["id"])
         data.pop("id",None);self.posts[ident]=data
