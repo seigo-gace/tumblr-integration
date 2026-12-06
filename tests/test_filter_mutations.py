@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from tumblrkit.assistant import ScriptedProvider
 from tumblrkit.filter_mutations import FILTER_CHANGES,FilterTransport,Rejected,perform_filter
 from tumblrkit.official_operations import OPERATIONS
 from tumblrkit.tumblr_read import TumblrReadAdapter
@@ -125,6 +126,16 @@ class FilterMutationTests(unittest.TestCase):
                 perform_filter(reader(transport),"tumblr_api.filter_tag_add",{"target":"art"},drafts)
             self.assertEqual(len(transport.writes),1)
             self.assertNotIn("art",transport.values["filtered_tags"])
+
+    def test_model_selected_filter_needs_confirmation(self):
+        t=FixtureTransport()
+        model=ScriptedProvider("openrouter",{"action":"tumblr_api.filter_content_add","fields":{"target":"sample"}},paid=False)
+        with app(adapters={"tumblr":reader(t)},providers=[model]) as (server,root,oauth):
+            result=request(server,message="指定した文字列を見えなくしたい\n対象: sample")
+            self.assertEqual(result["state"],"confirmation_required",result)
+            self.assertEqual(t.calls,[])
+            self.assertEqual(t.writes,[])
+            self.assertEqual(t.reservations,[])
 
     def test_wire_methods_paths_and_json(self):
         import json
