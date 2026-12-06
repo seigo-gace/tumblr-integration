@@ -207,3 +207,30 @@ class OfficialPostWriteTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     perform(a,"tumblr_api.post_npf_create",{"post_spec":json.dumps(spec)},drafts)
             self.assertFalse(any(c[0]=="write" for c in f.calls))
+
+
+    def test_model_post_contract_selects_server_draft_and_confirms_exact_spec(self):
+        from tumblrkit.assistant import Assistant,ScriptedProvider
+        f=PostFixture()
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            for action,spec in (
+                ("tumblr_api.post_npf_create",{"state":"draft","content":[{"type":"text","text":"hello"}]}),
+                ("tumblr_api.post_legacy_create",{"state":"draft","type":"text","body":"hello"}),
+            ):
+                model=ScriptedProvider("openrouter",{"action":action,"fields":{"post_spec":json.dumps(spec)}},paid=False)
+                assistant=Assistant(providers=[model],catalog_perform=lambda a,p:perform(f.adapter(),a,p,drafts))
+                before=len([x for x in f.calls if x[0]=="write"])
+                result=assistant.turn("公式投稿APIで文章をサーバー側に下書きとして登録したい",session_id="owner")
+                self.assertEqual(result["state"],"confirmation_required",result)
+                self.assertEqual(result["action"],action)
+                self.assertEqual(len([x for x in f.calls if x[0]=="write"]),before)
+                self.assertIn("fields.post_spec",model.prompts[-1])
+                self.assertIn("ローカル下書き保存(publisher.01)",model.prompts[-1])
+                done=assistant.turn("",confirm=True,request_id=result["request_id"],session_id="owner")
+                self.assertEqual(done["state"],"completed",done)
+                writes=[x for x in f.calls if x[0]=="write"]
+                self.assertEqual(len(writes),before+1)
+                for key,value in spec.items():
+                    self.assertEqual(writes[-1][3][key],value)
+                self.assertEqual(len(model.prompts),1)

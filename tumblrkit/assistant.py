@@ -1298,6 +1298,19 @@ class Assistant:
             + "。単一の運営操作は次のIDをactionに、判明した入力をfieldsに入れる: "
             + operation_names()
             + "。fieldsの正確なキーと日本語入力名: " + operation_field_schema()
+            + "。Tumblr公式投稿APIへの作成・編集・リブログはtumblr_api.post_npf_*またはpost_legacy_*を選ぶ。"
+            "ローカル下書き保存(publisher.01)とTumblrサーバー上のstate=draftを区別する。"
+            "fields.post_specには投稿仕様オブジェクトをJSON文字列として入れる（オブジェクトのままではない）。"
+            "NPFの本文はcontent内のtype=text,text、旧形式の本文はtype=text,body。"
+            "利用者が下書き・非公開・予約・公開を指定した場合は対応するstateを保持する。"
+            "対象・状態・本文等を推測で補わない。実行前確認を求められても、実行器が確認を表示するため"
+            "入力が揃った提案はactionを選びquestionを空にする。相談のみは従来通りactionを空にする。"
+            "公式投稿の応答形式例（例の本文は実際の指定に置き換える）: "
+            + json.dumps({"action":"tumblr_api.post_npf_create","target":"","reply":"","question":"",
+                          "fields":{"post_spec":json.dumps({"state":"draft","content":[{"type":"text","text":"例"}]},ensure_ascii=False,separators=(",",":"))}},ensure_ascii=False,separators=(",",":"))
+            + "。旧形式の応答形式例: "
+            + json.dumps({"action":"tumblr_api.post_legacy_create","target":"","reply":"","question":"",
+                          "fields":{"post_spec":json.dumps({"state":"draft","type":"text","body":"例"},ensure_ascii=False,separators=(",",":"))}},ensure_ascii=False,separators=(",",":"))
             + "。入力値は利用者が明示したもののみ。未知のID・日時・権利承諾は作らず省略して質問。"
             "questionが必要な場合は実行を指示しない。権利承諾は利用者本人だけが入力する。"
             + ("" if compose else "。複数の独立した依頼を一緒に実行する場合はactionを空にし、operationsに実行順で最大8件の"
