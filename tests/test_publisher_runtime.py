@@ -96,6 +96,53 @@ class PublisherRuntimeTests(unittest.TestCase):
         self.assertTrue(self.publisher.reconcile_published_draft(self.draft["id"])["verified"])
         self.assertEqual(len(self.provider.posts),1)
 
+    def test_saved_draft_audio_video_large_image_upload_and_readback(self):
+        from types import SimpleNamespace
+        ids=["1"*32,"2"*32,"3"*32]
+        items=dict(zip(ids,[("image/png",b"x"*(9*1024*1024)),
+                            ("video/mp4",b"video"),("audio/mpeg",b"audio")]))
+        self.publisher.attachments=SimpleNamespace(get=lambda key:
+            {"media_type":items[key][0],"data":items[key][1]} if key in items else None)
+        self.drafts.set_meta(self.draft["id"],self.draft["text"],{"attachment_ids":ids})
+        expected=["image","video","audio"]
+        def post_media(path,bearer,body,files,budget):
+            self.assertEqual([b["type"] for b in body["content"][1:]],expected)
+            self.assertEqual(files,[("media"+str(i),*items[key]) for i,key in enumerate(ids)])
+            for i,block in enumerate(body["content"][1:]):
+                media=block["media"][0] if i==0 else block["media"]
+                self.assertEqual(media["identifier"],"media"+str(i))
+                if i:
+                    self.assertEqual(block["provider"],"tumblr")
+            return self.provider.post_json(path,bearer,body,budget)
+        self.provider.post_media=post_media
+        original=self.provider.get
+        def get(path,bearer):
+            result=original(path,bearer)
+            for kind in expected:
+                media={"url":"https://64.media.tumblr.com/"+kind}
+                result["response"]["content"].append(
+                    {"type":kind,"media":[media] if kind=="image" else media})
+            return result
+        self.provider.get=get
+        digest=self.drafts.preview(self.draft["id"])["publish_digest"]
+        outcome=self.publisher.perform("tumblr.publish_draft",self.draft["id"],{"expected_digest":digest})
+        self.assertTrue(outcome["verified"])
+        self.assertEqual([a[0] for a in outcome["media_signature"]["assets"]],expected)
+        self.assertTrue(self.publisher.reconcile_published_draft(self.draft["id"])["verified"])
+        self.assertEqual(len(self.provider.posts),1)
+
+    def test_saved_draft_rejects_documents_and_multiple_native_videos_before_io(self):
+        from types import SimpleNamespace
+        ids=["1"*32,"2"*32]
+        self.drafts.set_meta(self.draft["id"],self.draft["text"],{"attachment_ids":ids})
+        for mime in ("application/pdf","video/mp4"):
+            self.publisher.attachments=SimpleNamespace(get=lambda key:
+                {"media_type":mime,"data":b"data"})
+            with self.assertRaisesRegex(ValueError,"tumblr_publish_media_(missing|invalid)"):
+                self.publisher.perform("tumblr.publish_draft",self.draft["id"],{})
+        self.assertEqual(self.provider.posts,[])
+        self.assertEqual(self.budget.costs,[])
+
     def test_multipart_transport_has_json_first_and_binary_parts(self):
         from tumblrkit.publisher_runtime import PostTransport
         transport=PostTransport()

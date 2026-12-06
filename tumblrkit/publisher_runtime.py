@@ -260,6 +260,8 @@ class PublisherAdapter:
                 raise ValueError("tumblr_publish_media_invalid")
             name="media"+str(i)
             kind=mime.split("/",1)[0]
+            if kind=="video" and any(block["type"]=="video" for block in blocks):
+                raise ValueError("tumblr_publish_media_invalid")
             media={"type":mime,"identifier":name}
             block={"type":kind,"media":[media] if kind=="image" else media}
             if kind in ("video","audio"):
