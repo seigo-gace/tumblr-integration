@@ -837,6 +837,15 @@
   let explicitMediaPost=false;
   const mediaTools=document.getElementById("chat-media-tools");
   const mediaPostButton=document.getElementById("chat-media-post");
+  const mediaState=document.getElementById("chat-media-state");
+  const mediaSchedule=document.getElementById("chat-media-schedule");
+  const syncMediaSchedule=()=>{
+    const queued=mediaState.value==="queue";
+    document.getElementById("chat-media-schedule-label").hidden=!queued;
+    mediaSchedule.disabled=!queued;
+  };
+  mediaState.addEventListener("change",syncMediaSchedule);
+  syncMediaSchedule();
   const isPostMedia=record=>/^(image\/|audio\/|video\/)/.test(record.media_type||record.type||"")||(!record.media_type&&!record.type&&/\.(png|jpe?g|gif|webp|mp4|mp3)$/i.test(record.name||""));
   document.getElementById("attach-open").addEventListener("click",()=>attachmentPicker.click());
   mediaPostButton.addEventListener("click",()=>{
@@ -2004,7 +2013,12 @@
       const selectedMessage=selectedFollow.test(message)&&activeFollowSelection.size&&!uploaded.length
         ? "一括フォロー\n"+[...activeFollowSelection].join("\n") : message;
       const payload={message:selectedMessage,goals:goals,attachments:selectedMedia.map(function(item){return item.id;})};
-      if(mediaButton)payload.media_post={caption:message,state:document.getElementById("chat-media-state").value,tags:document.getElementById("chat-media-tags").value};
+      if(mediaButton){
+        payload.media_post={caption:message,state:mediaState.value,tags:document.getElementById("chat-media-tags").value};
+        if(mediaState.value==="queue"&&mediaSchedule.value){
+          payload.media_post.publish_on=new Date(mediaSchedule.value).toISOString();
+        }
+      }
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
       else if(pendingState==="confirmation_required"&&pending)payload.request_id=pending;
       else if(conversationContext)payload.request_id=conversationContext;
