@@ -2732,6 +2732,14 @@
         ["役割変更",()=>adminAsk("コミュニティのメンバー役割を変更する")],["招待",()=>adminAsk("コミュニティにメンバーを招待する")],
         ["招待取消",()=>adminAsk("コミュニティの招待を取り消す")],["自分への招待辞退",()=>adminAsk("コミュニティへの招待を辞退する")],
         ["招待リンク再発行",()=>adminAsk("コミュニティの招待リンクを再発行する")]]);
+      const postApi=adminCard("Tumblr本体の投稿操作",adminContent);
+      adminActions(postApi,[["NPF投稿作成",()=>adminAsk("NPF形式でTumblr投稿を作成する")],
+        ["NPF投稿編集",()=>adminAsk("NPF形式で既存Tumblr投稿を編集する")],
+        ["NPFリブログ",()=>adminAsk("NPF形式でTumblr投稿をリブログする")],
+        ["旧形式投稿作成",()=>adminAsk("旧形式でTumblr投稿を作成する")],
+        ["旧形式投稿編集",()=>adminAsk("旧形式で既存Tumblr投稿を編集する")],
+        ["旧形式リブログ",()=>adminAsk("旧形式でTumblr投稿をリブログする")],
+        ["投稿ID指定削除",()=>adminAsk("指定IDのTumblr投稿を削除する")]]);
       const official=adminCard("Tumblr公式情報",adminContent);
       adminActions(official,[["ブログ詳細",()=>adminAsk("ブログの詳細情報を見る")],["条件指定で投稿取得",()=>adminAsk("指定ブログの投稿を条件指定して取得する")],
         ["アバター",()=>adminAsk("ブログのアバターを見る")],

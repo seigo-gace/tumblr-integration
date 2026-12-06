@@ -18,6 +18,7 @@ UNKNOWN_EFFECT_CODES=frozenset((
     "management_receipt_unavailable",
 ))
 OUTPUTS={
+    **{action:frozenset(("target",)) for action in ("tumblr_api.post_npf_create","tumblr_api.post_npf_edit","tumblr_api.post_npf_reblog","tumblr_api.post_legacy_create","tumblr_api.post_legacy_edit","tumblr_api.post_legacy_reblog")},
     "publisher.01":frozenset(("draft_id",)),
     "publisher.02":frozenset(("draft_id",)),
     "publisher.03":frozenset(("draft_id",)),
@@ -96,7 +97,7 @@ def normalize(items,schemas,explicit):
                 if key in explicit:
                     raise PlanReferenceError("reference_explicit_conflict")
                 accepted[key]=dict(val)
-            elif type(val) in (str,int) and 0<len(str(val))<=2000:
+            elif type(val) in (str,int) and 0<len(str(val))<=(16000 if key=="post_spec" and action.startswith("tumblr_api.post_") else 2000):
                 if key in explicit and str(val)!=explicit[key]:
                     raise ValueError("plan_explicit_input_conflict")
                 accepted[key]=val

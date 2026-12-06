@@ -1172,7 +1172,7 @@ class Assistant:
                 ident=item["action"]
                 fields=item["fields"]
                 if any(key not in OPERATION_FIELDS[ident] or type(value) not in (str,int)
-                       or len(str(value))>2000 for key,value in fields.items()):
+                       or len(str(value))>(16000 if key=="post_spec" and ident.startswith("tumblr_api.post_") else 2000) for key,value in fields.items()):
                     return self._pack("invalid_response","AIの複合操作の入力が不正です。実行していません。",
                                       False,recovery=True,provider=provider_name)
                 if any(k in explicit and str(v)!=explicit[k] for k,v in fields.items() if k!="rights"):

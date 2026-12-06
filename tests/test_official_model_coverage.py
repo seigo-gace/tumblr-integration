@@ -90,6 +90,10 @@ class OfficialModelCoverage(unittest.TestCase):
             ("community_invite_cancel",{"member_blog":"guest"}),("community_invite_decline",{"do_not_invite":"true"}),
             ("community_invite_regenerate",{}),("community_member_remove",{"member_blog":"source","removal_reason":"spam"}),
             ("community_leave",{})]]
+        from tumblrkit.official_post_write import ACTIONS as POST_ACTIONS
+        from tests.test_official_post_write import PostFixture, cases as post_cases
+        posts=PostFixture()
+        cases += [(action,payload,posts,posts.adapter()) for action,payload in post_cases()]
         self.assertEqual(len(cases)+len(DIRECT_CONTROLS),len(CONTROLS))
         self.assertEqual({a for a,_,_,_ in cases}|set(DIRECT_CONTROLS),set(CONTROLS))
         with TemporaryDirectory() as root:

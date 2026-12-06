@@ -22,6 +22,8 @@ def _db(drafts):
             db.execute("ALTER TABLE tumblr_management_receipts ADD COLUMN started INTEGER")
         if "community_uuid" not in columns:
             db.execute("ALTER TABLE tumblr_management_receipts ADD COLUMN community_uuid TEXT")
+        if "result_ref" not in columns:
+            db.execute("ALTER TABLE tumblr_management_receipts ADD COLUMN result_ref TEXT")
     return db
 
 
@@ -55,7 +57,7 @@ def _assert_aliases(db,owner,scope,community_uuid,canonicalizer):
             raise ValueError("management_unknown_write_no_replay")
 
 
-def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type,ack_result=None,observe_started=False,canonicalizer=None):
+def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type,ack_result=None,observe_started=False,canonicalizer=None,wire_preflight=None,response_observer=None):
     path,method,body,status,scope=route
     token=getattr(getattr(adapter,"publisher",None),"token_provider",None)
     if not callable(token):raise ValueError("tumblr_write_not_connected")
@@ -85,12 +87,12 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
     key=(owner,scope)
     with closing(_db(drafts)) as db:
         _assert_aliases(db,owner,scope,community_uuid,canonicalizer)
-        previous=db.execute("SELECT digest,state,started FROM tumblr_management_receipts WHERE owner=? AND scope=?",key).fetchone()
+        previous=db.execute("SELECT digest,state,started,result_ref FROM tumblr_management_receipts WHERE owner=? AND scope=?",key).fetchone()
     recovery=previous is not None and previous[1] in ("reserved","unknown")
-    if recovery and (previous[0]!=digest or not observe):
+    if recovery and (previous[0]!=digest or not (observe or (response_observer and previous[3]))):
         raise ValueError("management_unknown_write_no_replay")
     if not resolved:
-        budget.reserve(2 if recovery or not observe else 3)
+        budget.reserve(2 if recovery else 2+int(observe or response_observer is not None)+int(wire_preflight is not None))
         bearer=token()
         _owner_identity(adapter,bearer)
     def mark(state):
@@ -101,6 +103,12 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
         if observe_started:
             return observer(adapter,owner,action,observation_fields,bearer,started)
         return observer(adapter,owner,action,observation_fields,bearer)
+    if recovery and response_observer:
+        try:result=response_observer(adapter,owner,fields,previous[3],bearer)
+        except (ValueError,OSError,TimeoutError):
+            mark("unknown");raise ValueError("management_readback_unavailable") from None
+        mark("acknowledged" if result.get("effect_verification")=="acknowledged" else "verified")
+        return {"verified":True,"external":True,"summary":"前回の操作結果を照合しました。再送していません。",**result}
     if recovery:
         try:actual=readback(previous[2])
         except (ValueError,OSError,TimeoutError):
@@ -109,6 +117,8 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
             mark("unknown");raise ValueError("management_readback_unresolved")
         mark("verified")
         return {"verified":True,"external":True,"summary":"前回の操作結果を照合しました。再送していません。"}
+    if wire_preflight:
+        body=wire_preflight(adapter,owner,action,fields,body,bearer)
     with closing(_db(drafts)) as db,db:
         db.execute("BEGIN IMMEDIATE")
         _assert_aliases(db,owner,scope,community_uuid,canonicalizer)
@@ -116,7 +126,7 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
         if row and row[0] in ("reserved","unknown"):raise ValueError("management_unknown_write_no_replay")
         started=int(time.time())
         db.execute("INSERT INTO tumblr_management_receipts(owner,scope,digest,state,updated,started,community_uuid) VALUES(?,?,?,?,?,?,?) "
-                   "ON CONFLICT(owner,scope) DO UPDATE SET digest=excluded.digest,state=excluded.state,updated=excluded.updated,started=excluded.started,community_uuid=excluded.community_uuid",
+                   "ON CONFLICT(owner,scope) DO UPDATE SET digest=excluded.digest,state=excluded.state,updated=excluded.updated,started=excluded.started,community_uuid=excluded.community_uuid,result_ref=NULL",
                    (*key,digest,"reserved",started,started,community_uuid))
     try:
         written=writer.send(path,method,body,status,bearer,budget)
@@ -124,6 +134,22 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
         mark("rejected");raise
     except (ValueError,OSError,TimeoutError):
         mark("unknown");raise ValueError("management_write_uncertain") from None
+    if response_observer:
+        try:
+            raw=written.get("response") if isinstance(written,dict) else None
+            ident=raw.get("id") if isinstance(raw,dict) else None
+            if ident is None and action=="tumblr_api.post_legacy_edit":
+                ident=fields["target"]
+            ident=str(ident) if type(ident) in (str,int) else ""
+            if not ident.isascii() or not ident.isdecimal() or not 1<=len(ident)<=25 or ident.startswith("0"):
+                raise ValueError("management_post_id_invalid")
+            with closing(_db(drafts)) as db,db:
+                db.execute("UPDATE tumblr_management_receipts SET result_ref=? WHERE owner=? AND scope=? AND digest=?",(ident,*key,digest))
+            result=response_observer(adapter,owner,fields,ident,bearer)
+        except (ValueError,OSError,TimeoutError):
+            mark("unknown");raise ValueError("management_readback_unavailable") from None
+        mark("acknowledged" if result.get("effect_verification")=="acknowledged" else "verified")
+        return {"verified":True,"external":True,"summary":desc+"公式APIの状態を照合しました。",**result}
     if observe:
         try:actual=readback(started)
         except (ValueError,OSError,TimeoutError):
