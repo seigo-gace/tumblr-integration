@@ -46,7 +46,7 @@ INDEX = (
     ("telegram.check_membership", ("参加確認", "メンバー確認")),
     ("telegram.publish_announcement", ("告知",)),
     ("analytics.get_summary", ("分析", "集計")),
-    ("engagement.like", ("スキ", "好き", "いいね", "Like")),
+    ("engagement.like", ("スキ", "好き", "すき", "いいね", "Like")),
     ("engagement.reblog", ("リブログ", "Reblog")),
     ("engagement.follow", ("フォローして", "Follow")),
 )
@@ -975,7 +975,7 @@ class Assistant:
             # single/bulk-follow parsers can treat the entire sentence as a target.
             patrol=registered_patrol(uttered)
             if (patrol and patrol["follow"] and re.search(r"全部|全件|すべて|全て|一括",instruction)
-                    and not re.search(r"(?:フォロ[ー]?)(?:は|を)?(?:しない|するな|せず|不要|解除)|候補|リブログ|スキ|好き|いいね|相談|方法|できるか",instruction)
+                    and not re.search(r"(?:フォロ[ー]?)(?:は|を)?(?:しない|するな|せず|不要|解除)|候補|リブログ|スキ|好き|すき|いいね|相談|方法|できるか",instruction)
                     and not self.dialog.get("registered_active") and not self.dialog.get("bulk_follow_queue")
                     and not self.dialog.get("current") and not self.dialog.get("queue") and not self.dialog.get("paused")):
                 return self._start_registered_patrol(True,goals,all_follow=True)
@@ -1843,7 +1843,7 @@ class Assistant:
         # can grant permission to perform an external mutation.
         if not isinstance(text,str) or re.search(r"しない|するな|不要|やめ|しなく|なしで|方法|手順",text):
             return None
-        actions=[name for pattern,name in ((r"フォロ(?:ー)?(?:候補|(?:を)?(?:して|しろ|する|したい))","follow"),(r"リブログ(?:候補|(?:を)?(?:して|しろ|する|したい))","reblog"),(r"(?:スキ|好き|いいね)(?:候補|(?:を)?(?:して|しろ|する|したい))","like")) if re.search(pattern,text)]
+        actions=[name for pattern,name in ((r"フォロ(?:ー)?(?:候補|(?:を)?(?:して|しろ|する|したい))","follow"),(r"リブログ(?:候補|(?:を)?(?:して|しろ|する|したい))","reblog"),(r"(?:スキ|好き|すき|いいね)(?:候補|(?:を)?(?:して|しろ|する|したい))","like")) if re.search(pattern,text)]
         kind="video" if "動画" in text else "image" if "画像" in text else None
         if not actions and not kind:return None
         steps=[]

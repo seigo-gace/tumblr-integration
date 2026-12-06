@@ -87,7 +87,7 @@ def normalize(action, payload):
             value=reblog_target(value)
         elif key == "engagement_action":
             value={"like":"engagement.like","reblog":"engagement.reblog","follow":"engagement.follow",
-                   "スキ":"engagement.like","リブログ":"engagement.reblog","フォロー":"engagement.follow"}.get(value,value)
+                   "スキ":"engagement.like","好き":"engagement.like","すき":"engagement.like","いいね":"engagement.like","リブログ":"engagement.reblog","フォロー":"engagement.follow"}.get(value,value)
             if value not in ("engagement.like","engagement.reblog","engagement.follow"):
                 raise ValueError("engagement_target_invalid")
         elif key == "rights":
