@@ -586,6 +586,7 @@ class Assistant:
             self._save_plan()
             previous_rows=list(self.dialog.get("last_rows",[]))
             previous_snapshot=list(self.dialog.get("result_snapshot",[]))
+            previous_selection=self.dialog.get("result_selection")
             suspended=None
             direct=single_owner_request(args["message"])
             registration=tag_registration_request(args["message"])
@@ -630,6 +631,8 @@ class Assistant:
                 self.dialog["last_rows"]=previous_rows
             if previous_snapshot and "result_snapshot" not in self.dialog:
                 self.dialog["result_snapshot"]=previous_snapshot
+            if previous_selection is not None and "result_selection" not in self.dialog:
+                self.dialog["result_selection"]=previous_selection
             remembered=self._remember_result(response)
             if response.get("state") == "completed" and self.dialog.get("result_steps") and (remembered or self.dialog.get("result_snapshot") and self.dialog.get("registered_active") is False):
                 steps=self.dialog.pop("result_steps")
@@ -663,6 +666,7 @@ class Assistant:
                     "kind":"context","dialog":{**blank_dialog(),
                                               "last_rows":self.dialog.get("last_rows",[]),
                                               "result_snapshot":self.dialog.get("result_snapshot",[]),
+                              "result_selection":self.dialog.get("result_selection"),
                                               "model_question":self.dialog.get("model_question")},
                     "pending":{},"goals":list(args["goals"] or []),
                     "expires":now+12*60*60}
@@ -1517,12 +1521,14 @@ class Assistant:
 
     def _append_result_candidates(self,response,steps):
         try:
-            view=compose_results(self.dialog.get("result_snapshot",[]),steps)
+            active=self.dialog.get("result_selection")
+            view=compose_results(active if isinstance(active,list) else self.dialog.get("result_snapshot",[]),steps)
         except ValueError:
             response["text"]+="\\n候補の計画を検証できませんでした。追加操作は行っていません。"
             return response
         prior=response.get("views") or ([response["view"]] if isinstance(response.get("view"),dict) else [])
         response["views"]=prior+[view]
+        self.dialog["result_selection"]=list(view["rows"])
         response["text"]+="\\n取得済み結果から候補 "+str(view["total"])+"件。対象ごとの操作を選択できます。追加の外部操作はまだ行っていません。"
         return response
 
@@ -1568,10 +1574,12 @@ class Assistant:
         if fresh:
             self.dialog["last_rows"]=rows
             self.dialog["result_snapshot"]=snapshot
+            self.dialog.pop("result_selection",None)
         return fresh
 
     def _single_owner_action(self,kind,target):
-        rows=self.dialog.get("last_rows",[])
+        active=self.dialog.get("result_selection")
+        rows=active if isinstance(active,list) else self.dialog.get("last_rows",[])
         # New explicit instruction supersedes any unrelated pending operation.
         self.pending.clear()
         self.dialog=blank_dialog()
@@ -1584,9 +1592,9 @@ class Assistant:
         chosen=None
         if number:
             n=int(number.group(1))
-            if not 1<=n<=len(rows):
+            chosen=next((r for r in rows if r.get("result_index")==n),None)
+            if chosen is None:
                 return ask("表示した候補の番号を指定してください。")
-            chosen=rows[n-1]
         reference=target in ("","この","その","この投稿","その投稿","このブログ","そのブログ","さっきの投稿","さっきのブログ")
         if chosen is None and reference:
             post_operation=kind in ("original","original_read") or kind in OPERATION_FIELDS
@@ -1679,7 +1687,8 @@ class Assistant:
         return response
 
     def _natural_bulk_follow(self, mode, targets):
-        rows=self.dialog.get("last_rows",[])
+        active=self.dialog.get("result_selection")
+        rows=active if isinstance(active,list) else self.dialog.get("last_rows",[])
         if mode=="names":
             names=targets
         elif mode=="all":
