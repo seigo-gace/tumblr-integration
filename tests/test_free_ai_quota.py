@@ -29,41 +29,47 @@ class DurableFreeQuotaTests(unittest.TestCase):
         self.assert_code(lambda: self.quota(enabled=False).reserve("groq"), "ai_disabled")
         self.assert_code(lambda: self.quota(path=False).reserve("groq"), "ai_disabled")
 
-    def test_persists_across_restart_and_limits_each_provider(self):
-        for i in range(5):
-            with patch("time.time", return_value=86400 * 100 + i * 61):
-                self.quota().reserve("gemini")
-        with patch("time.time", return_value=86400 * 100 + 400):
-            self.assert_code(lambda: self.quota().reserve("gemini"), "quota_exhausted")
-        # Different provider has an independent cap, but shares the same cooldown.
-        with patch("time.time", return_value=86400 * 100 + 500):
-            self.quota().reserve("groq")
-
-    def test_global_limit_and_no_reset_on_process_recreation(self):
-        for i in range(5):
-            with patch("time.time", return_value=86400 * 100 + i * 61):
-                self.quota().reserve("gemini")
-        for i in range(5):
-            with patch("time.time", return_value=86400 * 100 + 400 + i * 61):
+    def test_no_artificial_five_call_or_shared_daily_limit(self):
+        for i in range(70):
+            with patch("time.time",return_value=8640000+i*61):
                 self.quota().reserve("groq")
-        with patch("time.time", return_value=86400 * 100 + 800):
-            self.assert_code(lambda: self.quota().reserve("openrouter"), "quota_exhausted")
+        for i in range(55):
+            with patch("time.time",return_value=8640000+i*61):
+                self.quota().reserve("gemini")
+        with patch("time.time",return_value=8645000):
+            self.quota().reserve("openrouter")
 
-    def test_cooldown_does_not_consume_extra_reservation(self):
-        with patch("time.time", return_value=86400 * 100 + 10):
+    def test_openrouter_public_free_daily_limit_and_restart(self):
+        for i in range(50):
+            with patch("time.time",return_value=8640000+i*61):
+                self.quota().reserve("openrouter")
+        with patch("time.time",return_value=8645000):
+            self.assert_code(lambda:self.quota().reserve("openrouter"),"quota_exhausted")
             self.quota().reserve("groq")
-        with patch("time.time", return_value=86400 * 100 + 20):
-            self.assert_code(lambda: self.quota().reserve("gemini"), "quota_cooldown")
-        with patch("time.time", return_value=86400 * 100 + 71):
-            self.quota().reserve("gemini")
 
-    def test_cooldown_is_not_reset_at_utc_midnight(self):
-        with patch("time.time", return_value=86400 * 100 - 10):
-            self.quota().reserve("groq")
-        with patch("time.time", return_value=86400 * 100 + 10):
-            self.assert_code(lambda: self.quota().reserve("gemini"), "quota_cooldown")
-        with patch("time.time", return_value=86400 * 100 + 51):
+    def test_provider_specific_minute_limit_not_shared_cooldown(self):
+        with patch("time.time",return_value=8640000):
+            for _ in range(30):self.quota().reserve("groq")
+            self.assert_code(lambda:self.quota().reserve("groq"),"quota_cooldown")
             self.quota().reserve("gemini")
+            self.quota().reserve("openrouter")
+        with patch("time.time",return_value=8640060):
+            self.quota().reserve("groq")
+
+    def test_token_accounting_and_provider_retry_after_persists(self):
+        import sqlite3
+        with patch("time.time",return_value=8640000):
+            self.quota().reserve("groq")
+            self.quota().record_usage("groq",{"usage":{"total_tokens":1234},"secret":"never stored"})
+            self.quota().record_wait("groq",120)
+        with patch("time.time",return_value=8640060):
+            self.assert_code(lambda:self.quota().reserve("groq"),"quota_cooldown")
+            self.quota().reserve("openrouter")
+        with patch("time.time",return_value=8640120):
+            self.quota().reserve("groq")
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT tokens FROM ai_token_usage").fetchone()[0],1234)
+        self.assertNotIn(b"never stored",Path(self.db).read_bytes())
 
     def test_unwritable_quota_path_fails_closed(self):
         gate = DurableFreeQuota({
@@ -151,9 +157,6 @@ class DurableFreeQuotaTests(unittest.TestCase):
             self.assert_code(lambda: app._ask("短文"), "free_backup_available")
             self.assertEqual(transport.calls, ["https://example.invalid/groq"])
         with patch("time.time", return_value=8640010), patch("time.monotonic", return_value=110):
-            self.assert_code(lambda: app._ask("短文"), "quota_cooldown")
-            self.assertEqual(len(transport.calls), 1)
-        with patch("time.time", return_value=8640061), patch("time.monotonic", return_value=161):
             self.assertEqual(app._ask("短文")[1], "openrouter")
             self.assertEqual(app._ask("短文", compose=True)[1], "gemini")
             self.assertEqual(transport.calls, ["https://example.invalid/groq", "https://example.invalid/free"])

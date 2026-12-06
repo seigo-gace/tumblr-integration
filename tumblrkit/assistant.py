@@ -148,9 +148,11 @@ class DurableFreeQuota:
     by every running copy of this operation app on the same host.
     """
 
-    DAILY_PER_PROVIDER = 5
-    DAILY_TOTAL = 10
-    COOLDOWN_SECONDS = 60
+    # Public zero-cost request ceilings for the configured model/provider.
+    # Gemini's actual free limits vary by project: defer to provider rejection.
+    # Token limits and other clients sharing the organization are authoritative
+    # at the provider, not approximated by counting characters or requests.
+    LIMITS = {"groq": (1000,30), "openrouter": (50,20), "gemini": (None,None)}
 
     def __init__(self, env):
         self.enabled = env.get("TUMBLR_AI_LIVE_ENABLED") == "1"
@@ -165,6 +167,8 @@ class DurableFreeQuota:
         from pathlib import Path
         from contextlib import closing
 
+        if provider not in self.LIMITS:
+            raise ProviderError("model_forbidden")
         now = int(time.time())
         day = now // 86400
         try:
@@ -188,20 +192,24 @@ class DurableFreeQuota:
                     "(day INTEGER NOT NULL, provider TEXT NOT NULL, count INTEGER NOT NULL, "
                     "last_attempt INTEGER NOT NULL, PRIMARY KEY(day, provider))"
                 )
-                rows = dict(db.execute(
-                    "SELECT provider, count FROM ai_request_budget WHERE day=?",
-                    (day,)
-                ).fetchall())
-                recent = db.execute(
-                    "SELECT MAX(last_attempt) FROM ai_request_budget WHERE day IN (?, ?)",
-                    (day, day - 1)
-                ).fetchone()[0]
-                if sum(rows.values()) >= self.DAILY_TOTAL or rows.get(provider, 0) >= self.DAILY_PER_PROVIDER:
-                    db.execute("ROLLBACK")
-                    raise ProviderError("quota_exhausted")
-                if recent is not None and now - recent < self.COOLDOWN_SECONDS:
+                db.execute("CREATE TABLE IF NOT EXISTS ai_minute_attempts (provider TEXT NOT NULL, attempted INTEGER NOT NULL)")
+                db.execute("CREATE INDEX IF NOT EXISTS ai_minute_provider_time ON ai_minute_attempts(provider,attempted)")
+                db.execute("CREATE TABLE IF NOT EXISTS ai_provider_wait (provider TEXT PRIMARY KEY, until INTEGER NOT NULL)")
+                blocked=db.execute("SELECT until FROM ai_provider_wait WHERE provider=?",(provider,)).fetchone()
+                if blocked and blocked[0]>now:
                     db.execute("ROLLBACK")
                     raise ProviderError("quota_cooldown")
+                cap,rpm=self.LIMITS[provider]
+                previous=db.execute("SELECT count FROM ai_request_budget WHERE day=? AND provider=?",(day,provider)).fetchone()
+                if cap is not None and previous and previous[0]>=cap:
+                    db.execute("ROLLBACK")
+                    raise ProviderError("quota_exhausted")
+                db.execute("DELETE FROM ai_minute_attempts WHERE attempted<=?",(now-60,))
+                recent=db.execute("SELECT COUNT(*) FROM ai_minute_attempts WHERE provider=?",(provider,)).fetchone()[0]
+                if rpm is not None and recent>=rpm:
+                    db.execute("ROLLBACK")
+                    raise ProviderError("quota_cooldown")
+                db.execute("INSERT INTO ai_minute_attempts VALUES(?,?)",(provider,now))
                 db.execute(
                     "INSERT INTO ai_request_budget(day,provider,count,last_attempt) "
                     "VALUES(?,?,1,?) ON CONFLICT(day,provider) DO UPDATE SET "
@@ -212,6 +220,43 @@ class DurableFreeQuota:
         except ProviderError:
             raise
         except (OSError, sqlite3.Error):
+            raise ProviderError("quota_unavailable") from None
+
+    def record_usage(self,provider,payload):
+        """Store only numeric consumption, never messages or response text."""
+        if not isinstance(payload,dict):return
+        usage=payload.get("usageMetadata" if provider=="gemini" else "usage")
+        if not isinstance(usage,dict):return
+        total=usage.get("totalTokenCount" if provider=="gemini" else "total_tokens")
+        if type(total) is not int or total<0:return
+        self._record(provider,total_tokens=total)
+
+    def record_wait(self,provider,seconds):
+        if type(seconds) is int and 1<=seconds<=86400*7:
+            self._record(provider,seconds=seconds)
+
+    def _record(self,provider,total_tokens=None,seconds=None):
+        import sqlite3,stat
+        from pathlib import Path
+        from contextlib import closing
+        now=int(time.time())
+        try:
+            path=Path(self.path)
+            if not path.is_absolute() or path.is_symlink() or path.parent.is_symlink():
+                raise OSError("quota_path_invalid")
+            info,folder=path.stat(),path.parent.stat()
+            if (not stat.S_ISREG(info.st_mode) or not stat.S_ISDIR(folder.st_mode)
+                    or info.st_uid!=os.getuid() or folder.st_uid!=os.getuid()
+                    or info.st_mode&0o077 or folder.st_mode&0o077):
+                raise OSError("quota_path_invalid")
+            with closing(sqlite3.connect(path.as_uri()+"?mode=rw",uri=True,timeout=3)) as db,db:
+                if total_tokens is not None:
+                    db.execute("CREATE TABLE IF NOT EXISTS ai_token_usage(day INTEGER,provider TEXT,tokens INTEGER NOT NULL,PRIMARY KEY(day,provider))")
+                    db.execute("INSERT INTO ai_token_usage VALUES(?,?,?) ON CONFLICT(day,provider) DO UPDATE SET tokens=tokens+excluded.tokens",(now//86400,provider,total_tokens))
+                if seconds is not None:
+                    db.execute("CREATE TABLE IF NOT EXISTS ai_provider_wait(provider TEXT PRIMARY KEY,until INTEGER NOT NULL)")
+                    db.execute("INSERT INTO ai_provider_wait VALUES(?,?) ON CONFLICT(provider) DO UPDATE SET until=MAX(until,excluded.until)",(provider,now+seconds))
+        except (OSError,sqlite3.Error):
             raise ProviderError("quota_unavailable") from None
 
 class ScriptedProvider:
@@ -244,6 +289,10 @@ class HttpProvider:
             self.quota.reserve(self.name)
         status, payload = self.transport.post(self.url, self.headers, json.dumps(self._body(prompt, response_schema=response_schema)).encode("utf-8"))
         failure = _http_failure(status, payload)
+        if self.quota is not None:
+            self.quota.record_usage(self.name,payload)
+            if status==429:
+                self.quota.record_wait(self.name,getattr(self.transport,"retry_after_seconds",None))
         if failure:
             raise ProviderError(failure)
         try:
@@ -419,6 +468,7 @@ class UrllibTransport:
     DEFAULT_TIMEOUT = 20
 
     def post(self, url, headers, body):
+        self.retry_after_seconds=None
         request = Request(url, data=body, headers={
             "content-type": "application/json",
             "accept": "application/json",
@@ -436,6 +486,9 @@ class UrllibTransport:
                 except (UnicodeError, ValueError):
                     raise ProviderError("invalid_response","invalid_http_json") from None
         except HTTPError as error:
+            value=error.headers.get("Retry-After") if error.headers else None
+            if isinstance(value,str) and value.isdecimal() and len(value)<=7:
+                self.retry_after_seconds=int(value)
             try:
                 raw = error.read(self.MAX_RESPONSE_BYTES + 1)
                 payload = json.loads(raw.decode("utf-8")) if len(raw) <= self.MAX_RESPONSE_BYTES else {}
@@ -2724,7 +2777,7 @@ class Assistant:
         if code == "invalid_response":
             return "AIの応答形式を安全に解釈できませんでした。実行していません。"
         if code == "free_backup_available":
-            return "主担当AIとの通信またはサービスに障害があります。操作は実行していません。前回の呼出から60秒以上経って再送すると、無料OpenRouterに切り替えます。"
+            return "主担当AIとの通信またはサービスに障害があります。操作は実行していません。次の依頼では無料OpenRouterを使用できます。"
         if code in ("network_unavailable", "provider_unavailable"):
             return "AI Providerへの通信またはサービスに障害があります。実行していません。"
         if code == "rate_limited":
