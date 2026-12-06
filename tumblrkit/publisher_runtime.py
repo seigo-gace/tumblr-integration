@@ -18,7 +18,7 @@ from tumblrkit.drafts import DraftStore
 from tumblrkit.tumblr_read import API, OfficialTransport, normalize_blog
 
 MIME_EXT={"image/jpeg":".jpg","image/png":".png","image/gif":".gif",
-          "image/webp":".webp","video/mp4":".mp4"}
+          "image/webp":".webp","video/mp4":".mp4","audio/mpeg":".mp3"}
 POST_ID = re.compile(r"[0-9]{1,25}\Z")
 PUBLISH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS tumblr_publish_receipts(
