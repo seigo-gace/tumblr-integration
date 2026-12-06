@@ -130,3 +130,170 @@ class PlanCheckpointTests(unittest.TestCase):
             self.assertEqual(restored["state"],"aborted",restored)
             self.assertEqual([x["state"] for x in restored["execution_steps"]],["SUCCEEDED","CANCELLED","CANCELLED"])
             self.assertEqual(seen,["publisher.01","tumblr_api.limits"])
+
+
+    def test_registered_all_patrol_restart_and_single_batch_confirmation(self):
+        from tumblrkit.bridge import Bridge
+        from tumblrkit.api_safety import TumblrBudgetWait
+        from tests.test_conversation import Probe
+        with tempfile.TemporaryDirectory() as root:
+            store=PlanCheckpoint(DraftStore(Path(root)/"owner.sqlite3"),"owner")
+            tags=["tag"+str(i) for i in range(7)]
+            seen=[];writes=[]
+            probe=Probe()
+            probe.preview=lambda action,target:{"blog":target}
+            def perform(action,target,payload):
+                if action=="tumblr.discover":
+                    if target=="refresh:tag:tag2" and target not in seen:
+                        seen.append(target)
+                        raise TumblrBudgetWait("tumblr_budget_exhausted",1800)
+                    seen.append(target)
+                    blog=target.rsplit(":",1)[1]
+                    return {"verified":True,"rows":[],"page_blogs":[blog,"shared"]}
+                writes.append(target)
+                return {"verified":True,"rows":[]}
+            probe.perform=perform
+            model=ScriptedProvider("openrouter",error="unexpected_model_call",paid=False)
+            def engine():
+                bot=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[model],
+                    catalog_perform=lambda *_:{"verified":True,"tags":tags})
+                bot.plan_checkpoint=store
+                return bot
+            first=engine().turn("登録タグを巡回してフォローできるものは全部フォローして",session_id="owner")
+            self.assertEqual(first.get("patrol_resume_after_seconds"),1800,first)
+            self.assertEqual(store.pending_patrol(),first["resume_plan"])
+            self.assertEqual(writes,[])
+            bot=engine()
+            restored=bot.restore_plan("owner",first["resume_plan"])
+            self.assertFalse(restored["executed"])
+            result=bot.turn("続ける",request_id=restored["request_id"],session_id="owner")
+            while result["state"]=="input_required":
+                result=bot.turn("続ける",request_id=result["request_id"],session_id="owner")
+            self.assertEqual(result["state"],"confirmation_required",result)
+            self.assertIn("8件",result["text"])
+            self.assertEqual(writes,[])
+            result=bot.turn(confirm=True,request_id=result["request_id"],session_id="owner")
+            while result["state"]=="input_required":
+                result=bot.turn("続ける",request_id=result["request_id"],session_id="owner")
+            self.assertEqual(result["state"],"completed",result)
+            self.assertEqual(set(writes),set(tags+["shared"]))
+            self.assertEqual(len(writes),8)
+            self.assertEqual(model.prompts,[])
+            self.assertIsNone(store.pending_patrol())
+
+
+    def test_provider_rejection_keeps_exact_unprocessed_read_without_model(self):
+        from tumblrkit.bridge import Bridge
+        from tests.test_conversation import Probe
+        with tempfile.TemporaryDirectory() as root:
+            store=PlanCheckpoint(DraftStore(Path(root)/"owner.sqlite3"),"owner")
+            probe=Probe()
+            seen=[]
+            def perform(action,target,payload):
+                seen.append(target)
+                if len(seen)==1:
+                    raise ValueError("tumblr_rate_limited")
+                return {"verified":True,"rows":[],"page_blogs":[]}
+            probe.perform=perform
+            model=ScriptedProvider("openrouter",error="unexpected_model_call",paid=False)
+            def engine():
+                bot=Assistant(bridge=Bridge({"tumblr":probe}),providers=[model],
+                    catalog_perform=lambda *_:{"verified":True,"tags":["first","second"]})
+                bot.plan_checkpoint=store
+                return bot
+            bot=engine()
+            first=bot.turn("登録タグを巡回して",session_id="owner")
+            self.assertEqual(first["state"],"input_required",first)
+            self.assertFalse(first["continue_patrol"])
+            self.assertNotIn("patrol_resume_after_seconds",first)
+            self.assertEqual(seen,["refresh:tag:first"])
+            bot=engine()
+            restored=bot.restore_plan("owner",first["resume_plan"])
+            final=bot.turn("続ける",request_id=restored["request_id"],session_id="owner")
+            self.assertEqual(final["state"],"completed",final)
+            self.assertEqual(seen,["refresh:tag:first","refresh:tag:first","refresh:tag:second"])
+            self.assertEqual(model.prompts,[])
+
+    def test_partial_read_range_status_is_consistent_after_restore(self):
+        with tempfile.TemporaryDirectory() as root:
+            store=PlanCheckpoint(DraftStore(Path(root)/"owner.sqlite3"),"owner")
+            dialog=blank_dialog()
+            dialog.update(registered_job=True,registered_active=False,patrol_partial=["tag"],
+                          registered_failed=[],bulk_follow_failed=[],tag_queue=[],bulk_follow_queue=[])
+            token=store.save(dialog)
+            bot=Assistant(providers=[])
+            bot.plan_checkpoint=store
+            result=bot.restore_plan("owner",token)
+            self.assertEqual(result["state"],"completed",result)
+            self.assertTrue(result["patrol_partial"])
+            self.assertIn("全履歴の取得ではありません",result["text"])
+
+
+    def test_server_read_tick_survives_restart_and_never_executes_follow(self):
+        from tumblrkit.bridge import Bridge
+        from tests.test_conversation import Probe
+        with tempfile.TemporaryDirectory() as root:
+            clock=[1000]
+            store=PlanCheckpoint(DraftStore(Path(root)/"owner.sqlite3"),"owner",clock=lambda:clock[0])
+            tags=["tag"+str(i) for i in range(7)]
+            reads=[];writes=[]
+            probe=Probe()
+            probe.preview=lambda action,target:{"blog":target}
+            def perform(action,target,payload):
+                if action=="tumblr.discover":
+                    reads.append(target)
+                    return {"verified":True,"rows":[],"page_blogs":[target.rsplit(":",1)[1]]}
+                writes.append(target)
+                return {"verified":True,"rows":[]}
+            probe.perform=perform
+            model=ScriptedProvider("openrouter",error="unexpected_model_call",paid=False)
+            def engine():
+                bot=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[model],
+                    catalog_perform=lambda *_:{"verified":True,"tags":tags})
+                bot.plan_checkpoint=store
+                return bot
+            first=engine().turn("登録タグを巡回してフォローできるものは全部フォローして",session_id="owner")
+            self.assertEqual(len(reads),5)
+            bot=engine()
+            self.assertTrue(bot.tick_registered_patrol())
+            self.assertEqual(len(reads),7)
+            self.assertFalse(bot.tick_registered_patrol())
+            self.assertEqual(writes,[])
+            self.assertEqual(store.patrol_summaries()[0]["status"],"review")
+            restored=bot.restore_plan("owner",first["resume_plan"])
+            self.assertTrue(restored["continue_follow_batch"])
+            proposed=bot.turn("続ける",request_id=restored["request_id"],session_id="owner")
+            self.assertEqual(proposed["state"],"confirmation_required",proposed)
+            self.assertEqual(writes,[])
+            self.assertEqual(model.prompts,[])
+
+    def test_server_read_tick_respects_due_time_and_returns_browser_progress(self):
+        from tumblrkit.bridge import Bridge
+        from tumblrkit.api_safety import TumblrBudgetWait
+        from tests.test_conversation import Probe
+        with tempfile.TemporaryDirectory() as root:
+            clock=[1000]
+            store=PlanCheckpoint(DraftStore(Path(root)/"owner.sqlite3"),"owner",clock=lambda:clock[0])
+            probe=Probe()
+            reads=[]
+            def perform(action,target,payload):
+                reads.append(target)
+                if len(reads)==1:raise TumblrBudgetWait("tumblr_budget_exhausted",1800)
+                return {"verified":True,"rows":[],"page_blogs":[]}
+            probe.perform=perform
+            model=ScriptedProvider("openrouter",error="unexpected_model_call",paid=False)
+            bot=Assistant(bridge=Bridge({"tumblr":probe}),providers=[model],
+                catalog_perform=lambda *_:{"verified":True,"tags":["first","second"]})
+            bot.plan_checkpoint=store
+            first=bot.turn("登録タグを巡回して",session_id="owner")
+            self.assertEqual(first["patrol_resume_after_seconds"],1800)
+            self.assertFalse(bot.tick_registered_patrol())
+            clock[0]+=1800
+            self.assertTrue(bot.tick_registered_patrol())
+            self.assertEqual(reads,["refresh:tag:first","refresh:tag:first","refresh:tag:second"])
+            final=bot.turn("続ける",request_id=first["request_id"],session_id="owner")
+            self.assertEqual(final["state"],"completed",final)
+            self.assertEqual(len(reads),3)
+            self.assertIsNone(store.pending_patrol())
+            self.assertEqual(store.patrol_summaries()[0]["status"],"finished")
+            self.assertEqual(model.prompts,[])

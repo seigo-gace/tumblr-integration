@@ -1727,22 +1727,37 @@
   const planResumeKey="tgtumbler-plan-checkpoint-v1";
   function rememberPlan(turn){
     try{
+      if(turn.durable_patrol)return; // Owner-scoped server index, no browser credential storage.
       if(turn.state==="aborted"&&turn.resume_plan)sessionStorage.removeItem(planResumeKey);
       else if(typeof turn.resume_plan==="string"&&/^[0-9a-f]{32}$/.test(turn.resume_plan))sessionStorage.setItem(planResumeKey,turn.resume_plan);
     }catch(error){/* Optional opaque reference only. */}
   }
-  function offerPlanRestore(){
-    let token;
-    try{token=sessionStorage.getItem(planResumeKey);}catch(error){return;}
-    if(!/^[0-9a-f]{32}$/.test(token||""))return;
-    const card=document.createElement("div");card.className="assistant-card";
-    const button=document.createElement("button");button.type="button";button.textContent="前回の実行計画を復元";
-    button.addEventListener("click",async()=>{
-      if(assistantBusy||pending){display("進行中の会話を終了してから計画を復元してください。","system");return;}
-      button.disabled=true;
-      try{await post({resume_plan:token});}finally{card.remove();}
-    });
-    card.appendChild(button);messages.appendChild(card);
+  async function offerPlanRestore(){
+    let token,jobs=[];
+    try{token=sessionStorage.getItem(planResumeKey);}catch(error){/* optional */}
+    try{
+      const response=await fetch("/assistant/pending-patrol",{credentials:"same-origin"});
+      if(response.ok){const state=await response.json();
+        if(Array.isArray(state.jobs))jobs=state.jobs;
+        else if(state.available===true)jobs=[{resume_plan:state.resume_plan,status:"reading"}];
+      }
+    }catch(error){/* existing session restore remains available */}
+    if(token&&!jobs.some(job=>job?.resume_plan===token))jobs.push({resume_plan:token,status:"plan"});
+    const labels={reading:"巡回中",review:"対象確認待ち",finished:"取得済み",cancelled:"中断済み",plan:"保存済み計画"};
+    for(const job of jobs){
+      const ref=job?.resume_plan;
+      if(!/^[0-9a-f]{32}$/.test(ref||""))continue;
+      const card=document.createElement("div");card.className="assistant-card";
+      const button=document.createElement("button");button.type="button";
+      button.textContent=(labels[job.status]||"保存済み計画")+"：実行計画を復元"+
+        (Number.isInteger(job.remaining_tags)?"（未巡回 "+job.remaining_tags+"件）":"");
+      button.addEventListener("click",async()=>{
+        if(assistantBusy||pending){display("進行中の会話を終了してから計画を復元してください。","system");return;}
+        button.disabled=true;
+        try{await post({resume_plan:ref});}finally{card.remove();}
+      });
+      card.appendChild(button);messages.appendChild(card);
+    }
   }
   function secureInviteInput(){
     const existing=messages.querySelector("[data-secure-invite]");
@@ -1881,14 +1896,14 @@
         apply(turn);
       }
       const followDelay=turn.follow_resume_after_seconds;
-      if((turn.state==="input_required"||turn.state==="confirmation_required")&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(followDelay)&&followDelay>=1&&followDelay<=60){
+      if((turn.state==="input_required"||turn.state==="confirmation_required")&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(followDelay)&&followDelay>=1&&followDelay<=86400){
         const id=turn.request_id,kind=turn.state;
         document.getElementById("operation-status").textContent="フォロー実行まで："+followDelay+"秒";
         queueContinuation(id,kind,followDelay);
         break;
       }
       const delay=turn.patrol_resume_after_seconds;
-      if(turn.state==="input_required"&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(delay)&&delay>=1&&delay<=60){
+      if(turn.state==="input_required"&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(delay)&&delay>=1&&delay<=86400){
         const id=turn.request_id;
         document.getElementById("operation-status").textContent="巡回再開まで："+delay+"秒";
         queueContinuation(id,"input_required",delay);
