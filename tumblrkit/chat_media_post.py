@@ -30,5 +30,8 @@ def proposal(records,message,options,explicit):
         ref={"attachment_id":item["id"]}
         blocks.append({"type":kind,"media":[ref] if kind=="image" else ref})
     spec={"state":state,"content":blocks}
-    if tags:spec["tags"]=tags
+    if tags:
+        # Keep entered tag text, removing separator whitespace only. Provider
+        # readback returns tag arrays, not the wire comma-separated string.
+        spec["tags"]=",".join(tag.strip() for tag in tags.split(",") if tag.strip())
     return {"post_spec":json.dumps(spec,ensure_ascii=False,separators=(",",":"))}

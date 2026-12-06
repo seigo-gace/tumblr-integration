@@ -32,7 +32,7 @@ from tumblrkit.plan_checkpoint import PlanCheckpoint, CheckpointError
 from tumblrkit.discovery_store import DiscoveryStore
 from tumblrkit.library import Library
 from tumblrkit.media_save import MediaSave, MediaError, Transcoder
-from tumblrkit.attachments import AttachmentStore, AttachmentError, MAX_ATTACHMENT_BYTES, IMAGE_TYPES
+from tumblrkit.attachments import AttachmentStore, AttachmentError, MAX_ATTACHMENT_BYTES, MAX_CHAT_MEDIA_BYTES, IMAGE_TYPES
 
 COMMIT_MARK = "__TUMBLR_COMMIT__"
 COMMIT_RE = re.compile(r"[0-9a-f]{7,40}\Z")
@@ -908,7 +908,7 @@ class _Handler(BaseHTTPRequestHandler):
         from tumblrkit.campaign_participant import handle_post
         if handle_post(self,parts,_same_origin):
             return
-        if parts.query:
+        if parts.query and parts.path!="/attachments/media":
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
         if parts.path == "/analytics/followers":
@@ -1359,7 +1359,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"authorize_url": url})
             return
-        if parts.path == "/attachments":
+        if parts.path in ("/attachments","/attachments/media"):
             if not _authorized(self):
                 self._unauthorized()
                 return
@@ -1368,16 +1368,25 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(403, "origin rejected\n", "text/plain; charset=utf-8")
                 return
             try:
-                if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
-                    raise AttachmentError("INVALID_CONTENT_TYPE")
-                payload = json.loads(self._read_body(11 * 1024 * 1024).decode("utf-8"))
-                if not isinstance(payload, dict) or set(payload) != {"name", "data"}:
-                    raise AttachmentError("INVALID_ATTACHMENT_PAYLOAD")
-                encoded = payload["data"]
-                if not isinstance(encoded, str) or len(encoded) > (MAX_ATTACHMENT_BYTES * 4 // 3) + 8:
-                    raise AttachmentError("INVALID_FILE_SIZE")
-                binary = base64.b64decode(encoded, validate=True)
-                record = self.server.attachment_store.save(payload["name"], binary)
+                kind=self.headers.get("Content-Type","").split(";",1)[0].strip().lower()
+                if parts.path=="/attachments/media":
+                    fields=parse_qs(parts.query,keep_blank_values=True)
+                    if kind!="application/octet-stream" or set(fields)!={"name"} or len(fields["name"])!=1:
+                        raise AttachmentError("INVALID_ATTACHMENT_PAYLOAD")
+                    binary=self._read_body(MAX_CHAT_MEDIA_BYTES)
+                    if len(binary)!=int(self.headers.get("Content-Length","0")):
+                        raise AttachmentError("INVALID_FILE_SIZE")
+                    record=self.server.attachment_store.save(fields["name"][0],binary,media_only=True)
+                else:
+                    if kind!="application/json":raise AttachmentError("INVALID_CONTENT_TYPE")
+                    payload = json.loads(self._read_body(11 * 1024 * 1024).decode("utf-8"))
+                    if not isinstance(payload, dict) or set(payload) != {"name", "data"}:
+                        raise AttachmentError("INVALID_ATTACHMENT_PAYLOAD")
+                    encoded = payload["data"]
+                    if not isinstance(encoded, str) or len(encoded) > (MAX_ATTACHMENT_BYTES * 4 // 3) + 8:
+                        raise AttachmentError("INVALID_FILE_SIZE")
+                    binary = base64.b64decode(encoded, validate=True)
+                    record = self.server.attachment_store.save(payload["name"], binary)
             except (AttachmentError, ValueError, UnicodeError, TypeError, binascii.Error, json.JSONDecodeError):
                 self._json(400, {"error": "invalid_attachment"})
                 return

@@ -900,8 +900,9 @@
     const chosen=Array.from(attachmentPicker.files||[]);
     for(const file of chosen){
       if(pendingFiles.length+pendingRevisionJobs.length>=5){display("添付は一度に5件までです。","system");break;}
-      if(file.size===0||file.size>8*1024*1024){
-        display(file.name+"：添付できるサイズは1件8MBまでです。","system");
+      const limit=isPostMedia(file)?(/^image\//.test(file.type)||/\.(png|jpe?g|gif|webp)$/i.test(file.name)?32:64):8;
+      if(file.size===0||file.size>limit*1024*1024){
+        display(file.name+"：添付できるサイズは1件"+limit+"MBまでです。","system");
         continue;
       }
       if(file.name.length>120){
@@ -926,6 +927,12 @@
     });
   }
   async function uploadAttachment(file){
+    if(isPostMedia(file)&&file.size>8*1024*1024){
+      const response=await fetch("/attachments/media?"+new URLSearchParams({name:file.name}),{
+        method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/octet-stream"},body:file});
+      if(!response.ok)throw new Error("upload_failed");
+      return response.json();
+    }
     const encoded=await fileBase64(file);
     const response=await fetch("/attachments",{
       method:"POST",
