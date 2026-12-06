@@ -60,10 +60,10 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T54 | GET | `/v2/communities/{community-handle}/invitations/{blog-identiifer}` | R community_invite_status; owner only | [L3582](https://github.com/tumblr/docs/blob/master/api.md#L3582) |
 | T55 | DELETE | `/v2/communities/{community-handle}/invitations/{blog-identiifer}` | W community_invite_cancel / community_invite_decline (acknowledgement only) | [L3607](https://github.com/tumblr/docs/blob/master/api.md#L3607) |
 | T56 | POST | `/v2/communities/{community-handle}/invite_hash` | W community_invite_regenerate (acknowledgement and returned owner-only link) | [L3634](https://github.com/tumblr/docs/blob/master/api.md#L3634) |
-| T57 | PUT | `/v2/communities/{community-handle}/posts/{post-id}/reactions` | W community_reaction_add (named handle; acknowledgement only) | [L3659](https://github.com/tumblr/docs/blob/master/api.md#L3659) |
-| T58 | DELETE | `/v2/communities/{community-handle}/posts/{post-id}/reactions/{reaction-id}` | W community_reaction_remove (named handle; acknowledgement only) | [L3697](https://github.com/tumblr/docs/blob/master/api.md#L3697) |
-| T59 | PUT | `/v2/communities/{community-handle}/mute` | W community_mute (named handle; acknowledgement only) | [L3719](https://github.com/tumblr/docs/blob/master/api.md#L3719) |
-| T60 | DELETE | `/v2/communities/{community-handle}/mute` | W community_unmute (named handle; acknowledgement only) | [L3741](https://github.com/tumblr/docs/blob/master/api.md#L3741) |
+| T57 | PUT | `/v2/communities/{community-handle}/posts/{post-id}/reactions` | W community_reaction_add (named handle or resolved UUID; acknowledgement only) | [L3659](https://github.com/tumblr/docs/blob/master/api.md#L3659) |
+| T58 | DELETE | `/v2/communities/{community-handle}/posts/{post-id}/reactions/{reaction-id}` | W community_reaction_remove (named handle or resolved UUID; acknowledgement only) | [L3697](https://github.com/tumblr/docs/blob/master/api.md#L3697) |
+| T59 | PUT | `/v2/communities/{community-handle}/mute` | W community_mute (named handle or resolved UUID; acknowledgement only) | [L3719](https://github.com/tumblr/docs/blob/master/api.md#L3719) |
+| T60 | DELETE | `/v2/communities/{community-handle}/mute` | W community_unmute (named handle or resolved UUID; acknowledgement only) | [L3741](https://github.com/tumblr/docs/blob/master/api.md#L3741) |
 
 ## Source owners
 
@@ -72,14 +72,16 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 - E discovery: `tumblrkit/discovery.py`; engagement: `tumblrkit/engagement_runtime.py`; publishing: `tumblrkit/publisher_runtime.py`, `post_scheduler.py`.
 - Fixture results do not establish real OAuth scopes or API availability. Verify live reads within existing quota; do not mutate live data as a test without explicit owner intent.
 
-Community interaction controls use the existing shared management receipt table and fixed-path write authority. Beta API acknowledgement is not independent effect verification. Community UUID aliases are not yet accepted by these controls; live scopes and beta availability remain unverified.
+Community interaction controls use the existing shared management receipt table and fixed-path write authority. Beta API acknowledgement is not independent effect verification. Community UUID aliases use authenticated identity resolution and the existing handle receipt; live scopes and beta availability remain unverified.
 
-Community administration uses typed allowlisted settings and owner confirmation, with no live write during tests. Named-handle forms are implemented; UUID write aliases remain an explicit parameter gap. No provider acknowledgement alone satisfies a dependency. Member removal, role changes, link invalidation and privacy changes require the existing explicit confirmation.
+Community administration uses typed allowlisted settings and owner confirmation, with no live write during tests. Named-handle and resolvable UUID forms are implemented. No provider acknowledgement alone satisfies a dependency. Member removal, role changes, link invalidation and privacy changes require the existing explicit confirmation.
 
-Community read operations accept both documented named handles and opaque `t:` UUIDs (case preserved, exact identity readback for details). Community list and detail return validated UUIDs. Invitation capabilities in pasted URLs or labelled hashes are redacted before external AI use. UUID writes remain a separate unimplemented parameter path; no write receipt alias bypass is introduced.
+Community read operations accept both documented named handles and opaque `t:` UUIDs (case preserved, exact identity readback for details). Community list and detail return validated UUIDs. Invitation capabilities in pasted URLs or labelled hashes are redacted before external AI use. Resolvable UUID writes use the canonical handle receipt and stable UUID wire path; no alias-specific receipt bypass is introduced.
 
 Invite-code join uses the existing community_join ID via the authenticated owner-only form, a volatile one-shot confirmation, and the same membership receipt. No secret is passed to the model, conversation checkpoint or receipt digest. Model-generated invite hashes are not executable.
 
 Post mute/unmute uses documented `muted` and `mute_end_timestamp` from the blog posts list with explicit ID and owner identity. Timed readback allows bounded clock/network skew around the durable original send time, not arbitrary future expiry; missing fields, unknown legacy send time and expired effects remain unverified. No live write has been tested.
 
 The direct blog_posts operation supports type, exact ID, one/four tags, page limit, offset, before/after, order, NPF/legacy, text/raw, and reblog/notes request flags. It displays bounded summary data rather than exposing arbitrary provider fields. Explicit published state alone enters existing discovery storage and candidate controls. Timestamp pagination is marked partial rather than silently skipping ties.
+
+UUID writes reserve the extra identity read within the unchanged hourly/daily cap. If the provider cannot resolve a private/unavailable community before membership, use the already supported named-handle invitation path. A legacy unresolved receipt on another handle with the same effect scope cannot be safely disambiguated and prevents an alias write until reconciled; known different UUIDs remain independently actionable.

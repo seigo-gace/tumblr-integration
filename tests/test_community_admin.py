@@ -211,3 +211,35 @@ class CommunityAdminTests(unittest.TestCase):
             result=request(server,confirm=True,request_id=p["request_id"])
             self.assertEqual(result["state"],"completed",result)
             self.assertEqual([x for x in f.calls if x[0]=="write"],[("write","/v2/communities/example/members","PUT",{})])
+
+
+    def test_uuid_membership_uses_same_receipt_and_stable_path(self):
+        class AliasFixture(CommunityFixture):
+            uuid="t:AbC123"
+            def get(self,path,bearer):
+                if path=="/v2/user/info":return super().get(path,bearer)
+                if path in ("/v2/communities/t%3AAbC123","/v2/communities/example"):
+                    self.calls.append(("GET",path))
+                    return {"meta":{"status":200},"response":{**self.info,"uuid":self.uuid}}
+                return super().get(path,bearer)
+            def send(self,path,method,body,expected,bearer,budget):
+                if path.startswith("/v2/communities/t%3AAbC123"):
+                    self.calls.append(("write",path,method,body))
+                    self.info["is_member"]=method=="PUT"
+                    if self.unknown:raise ValueError("fixture_timeout")
+                    return {"meta":{"status":expected[0]},"response":{}}
+                return super().send(path,method,body,expected,bearer,budget)
+        f=AliasFixture()
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            f.unknown=True
+            with self.assertRaisesRegex(ValueError,"management_write_uncertain"):
+                perform(reader(f),"tumblr_api.community_join",{"target":f.uuid},drafts)
+            f.unknown=False
+            r=perform(reader(f),"tumblr_api.community_join",{"target":"example"},drafts)
+            self.assertIn("再送していません",r["summary"])
+            self.assertEqual(len([x for x in f.calls if x[0]=="write"]),1)
+            self.assertIn(("reserve",4),f.calls)
+            r=perform(reader(f),"tumblr_api.community_leave",{"target":f.uuid},drafts)
+            self.assertIn("状態を照合",r["summary"])
+            self.assertFalse(f.info["is_member"])

@@ -76,7 +76,7 @@ class FilterWriter:
         if isinstance(data,dict):
             # The community member-removal contract explicitly uses a DELETE JSON body.
             # Other DELETE contracts retain their existing query-parameter encoding.
-            member_delete=method=="DELETE" and re.fullmatch(r"/v2/communities/[a-z0-9][a-z0-9_-]{0,99}/members/[a-z0-9][a-z0-9-]{0,62}(?:\.tumblr\.com)?",path)
+            member_delete=method=="DELETE" and re.fullmatch(r"/v2/communities/(?:[a-z0-9][a-z0-9_-]{0,99}|t%3A[A-Za-z0-9_-]{1,100})/members/[a-z0-9][a-z0-9-]{0,62}(?:\.tumblr\.com)?",path)
             if method=="DELETE" and not member_delete:
                 if data:path+="?"+urlencode({k:str(value).lower() if type(value) is bool else value for k,value in data.items()})
                 data=None

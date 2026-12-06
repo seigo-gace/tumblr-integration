@@ -8,7 +8,7 @@ import sqlite3
 from urllib.parse import quote,urlsplit
 from tumblrkit.tumblr_read import normalize_blog
 from tumblrkit.official_operations import _response
-from tumblrkit.community_management import _community
+from tumblrkit.community_management import _community,_target,community_resolver
 from tumblrkit.management_execution import execute
 
 ACTIONS={
@@ -69,7 +69,7 @@ def prepare(action,payload):
     allowed=set(fields)|({"invite_hash"} if action=="tumblr_api.community_join" else set())
     if set(payload)-allowed or any(k not in payload for k in fields if k not in optional):
         raise ValueError("management_input_invalid")
-    data={"target":_community(payload["target"])}
+    data={"target":_target(payload["target"])}
     key=action.removeprefix("tumblr_api.community_")
     if "member_blog" in fields:data["member_blog"]=normalize_blog(payload["member_blog"])
     if key=="join" and "invite_hash" in payload:
@@ -148,8 +148,10 @@ def wire(owner,action,fields):
 
 def _community_info(adapter,base,target,bearer,edit=False):
     data=_response(adapter,base+("?context=edit" if edit else ""),bearer)
-    if not isinstance(data,dict) or not isinstance(data.get("name"),str) or data["name"].lower()!=target:
+    if not isinstance(data,dict) or not isinstance(data.get("name"),str):
         raise ValueError("management_readback_invalid")
+    identity=data.get("uuid") if target.startswith("t:") else data["name"].lower()
+    if identity!=target:raise ValueError("management_readback_invalid")
     return data
 
 def _observe(adapter,owner,action,fields,bearer):
@@ -211,6 +213,6 @@ def perform(adapter,action,payload,drafts,writer,rejected_type):
                  or key=="settings" and fields["community_setting"]!="handle"
                  or key=="member_remove" and fields["member_blog"]==owner)
         return execute(adapter,owner,action,fields,desc,wire(owner,action,fields),_observe if observe else None,
-                       drafts,writer,rejected_type,_invite_result if key=="invite_regenerate" else None)
+                       drafts,writer,rejected_type,_invite_result if key=="invite_regenerate" else None,canonicalizer=community_resolver(wire))
     except (sqlite3.Error,OSError):
         raise ValueError("management_receipt_unavailable") from None
