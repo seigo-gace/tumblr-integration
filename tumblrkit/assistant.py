@@ -1284,6 +1284,8 @@ class Assistant:
             if not find_actions(text) and not registered_patrol(text):
                 return self._pack("guidance", "未巡回の登録タグが残っています。「続ける」で残りを取得します。",
                                   False, recovery=True, provider="conversation")
+            if self.dialog.get("registered_job"):
+                return self._pack("guidance","未巡回の登録タグを保持しています。続けるか中断を選択してください。",False,recovery=True,provider="conversation")
             self.dialog = blank_dialog()
         if (self.dialog.get("queue") and not self.dialog.get("current")
                 and text.strip() in ("続ける", "続けて", "続行")):
@@ -2138,6 +2140,12 @@ class Assistant:
                     self.dialog["registered_ok"]+=1
                     if detail.get("complete") is False:
                         self.dialog.setdefault("patrol_partial",[]).append(tag)
+                if self.dialog.get("registered_job"):
+                    # Persist verified rows before advancing the next durable cursor.
+                    self.dialog["append_patrol_rows"]=True
+                    self._remember_result({"views":[view]})
+                    # The outer response must not discard the checkpointed rows.
+                    self.dialog["fresh_result_composed"]=True
                 if self.dialog.get("follow_after"):
                     # Use this verified page, not old cache and not only newly
                     # saved records. Previously observed does not mean followed.
@@ -2213,7 +2221,8 @@ class Assistant:
         if self.dialog.get("patrol_partial"):
             response["text"]+="\n設定された各タグ50件の取得範囲を超える可能性があるタグ："+str(len(set(self.dialog["patrol_partial"])))+"件。全履歴の取得ではありません。"
         if views:
-            self.dialog["append_patrol_rows"] = True
+            if not self.dialog.get("registered_job"):
+                self.dialog["append_patrol_rows"] = True
             response["views"] = views + response.get("views", [])
         return response
 
