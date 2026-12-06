@@ -26,6 +26,7 @@ from tumblrkit.conversation import (
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
 from tumblrkit.result_operations import compose as compose_results, validate_steps
+from tumblrkit import dependent_plan
 from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS
 
 MODULES = (
@@ -589,6 +590,7 @@ class Assistant:
             if response.get("state") == "completed" and self.dialog.get("result_steps") and (remembered or self.dialog.get("result_snapshot") and self.dialog.get("registered_active") is False):
                 steps=self.dialog.pop("result_steps")
                 response=self._append_result_candidates(response, steps)
+            response=dependent_plan.report(self.dialog,response)
             confirmation = response.get("state") == "confirmation_required"
             waiting = (not confirmation and response.get("state") == "guidance"
                        and bool(self.dialog.get("current") or self.dialog.get("queue")
@@ -821,6 +823,17 @@ class Assistant:
             except ValueError:
                 return self._pack("invalid_response","結果の絞り込み計画が不正です。実行していません。",False,recovery=True,provider=provider_name)
             return self._append_result_candidates(self._pack("completed","取得済みの結果を使用します。",False,provider=provider_name),plan["result_steps"])
+        if "dependent_operations" in plan:
+            if action or target or question or plan.get("fields") or "operations" in plan or "result_steps" in plan:
+                return self._pack("invalid_response","依存計画と別の命令を混在させられません。実行していません。",False,recovery=True,provider=provider_name)
+            try:
+                commands=dependent_plan.normalize(plan["dependent_operations"],OPERATION_FIELDS,extract(cleaned))
+            except ValueError:
+                return self._pack("invalid_response","依存計画の操作・参照・入力が不正です。実行していません。",False,recovery=True,provider=provider_name)
+            self.dialog=blank_dialog()
+            dependent_plan.initialize(self.dialog,commands)
+            self.dialog["ai_provider"]=provider_name
+            return dependent_plan.report(self.dialog,self._drain(goals))
         if "operations" in plan:
             # Multi-step plans reuse the existing ordered conversation queue.
             # Validate the complete plan before any operation can execute.
@@ -959,7 +972,11 @@ class Assistant:
             "questionが必要な場合は実行を指示しない。権利承諾は利用者本人だけが入力する。"
             + ("" if compose else "。複数の独立した依頼を一緒に実行する場合はactionを空にし、operationsに実行順で最大8件の"
                "オブジェクト（各actionは79操作のID、fieldsは対応する入力）を入れる。単一操作と混在させない。"
-               "単一操作の場合はoperationsキーを出さない。前の操作で初めて判明するIDは推測せず、その項目を省略する。"
+               "単一操作の場合はoperationsキーを出さない。前の操作で初めて判明するIDは推測しない。"
+               "依存する計画はoperationsの代わりにdependent_operationsを返す。各段はid,action,fields,depends_onだけ。"
+               "idは一意、depends_onは先行段IDの配列。先行段の実行結果のdraft_id、campaign_id、schedule_idを使う場合は"
+               "同じ名前の入力に {\\\"from\\\":\\\"先行段ID\\\",\\\"key\\\":\\\"draft_id\\\"} のような参照を設定する。"
+               "不明な対象や権利承諾を作らない。依存段の成功と出力確認がない場合は後続段は実行されない。"
                "複合応答の例: {\\\"operations\\\":[{\\\"action\\\":\\\"library.03\\\",\\\"fields\\\":{\\\"candidate_id\\\":\\\"example:1\\\"}},{\\\"action\\\":\\\"library.01\\\",\\\"fields\\\":{}}]}。例のIDは使わない。")
             + "。選択目的: " + "・".join(goals or [])
             + "。複数の目的は必ず考慮するが、未接続操作は実行済みと主張しない。"
@@ -1190,19 +1207,26 @@ class Assistant:
             if decision["kind"] == "done":
                 break
             if decision["kind"] == "ask":
+                dependent_plan.mark(self.dialog,{},wait="NEEDS_INPUT")
                 response = self._pack("guidance", "\n".join(texts + [decision["text"]]), False,
                                       recovery=True, action=decision["action"], provider="conversation")
                 break
             if decision["kind"] == "confirm":
                 response = self._hold(decision)
+                if response.get("state")=="confirmation_required":
+                    dependent_plan.mark(self.dialog,response,wait="NEEDS_USER_ACTION")
+                else:
+                    dependent_plan.mark(self.dialog,response)
                 if texts:
                     response["text"] = "\n".join(texts) + "\n" + response["text"]
                 break
             response = self._run_decision(decision)
             if response["state"] == "confirmation_required":
+                dependent_plan.mark(self.dialog,response,wait="NEEDS_USER_ACTION")
                 if texts:
                     response["text"] = "\n".join(texts) + "\n" + response["text"]
                 break
+            dependent_plan.mark(self.dialog,response)
             if response["state"] != "completed":
                 if texts:
                     response["text"] = "\n".join(texts) + "\n" + response["text"]
@@ -1878,6 +1902,7 @@ class Assistant:
         if not self.dialog.get("paused"):
             return response
         self.dialog["paused"] = False
+        dependent_plan.mark(self.dialog,response)
         if self.dialog.get("registered_follow_active") and response.get("state")!="completed":
             self.dialog["current"]=None
             self.dialog["fields"]={}
