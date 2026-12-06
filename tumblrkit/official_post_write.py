@@ -344,7 +344,13 @@ def verify(adapter,owner,action,fields,ident,bearer):
     if "hide_trail" in body and body["hide_trail"] is True and isinstance(actual.get("trail"),list):
         if actual["trail"]:invalid()
         unverifiable.discard("hide_trail")
-    if uploaded:unverifiable.add("media_bytes")
+    if uploaded:
+        if fmt=="legacy":
+            kind=body["type"]
+            if kind=="photo" and (not isinstance(actual.get("photos"),list) or len(actual["photos"])!=len(body["upload_refs"])):invalid()
+            if kind=="audio" and not (actual.get("audio_url") or actual.get("player")):invalid()
+            if kind=="video" and not (actual.get("video_url") or actual.get("player")):invalid()
+        unverifiable.add("media_bytes")
     if body.get("send_to_twitter") is True or body.get("tweet","off")!="off":unverifiable.add("crosspost")
     result={"target":owner+":"+ident,"view":{"kind":"records","status":"connected","title":"Tumblr投稿結果","columns":["name","status"],"rows":[{"name":ident,"status":actual.get("state","取得済み")}],"total":1}}
     if unverifiable:
