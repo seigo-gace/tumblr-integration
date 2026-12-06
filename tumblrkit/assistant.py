@@ -29,7 +29,7 @@ from tumblrkit.result_operations import compose as compose_results, validate_ste
 from tumblrkit import dependent_plan
 from tumblrkit.plan_checkpoint import CheckpointError
 from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS
-from tumblrkit.official_controls import CONTROLS
+from tumblrkit.official_controls import CONTROLS, FIELDS as CONTROL_FIELDS
 from tumblrkit.api_safety import TumblrBudgetCooldown
 
 MODULES = (
@@ -728,7 +728,7 @@ class Assistant:
         if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
             return self._conversation(redact((message or "").strip()),goals)
         if catalog_action in CONTROLS:
-            if not isinstance(catalog_payload,dict) or set(catalog_payload)-{"target"}:
+            if not isinstance(catalog_payload,dict) or set(catalog_payload)-set(CONTROL_FIELDS[catalog_action]):
                 return self._pack("invalid_response","変更操作の入力が不正です。実行していません。",False,recovery=True)
             self.dialog=blank_dialog()
             self.dialog["current"]=catalog_action
@@ -759,7 +759,7 @@ class Assistant:
             denied=[op[0] for op in CONTROLS.values() if
                 re.search(re.escape(op[0].removesuffix("する"))+r"(?:は)?(?:しない|するな|しなくて|せず|しません|不要)",instruction)]
             if denied:
-                return self._pack("guidance","フィルターの変更を行わない指示を受け取りました。変更は実行していません。",False,provider="conversation")
+                return self._pack("guidance","管理設定の変更を行わない指示を受け取りました。変更は実行していません。",False,provider="conversation")
             # Only read-only candidate composition, never inferred external writes.
             # The existing pending approval/queue still owns already selected work.
             if not self.dialog.get("paused") and not self.dialog.get("bulk_follow_queue") and not self.dialog.get("current") and not self.dialog.get("registered_active"):
