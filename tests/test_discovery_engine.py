@@ -802,6 +802,33 @@ class DiscoveryEngineTests(unittest.TestCase):
         self.assertIn("id=995",stub.calls[-1])
         self.assertEqual(len(stub.calls),2)
 
+    def test_direct_original_url_without_discovery(self):
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.bridge import Bridge
+        current={"blog_name":"one","id_string":"995","state":"published",
+                 "content":[{"type":"text","text":"Direct body"}]}
+        adapter,stub=self.scanner([envelope({"posts":[current]})])
+        chat=Assistant(bridge=Bridge({"tumblr":adapter}),providers=[])
+        result=chat.turn("https://one.tumblr.com/post/995の本投稿を参照して",session_id="owner")
+        self.assertEqual(result["state"],"completed",result)
+        self.assertIn("Direct body",result["text"])
+        self.assertEqual(len(stub.calls),1)
+        self.assertIn("id=995",stub.calls[0])
+        self.assertEqual(DiscoveryStore(self.root/"discovery.sqlite3").read_candidates(),[])
+
+    def test_direct_original_never_displays_private_or_wrong_identity(self):
+        current={"blog_name":"one","id_string":"995","state":"private",
+                 "content":[{"type":"text","text":"Private fixture"}]}
+        adapter,stub=self.scanner([envelope({"posts":[current]}),
+                                  envelope({"posts":[{**current,"blog_name":"other","state":"published"}]})])
+        engine=DiscoveryEngine("owner",self.token,stub)
+        result=engine.recheck_candidate("one:995",include_content=True,explicit=True)
+        self.assertEqual(result["state"],"unavailable")
+        self.assertNotIn("body",result)
+        with self.assertRaisesRegex(ValueError,"discovery_candidate_check_unverified"):
+            engine.recheck_candidate("one:995",include_content=True,explicit=True)
+        self.assertEqual(len(stub.calls),2)
+
     def test_network_failure_never_marks_candidate_deleted(self):
         initial=envelope([{"blog_name":"one","id_string":"992",
             "post_url":"https://one.tumblr.com/post/992","summary":"post","timestamp":212}])

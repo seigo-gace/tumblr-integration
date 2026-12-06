@@ -1728,7 +1728,7 @@ class Assistant:
                 from tumblrkit.discovery import DiscoveryEngine
                 try:
                     detail=DiscoveryEngine(adapter.blog,adapter.token_file,adapter.transport,
-                                           token_provider=adapter.token_provider).recheck_candidate(candidate,include_content=True)
+                                           token_provider=adapter.token_provider).recheck_candidate(candidate,include_content=True,explicit=True)
                 except ValueError as exc:
                     failure=self._from_bridge(ActionResult(uuid.uuid4().hex,"tumblr.discover","failed",
                                                           {"error_code":str(exc)}),"conversation")
