@@ -29,6 +29,7 @@ from tumblrkit.result_operations import compose as compose_results, validate_ste
 from tumblrkit import dependent_plan
 from tumblrkit.plan_checkpoint import CheckpointError
 from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS
+from tumblrkit.official_controls import CONTROLS
 
 MODULES = (
     "account", "discovery", "library", "media", "engagement",
@@ -720,6 +721,10 @@ class Assistant:
             return self._pack("guidance","進行中の計画を保持しました。別の作業として開始してください。",False,recovery=True)
         if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
             return self._conversation(redact((message or "").strip()),goals)
+        if catalog_action in CONTROLS:
+            self.dialog["current"]=catalog_action
+            self.dialog["fields"]=dict(catalog_payload) if isinstance(catalog_payload,dict) else {}
+            return self._drain(goals)
         if catalog_action in OFFICIAL_OPERATIONS:
             return self._execute_owner(catalog_action, catalog_payload if isinstance(catalog_payload,dict) else {})
         if catalog_action in CATALOG_FIELDS:
