@@ -424,6 +424,10 @@ def main():
                     with page.expect_response(lambda res:res.url==base+"/assistant") as shortcut:
                         page.locator('[data-goal="投稿"]').click()
                     assert shortcut.value.json()["state"]=="input_required"
+                    expect(page.locator(".assistant-choices")).to_be_visible()
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as picked:
+                        page.locator(".assistant-choices").get_by_role("button",name="新規投稿文").click()
+                    assert picked.value.json()["state"]=="input_required"
                     expect(page.locator("#messages")).to_contain_text("投稿する本文")
                     with page.expect_response(lambda res:res.url==base+"/assistant"):
                         page.locator("#abort").click()
