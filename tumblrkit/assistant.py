@@ -666,6 +666,8 @@ class Assistant:
                 and not self.dialog.get("queue") and not self.dialog.get("registered_active")):
             self.dialog["choices"]=goals[0]
             return self._drain(goals)
+        if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")) and (selected_action is not None or catalog_action is not None):
+            return self._pack("guidance","進行中の計画を保持しました。別の作業として開始してください。",False,recovery=True)
         if catalog_action in OFFICIAL_OPERATIONS:
             return self._execute_owner(catalog_action, catalog_payload if isinstance(catalog_payload,dict) else {})
         if catalog_action in CATALOG_FIELDS:
@@ -816,7 +818,7 @@ class Assistant:
             return self._pack("guidance",redact("\n".join(x for x in (reply,question) if x) or "説明を生成できませんでした。")+"\n操作は実行していません。"+omitted,
                               False,recovery=True,provider=provider_name)
         if "result_steps" in plan:
-            if action or target or question or plan.get("fields") or "operations" in plan or not self.dialog.get("result_snapshot"):
+            if action or target or question or plan.get("fields") or "operations" in plan or "dependent_operations" in plan or not self.dialog.get("result_snapshot"):
                 return self._pack("invalid_response","取得済み結果の操作計画を確認できません。実行していません。",False,recovery=True,provider=provider_name)
             try:
                 validate_steps(plan["result_steps"])
@@ -833,7 +835,7 @@ class Assistant:
             self.dialog=blank_dialog()
             dependent_plan.initialize(self.dialog,commands)
             self.dialog["ai_provider"]=provider_name
-            return dependent_plan.report(self.dialog,self._drain(goals))
+            return self._drain(goals)
         if "operations" in plan:
             # Multi-step plans reuse the existing ordered conversation queue.
             # Validate the complete plan before any operation can execute.
@@ -1073,6 +1075,15 @@ class Assistant:
                     False, recovery=True, request_id=request_id)
             self.pending.clear()
             self.dialog = blank_dialog()
+        if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
+            if text.strip() in ("続ける","続けて","続行") and not self.dialog.get("current"):
+                return self._drain(goals)
+            if find_actions(text):
+                return self._pack("guidance","実行中の依存計画とは別の操作です。未処理の計画を保持しています。新しい操作は別の作業として開始してください。",False,recovery=True)
+            if self.dialog.get("current"):
+                ingest(self.dialog,text)
+                return self._drain(goals)
+            return self._pack("guidance","残りの計画を続ける場合は「続ける」と指示してください。",False,recovery=True)
         if self.dialog.get("registered_active") and not self.dialog.get("paused"):
             if text.strip() in ("続ける", "続けて", "続きを取得", "続行", "はい"):
                 return self._registered_batch(goals)
