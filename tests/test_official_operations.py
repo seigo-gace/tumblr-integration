@@ -264,3 +264,71 @@ class BlogPostQueryTests(unittest.TestCase):
             views=follow.get("views",[])
             self.assertEqual([x["candidate_id"] for x in views[-1]["rows"]],["source:123"])
             self.assertNotIn("secret",str(r))
+
+
+class DocumentedReadOptionTests(unittest.TestCase):
+    def reader(self):
+        t=Transport()
+        return t,TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+
+    def test_explicit_query_options_and_validation(self):
+        from urllib.parse import urlsplit,parse_qs
+        t,a=self.reader()
+        cases=[
+            ("tumblr_api.blog_likes",{"target":"source","before":"1000","limit":"1"},{"before":["1000"],"limit":["1"]}),
+            ("tumblr_api.user_likes",{"after":"1000","limit":"2"},{"after":["1000"],"limit":["2"]}),
+            ("tumblr_api.dashboard",{"limit":"1","post_type":"photo","since_id":"999","reblog_info":"true","notes_info":"false","post_format":"npf"},{"limit":["1"],"offset":["0"],"type":["photo"],"since_id":["999"],"reblog_info":["true"],"notes_info":["false"],"npf":["true"]}),
+            ("tumblr_api.queue",{"offset":"2","limit":"1","post_filter":"text"},{"offset":["2"],"limit":["1"],"filter":["text"]}),
+            ("tumblr_api.notifications",{"notification_types":'["like","follow"]',"rollups":"false","omit_post_ids":'["123","456"]'},{"types[0]":["like"],"types[1]":["follow"],"rollups":["false"],"omit_post_ids[0]":["123"],"omit_post_ids[1]":["456"]}),
+            ("tumblr_api.notes",{"target":"source:123","notes_mode":"conversation","before":"1595527574000000"},{"id":["123"],"mode":["conversation"],"before_timestamp":["1595527574000000"]}),
+        ]
+        for action,fields,expected in cases:
+            with self.subTest(action=action):
+                result=perform(a,action,fields)
+                self.assertEqual(parse_qs(urlsplit(t.calls[-1]).query),expected)
+                if action=="tumblr_api.queue":
+                    self.assertEqual(result["view"]["next_fields"],{**fields,"offset":"3"})
+        before=list(t.calls)
+        for action,fields in [
+            ("tumblr_api.user_likes",{"before":"100","offset":"0"}),
+            ("tumblr_api.blog_likes",{"target":"source","after":"100","before":"101"}),
+            ("tumblr_api.blocks",{"limit":"21"}),
+            ("tumblr_api.notifications",{"notification_types":'["invented"]'}),
+            ("tumblr_api.notes",{"target":"source:123","notes_mode":"unknown"}),
+        ]:
+            with self.assertRaises(ValueError):perform(a,action,fields)
+        self.assertEqual(t.calls,before)
+
+    def test_next_cursor_never_uses_remote_url_or_post_publish_time(self):
+        class CursorTransport(Transport):
+            def get(self,path,bearer):
+                if "/user/likes?" not in path:return super().get(path,bearer)
+                self.calls.append(path)
+                return {"meta":{"status":200},"response":{"liked_posts":[{"id_string":"123","timestamp":999,"summary":"fixture"}],"_links":{"next":{"href":"https://untrusted.invalid/?before=1","query_params":{"before":800}}}}}
+        t=CursorTransport()
+        a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        fields={"before":"1000","limit":"1"}
+        result=perform(a,"tumblr_api.user_likes",fields)
+        self.assertEqual(result["view"]["next_fields"],{**fields,"before":"800"})
+        perform(a,"tumblr_api.user_likes",result["view"]["next_fields"])
+        self.assertTrue(t.calls[-1].startswith("/v2/user/likes?"))
+        self.assertNotIn("untrusted",str(t.calls))
+        self.assertIsNone(perform(a,"tumblr_api.user_likes",{"before":"800"})["view"]["next_fields"])
+
+    def test_legacy_post_format_and_note_tags(self):
+        class FormatTransport(Transport):
+            def get(self,path,bearer):
+                if path.endswith("post_format=legacy"):
+                    self.calls.append(path)
+                    return {"meta":{"status":200},"response":{"id":"123","blog_name":"source","type":"photo","reblog_key":"private"}}
+                if "mode=reblogs_with_tags" in path:
+                    self.calls.append(path)
+                    return {"meta":{"status":200},"response":{"notes":[{"type":"reblog","timestamp":100,"blog_name":"source","tags":["tag-a","tag-b"]}]}}
+                return super().get(path,bearer)
+        t=FormatTransport()
+        a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        result=perform(a,"tumblr_api.post",{"target":"source:123","post_format":"legacy"})
+        self.assertIn("photo",str(result))
+        self.assertNotIn("reblog_key",str(result))
+        result=perform(a,"tumblr_api.notes",{"target":"source:123","notes_mode":"reblogs_with_tags"})
+        self.assertEqual(result["view"]["rows"][0]["title"],"tag-a, tag-b")
