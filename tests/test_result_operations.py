@@ -250,3 +250,38 @@ class ResultOperationsTests(unittest.TestCase):
         self.assertEqual(numbered_engagement_sequence("2番目の投稿をいいねして、リブログしてからフォローして"),(2,["engagement.01","engagement.03","engagement.05"]))
         for text in ("1番をフォローしないでリブログして","1番をフォローして2番をリブログして","1番をフォローしてフォローして","1番をリブログする方法"):
             self.assertIsNone(numbered_engagement_sequence(text),text)
+
+
+class FullCandidateScopeTests(unittest.TestCase):
+    @staticmethod
+    def many():
+        return [{"blog":"alpha","candidate_id":"alpha:"+str(i),"title":str(i),"type":"video" if i>100 else "image","result_index":i} for i in range(1,151)]
+
+    def test_selection_not_limited_by_display_size(self):
+        view=compose(self.many(),[{"op":"candidates","actions":["reblog"]}])
+        self.assertEqual(view["total"],150)
+        self.assertEqual(len(view["rows"]),150)
+        self.assertFalse(view["truncated"])
+        result=compose(view["rows"],[{"op":"type","value":"video"},{"op":"candidates","actions":["like"]}])
+        self.assertEqual([r["result_index"] for r in result["rows"]],list(range(101,151)))
+        limited=compose(view["rows"],[{"op":"limit","value":20},{"op":"candidates","actions":["view"]}])
+        self.assertEqual(len(limited["rows"]),20)
+
+    def test_assistant_refinement_and_snapshot_restart_keep_all(self):
+        from tumblrkit.assistant_snapshot import SnapshotStore
+        from tumblrkit.drafts import DraftStore
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        assistant=Assistant(bridge=Bridge({}),providers=[])
+        assistant.dialog["result_snapshot"]=self.many()
+        first=assistant._append_result_candidates({"text":""},[{"op":"candidates","actions":["reblog"]}])
+        self.assertEqual(first["views"][-1]["total"],150)
+        self.assertEqual(len(assistant.dialog["result_selection"]),150)
+        with TemporaryDirectory() as root:
+            assistant.snapshot_store=SnapshotStore(DraftStore(Path(root)/"drafts.db"),"scope")
+            token=assistant.snapshot_store.save(assistant.dialog["result_snapshot"],assistant.dialog["result_selection"])
+            restored=assistant.restore_snapshot("owner",token)
+            self.assertEqual(len(restored["view"]["rows"]),150)
+            response=assistant.turn("その中から動画だけ見せて",request_id=restored["context_id"],session_id="owner")
+            self.assertEqual([r["result_index"] for r in response["views"][-1]["rows"]],list(range(101,151)))
+            self.assertFalse(response["executed"])
