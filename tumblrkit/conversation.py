@@ -604,8 +604,12 @@ def bulk_follow_request(text):
         return None
     import unicodedata
     text=unicodedata.normalize("NFKC",text.strip())
-    end=r"(?:して(?:ください|くれ|ほしい)?|しろ|お願い(?:します)?|する)?[。！!]*"
+    end=r"(?:して(?:ください|くれ|ほしい)?|しろ|お願い(?:します)?|する)?(?:よ|ね)?[。！!]*"
     verb=r"(?:一括(?:で)?|まとめて)?フォロ(?:ー)?"
+    # An explicit request for every not-yet-followed blog in the current
+    # result is one scoped batch, not a blog name or a new AI request.
+    if re.fullmatch(r"(?:(?:今回の|この|その|表示中の|取得済みの)?(?:未フォロ(?:ー)?(?:の)?|(?:まだ)?フォロ(?:ー)?して(?:い)?ない)(?:ところ|所|ブログ|ユーザー|アカウント|対象|候補|もの)?)(?:を|は|だけ)?\s*(?:全部|全件|すべて|全て)?\s*"+verb+end,text):
+        return ("all",None)
     if re.fullmatch(r"(?:全部|全件|すべて|全て)(?:を)?\s*"+verb+end,text):
         return ("all",None)
     m=re.fullmatch(r"(.+?)(?:を|は)\s*((?:全部|全件|すべて|全て)\s*)?"+verb+end,text)

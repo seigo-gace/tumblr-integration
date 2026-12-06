@@ -759,7 +759,9 @@ class Assistant:
             item=record["pending"].get(request_id)
             direct=single_owner_request(message)
             if (re.fullmatch(r"(?:はい|実行して|実行|承認|確認しました|お願いします)[。！!]*",message)
-                    or (isinstance(item,tuple) and item[0]=="engagement.follow" and direct==("follow",""))):
+                    or (isinstance(item,tuple) and item[0]=="engagement.follow" and direct==("follow",""))
+                    or (isinstance(item,dict) and item.get("kind")=="bulk_follow" and item.get("all_results") is True
+                        and bulk_follow_request(message)==("all",None))):
                 args["confirm"]=True
             elif record["dialog"].get("dependent_plan") or (isinstance(item,dict) and item.get("kind") in ("bulk_follow","registered_bulk_follow")) or not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
                 return self._pack("confirmation_required", "表示した対象を実行する場合は「実行して」と返信するか、別の対象を指定してください。",
@@ -2081,37 +2083,49 @@ class Assistant:
             names=list(dict.fromkeys(indexed[n] for n in targets))
         else:
             names=[]
-        if not names or len(names)>50:
+        if not names or (mode!="all" and len(names)>50):
             return self._pack("guidance",
-                "一括フォローする対象を確定できません。巡回結果の番号（例：1〜10番を一括フォローして）または選択済みブログを指定してください。1回につき最大50ブログです。フォローしていません。",
+                "現在の取得結果にフォロー対象がありません。巡回・投稿取得を行うか、対象ブログを指定してください。フォローは実行していません。" if not names else
+                "番号・名前の個別指定は一度に50ブログまでです。取得済み結果をすべて対象にする場合は「全部フォローして」と指示してください。",
                 False,recovery=True,provider="conversation")
-        return self._prepare_bulk_follow(names)
+        return self._prepare_bulk_follow(names,all_results=(mode=="all"))
 
-    def _prepare_bulk_follow(self, names):
+    def _prepare_bulk_follow(self, names, all_results=False):
         # Exact owner-selected, locally observed targets only. No automatic
         # selection from a patrol and no provider calls before approval.
-        if not 1<=len(names)<=50 or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",name) for name in names):
+        if not names or (not all_results and len(names)>50) or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",name) for name in names):
             return self._pack("failed","一括フォロー対象が不正です。実行していません。",False,recovery=True)
         names=list(dict.fromkeys(names))
         adapter=self.bridge.adapters.get("engagement")
         preview=getattr(adapter,"preview",None)
         if not callable(preview):
             return self._pack("not_connected","フォロー機能が未接続です。実行していません。",False,recovery=True)
+        eligible=[]
+        excluded=[]
         try:
             for name in names:
-                candidate=preview("engagement.follow",name)
-                if not isinstance(candidate,dict) or candidate.get("blog")!=name:
-                    raise ValueError("engagement_target_missing")
+                try:
+                    candidate=preview("engagement.follow",name)
+                    if not isinstance(candidate,dict) or candidate.get("blog")!=name:
+                        raise ValueError("engagement_target_missing")
+                except ValueError:
+                    if not all_results:raise
+                    excluded.append(name)
+                else:
+                    eligible.append(name)
         except (ValueError,OSError,sqlite3.Error):
             return self._pack("failed","対象に保存されていない、除外済み、または確認できないブログがあります。フォローしていません。",False,recovery=True)
-        rows=self.dialog.get("last_rows",[])
-        self.dialog=blank_dialog()
-        self.dialog["last_rows"]=rows
+        if not eligible:
+            return self._pack("guidance","現在の取得結果に実行可能なフォロー対象がありません。フォローしていません。",False,recovery=True,provider="conversation")
+        names=eligible
+        context={k:self.dialog[k] for k in ("last_rows","result_snapshot","result_selection") if k in self.dialog}
+        self.dialog={**blank_dialog(),**context}
         self.pending.clear()
         request_id=uuid.uuid4().hex
-        self.pending[request_id]={"kind":"bulk_follow","names":names}
+        self.pending[request_id]={"kind":"bulk_follow","names":names,"all_results":all_results}
         return self._pack("confirmation_required",
-            "選択したブログ "+str(len(names))+"件を一括フォローします。\n"+"\n".join(names)+
+            "選択したブログ "+str(len(names))+"件のフォロー状態を確認し、未フォローの対象をフォローします。\n"+"\n".join(names)+
+            ("\n除外・確認不可 "+str(len(excluded))+"件は実行対象外です。" if excluded else "")+
             "\n確認後は順次実行し、既存の利用間隔・上限を守ります。結果未確認の操作は自動再送しません。画面を開いたままにしてください。",
             False,recovery=True,request_id=request_id,action="engagement.follow",provider="conversation")
 
