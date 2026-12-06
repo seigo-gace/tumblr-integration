@@ -252,12 +252,14 @@ class BlogPostQueryTests(unittest.TestCase):
         t.get=get
         a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
         with app(adapters={"tumblr":a}) as (server,root,oauth):
+            from tests.assistant_acceptance_support import candidate
+            candidate(server.httpd.discovery_store,blog="source",post="124")
             r=request(server,message="指定ブログの投稿を条件指定して取得する\n対象: source")
             self.assertEqual(r["state"],"completed",r)
             self.assertEqual(r["view"]["rows"][0]["candidate_id"],"source:123")
             self.assertNotIn("candidate_id",r["view"]["rows"][1])
             self.assertEqual(server.httpd.discovery_store.candidate("source:123")["state"],"visible")
-            with self.assertRaises(ValueError):server.httpd.discovery_store.candidate("source:124")
+            self.assertEqual(server.httpd.discovery_store.candidate("source:124")["state"],"unavailable")
             follow=request(server,message="その中からリブログ候補を見せて",request_id=r["context_id"])
             views=follow.get("views",[])
             self.assertEqual([x["candidate_id"] for x in views[-1]["rows"]],["source:123"])

@@ -9,6 +9,7 @@ import re
 from urllib.parse import quote, urlencode
 
 from tumblrkit.tumblr_read import OfficialTransport, normalize_blog, token_from_file
+from tumblrkit.official_posts import FIELDS as BLOG_POST_FIELDS
 
 
 @dataclass(frozen=True)
@@ -26,7 +27,7 @@ OPERATIONS = {
     "tumblr_api.user_info": Operation("Tumblrのアカウント情報を見る", "/v2/user/info"),
     "tumblr_api.limits": Operation("TumblrのAPI利用上限を見る", "/v2/user/limits"),
     "tumblr_api.blog_info": Operation("ブログの詳細情報を見る", "/v2/blog/{blog}/info", ("target",)),
-    "tumblr_api.blog_posts": Operation("指定ブログの投稿を条件指定して取得する", "/v2/blog/{blog}/posts", ("target","post_type","post_id","post_tags","limit","offset","before","after","sort","post_format","post_filter","reblog_info","notes_info"), ("post_type","post_id","post_tags","limit","offset","before","after","sort","post_format","post_filter","reblog_info","notes_info"), "posts"),
+    "tumblr_api.blog_posts": Operation("指定ブログの投稿を条件指定して取得する", "/v2/blog/{blog}/posts", BLOG_POST_FIELDS, BLOG_POST_FIELDS[1:], "posts"),
     "tumblr_api.filtered_tags": Operation("Tumblrのフィルター済みタグ一覧を見る", "/v2/user/filtered_tags", response_key="filtered_tags"),
     "tumblr_api.filtered_content": Operation("Tumblrのフィルター済み内容一覧を見る", "/v2/user/filtered_content", response_key="filtered_content"),
     "tumblr_api.queue": Operation("Tumblr本体の予約投稿一覧を見る", "/v2/blog/{owner}/posts/queue", ("offset",), ("offset",), "posts"),

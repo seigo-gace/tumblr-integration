@@ -197,6 +197,27 @@ def main():
                         page.locator("#abort").click()
                     assert reply.value.json()["state"]=="aborted"
                     print("CHROMIUM_SECURE_INVITE_INPUT_NO_SECRET_ECHO=PASS",flush=True)
+                    # Validate the actual rendered schema and exact next-page payload.
+                    def official_query(route):
+                        import json
+                        body=route.request.post_data_json
+                        if body.get("catalog_action")=="tumblr_api.blog_posts":
+                            assert body["catalog_payload"]=={"target":"source","post_type":"photo","offset":"1","limit":"1"}
+                            view={"kind":"records","status":"connected","title":"条件指定投稿の次ページ","columns":["name","title"],"rows":[{"name":"124","title":"次の投稿"}],"total":1}
+                        else:
+                            view={"kind":"records","status":"connected","title":"公式取得UI検証","columns":["name","uuid"],"rows":[{"name":"example","uuid":"t:AbCd123"}],"total":1,"api_page":True,"operation_id":"tumblr_api.blog_posts","next_fields":{"target":"source","post_type":"photo","offset":"1","limit":"1"}}
+                        route.fulfill(status=200,content_type="application/json",body=json.dumps({"state":"completed","text":"公式取得の隔離表示","view":view,"executed":True}))
+                    page.route("**/assistant",official_query)
+                    page.locator("#instruction").fill("公式取得の隔離表示")
+                    with page.expect_response(lambda res:res.url==base+"/assistant"):
+                        page.locator("#send").click()
+                    expect(page.locator("#messages")).to_contain_text("t:AbCd123")
+                    expect(page.locator("#messages").get_by_role("columnheader",name="UUID",exact=True)).to_be_visible()
+                    with page.expect_response(lambda res:res.url==base+"/assistant"):
+                        page.get_by_role("button",name="公式APIから次のページを取得").last.click()
+                    expect(page.locator("#messages")).to_contain_text("次の投稿")
+                    page.unroute("**/assistant",official_query)
+                    print("CHROMIUM_UUID_AND_EXACT_QUERY_CONTINUATION=PASS",flush=True)
                     tags=["検証"+str(i)+"日"*50 for i in range(220)]
                     data="\n".join(tags)
                     assert len(data)>2000 and len(data.encode("utf-8"))>32768

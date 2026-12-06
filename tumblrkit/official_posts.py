@@ -65,7 +65,7 @@ def result(data,target,args,params,store=None):
     if not isinstance(posts,list) or len(posts)>params["limit"]:raise ValueError("tumblr_api_response_unverified")
     if "id" in params and len(posts)!=1:raise ValueError("tumblr_api_response_unverified")
     blocked=store.excluded_blogs() if store else set()
-    rows=[];candidates=[];seen=set()
+    rows=[];candidates=[];seen=set();unavailable=[]
     for item in posts:
         if not isinstance(item,dict):raise ValueError("tumblr_api_response_unverified")
         raw=item.get("id_string",item.get("id"))
@@ -86,7 +86,13 @@ def result(data,target,args,params,store=None):
             if store and candidate:
                 candidates.append(candidate)
                 row.update({k:candidate[k] for k in ("blog","candidate_id","title","type","date","thumbnail_url","url")})
+        elif item.get("state") in ("private","draft","queued"):
+            unavailable.append(target+":"+ident)
         rows.append(row)
+    if store:
+        # Only explicit non-public state for an exact observed post invalidates
+        # an old discovery candidate. A missing result is never deletion proof.
+        for ident in unavailable:store.mark_unavailable(ident)
     if store and candidates:
         source="official:blog_posts:"+hashlib.sha256(json.dumps([target,params],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         store.save_page(source,[{"name":target,"url":"https://"+target+".tumblr.com"}],candidates,0,True)
