@@ -539,7 +539,7 @@ class Assistant:
             if record and record["dialog"].get("dependent_plan"):
                 dialog=record["dialog"]
                 for item in dialog["dependent_plan"].values():
-                    if item["state"] in ("PLANNED","READY","NEEDS_INPUT","NEEDS_USER_ACTION"):
+                    if item["state"] in ("PLANNED","READY","NEEDS_INPUT","NEEDS_USER_ACTION","RATE_WAIT"):
                         item["state"]="CANCELLED"
                 dialog["queue"]=[]
                 dialog["current"]=None
@@ -1477,8 +1477,12 @@ class Assistant:
             code = str(exc)
             if not re.fullmatch(r"[A-Za-z0-9_]{1,80}", code):
                 code = "operation_failed"
-            return self._pack("failed", "操作を完了できませんでした（" + code + "）。完了扱いしません。",
+            response=self._pack("failed", "操作を完了できませんでした（" + code + "）。完了扱いしません。",
                               False, recovery=True, action=action, provider="conversation")
+            if code in dependent_plan.UNKNOWN_EFFECT_CODES:
+                response["error_code"]=code
+                response["text"]="操作の反映結果が不明です（"+code+"）。再送せず、既存の照合経路で確認してください。"
+            return response
         if not isinstance(result, dict) or result.get("verified") is not True:
             return self._pack("failed", "操作の結果を確認できません。完了扱いしません。",
                               False, recovery=True, action=action, provider="conversation")
