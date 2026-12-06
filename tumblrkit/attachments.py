@@ -15,7 +15,7 @@ OFFICE_TYPES = {
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".zip": "application/zip",
 }
-ALLOWED_TYPES = IMAGE_TYPES | {"application/pdf", "text/plain"} | set(OFFICE_TYPES.values())
+ALLOWED_TYPES = IMAGE_TYPES | {"audio/mpeg","video/mp4","application/pdf", "text/plain"} | set(OFFICE_TYPES.values())
 ID_RE = re.compile(r"[0-9a-f]{32}\Z")
 
 
@@ -32,6 +32,10 @@ def sniff_type(data, name=""):
         return "image/gif"
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
+    if Path(name).suffix.lower()==".mp3" and (data.startswith(b"ID3") or len(data)>=4 and data[0]==255 and data[1]&224==224 and data[1]&6!=0):
+        return "audio/mpeg"
+    if Path(name).suffix.lower()==".mp4" and len(data)>=16 and data[4:8]==b"ftyp":
+        return "video/mp4"
     if data.startswith(b"%PDF-"):
         return "application/pdf"
     if data.startswith((bytes.fromhex("504b0304"), bytes.fromhex("504b0506"))):

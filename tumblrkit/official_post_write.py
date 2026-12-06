@@ -35,10 +35,10 @@ LEGACY_TYPES={
 }
 BLOCKS={
     "text":{"type","text","subtype","indent_level","formatting"},
-    "image":{"type","media","alt_text","caption"},
-    "link":{"type","url","title","description","author","site_name","poster"},
-    "audio":{"type","url","media","provider","title","artist","album","poster","embed_url"},
-    "video":{"type","url","media","provider","poster","embed_url","duration","can_autoplay_on_cellular"},
+    "image":{"type","media","alt_text","caption","attribution","poster"},
+    "link":{"type","url","title","description","author","site_name","poster","attribution"},
+    "audio":{"type","url","media","provider","title","artist","album","poster","embed_url","embed_html","attribution"},
+    "video":{"type","url","media","provider","poster","embed_url","embed_html","embed_iframe","duration","can_autoplay_on_cellular","attribution"},
 }
 def invalid():
     raise ValueError("official_post_spec_invalid")
@@ -56,49 +56,103 @@ def url(value):
 def integer(value,low,high):
     if type(value) is not int or not low<=value<=high:invalid()
 
-def media(obj):
-    if not isinstance(obj,dict) or set(obj)-{"url","type","width","height"} or "url" not in obj:invalid()
-    url(obj["url"])
+def media(obj,upload=False):
+    from tumblrkit.official_post_media import reference
+    if not isinstance(obj,dict) or set(obj)-({"url","type","width","height","attachment_id","media_job_id"} if upload else {"url","type","width","height"}):invalid()
+    ref=reference(obj)
+    if ref:
+        if not upload or "url" in obj:invalid()
+    elif "url" not in obj:invalid()
+    else:url(obj["url"])
     if "type" in obj and not re.fullmatch(r"(?:image|audio|video)/[a-zA-Z0-9.+-]+",text(obj["type"],80)):invalid()
     for k in ("width","height"):
         if k in obj:integer(obj[k],1,100000)
 
-def media_list(items):
+def media_list(items,upload=False):
     if not isinstance(items,list) or not items:invalid()
-    for item in items:media(item)
+    for item in items:media(item,upload)
+
+def blog_info(obj):
+    if not isinstance(obj,dict) or set(obj)-{"uuid","name","url"} or not isinstance(obj.get("uuid"),str) or not re.fullmatch(r"t:[A-Za-z0-9_-]{1,128}",obj["uuid"]):invalid()
+    if "name" in obj:normalize_blog(obj["name"])
+    if "url" in obj:url(obj["url"])
+
+def attribution(obj):
+    if not isinstance(obj,dict):invalid()
+    kind=obj.get("type")
+    if kind=="link":
+        if set(obj)!={"type","url"}:invalid()
+    elif kind=="blog":
+        if set(obj)-{"type","blog","url"} or "blog" not in obj:invalid()
+        blog_info(obj["blog"])
+    elif kind=="post":
+        if set(obj)!={"type","post","blog","url"}:invalid()
+        blog_info(obj["blog"])
+        post=obj["post"]
+        if not isinstance(post,dict) or set(post)!={"id"}:invalid()
+        ident=post["id"]
+        if type(ident) not in (str,int) or not re.fullmatch(r"[1-9][0-9]{0,24}",str(ident)):invalid()
+    elif kind=="app":
+        if set(obj)-{"type","url","app_name","display_text","logo"} or "url" not in obj:invalid()
+        for k in ("app_name","display_text"):
+            if k in obj:text(obj[k],4096)
+        if "logo" in obj:media(obj["logo"])
+    else:invalid()
+    if "url" in obj:url(obj["url"])
 
 def formatting(items,value):
     if not isinstance(items,list):invalid()
     for item in items:
-        if not isinstance(item,dict) or set(item)-{"start","end","type","url","hex"} or not {"start","end","type"}<=set(item):invalid()
+        if not isinstance(item,dict) or set(item)-{"start","end","type","url","hex","blog"} or not {"start","end","type"}<=set(item):invalid()
         integer(item["start"],0,len(value));integer(item["end"],item["start"]+1,len(value))
         kind=item["type"]
-        if kind not in ("bold","italic","strikethrough","small","link","color"):invalid()
+        if kind not in ("bold","italic","strikethrough","small","link","color","mention"):invalid()
         if kind=="link":
             if set(item)!={"start","end","type","url"}:invalid()
             url(item["url"])
         elif kind=="color":
             if set(item)!={"start","end","type","hex"} or not re.fullmatch(r"#[0-9A-Fa-f]{6}",text(item["hex"],7)):invalid()
+        elif kind=="mention":
+            if set(item)!={"start","end","type","blog"}:invalid()
+            blog_info(item["blog"])
         elif set(item)!={"start","end","type"}:invalid()
 
 def content(items):
-    if not isinstance(items,list) or len(items)>250:invalid()
+    if not isinstance(items,list) or len(items)>1000:invalid()
+    counts={};mentions=links=0
     for block in items:
         if not isinstance(block,dict) or not isinstance(block.get("type"),str) or block["type"] not in BLOCKS or set(block)-BLOCKS[block["type"]]:invalid()
         kind=block["type"]
+        counts[kind]=counts.get(kind,0)+1
+        if counts[kind]>{"image":30,"link":10,"audio":10,"video":10}.get(kind,1000):invalid()
         if kind=="text":
             value=text(block.get("text"),4096)
             if "subtype" in block and block["subtype"] not in ("heading1","heading2","quirky","quote","indented","chat","ordered-list-item","unordered-list-item"):invalid()
             if "indent_level" in block:integer(block["indent_level"],0,7)
-            if "formatting" in block:formatting(block["formatting"],value)
-        elif kind=="image":media_list(block.get("media"))
+            if "formatting" in block:
+                formatting(block["formatting"],value)
+                mentions+=sum(x["type"]=="mention" for x in block["formatting"])
+                links+=sum(x["type"]=="link" for x in block["formatting"])
+                if mentions>50 or links>100:invalid()
+        elif kind=="image":media_list(block.get("media"),True)
         elif kind=="link":url(block.get("url"))
         else:
-            if not isinstance(block.get("provider"),str) or not block["provider"] or not ({"media","url"}&set(block)):invalid()
-            if "media" in block:media(block["media"])
+            from tumblrkit.official_post_media import reference
+            ref=reference(block.get("media",{}))
+            if not ({"media","url"}&set(block)) or (not ref and not block.get("provider")):invalid()
+            if "provider" in block and (not isinstance(block["provider"],str) or not block["provider"]):invalid()
+            if ref and block.get("provider","tumblr")!="tumblr":invalid()
+            if "media" in block:media(block["media"],True)
         for key in ("url","embed_url"):
             if key in block:url(block[key])
         if "poster" in block:media_list(block["poster"])
+        if "attribution" in block:attribution(block["attribution"])
+        if "embed_html" in block:text(block["embed_html"])
+        if "embed_iframe" in block:
+            frame=block["embed_iframe"]
+            if not isinstance(frame,dict) or set(frame)!={"url","width","height"}:invalid()
+            url(frame["url"])
+            integer(frame["width"],1,100000);integer(frame["height"],1,100000)
         for key in ("alt_text","caption","title","description","author","site_name","provider","artist","album"):
             if key in block:text(block[key],4096)
         if "duration" in block:integer(block["duration"],0,2**31-1)
@@ -162,10 +216,17 @@ def parse(action,raw):
         else:
             if not isinstance(kind,str) or kind not in LEGACY_TYPES:invalid()
             optional,required=LEGACY_TYPES[kind]
+            if "upload_refs" in body:
+                from tumblrkit.official_post_media import reference
+                refs=body["upload_refs"]
+                if kind not in ("photo","audio","video") or not isinstance(refs,list) or not refs or (kind!="photo" and len(refs)!=1):invalid()
+                if any(not isinstance(obj,dict) or not reference(obj) or len(obj)!=1 for obj in refs):invalid()
+                if required&set(body):invalid()
+                required=set();optional=optional|{"upload_refs"}
             if set(body)-LEGACY_COMMON-optional or not required<=set(body):invalid()
-            for k in optional&set(body):text(body[k])
+            for k in (optional-{"upload_refs"})&set(body):text(body[k])
             for k in ({"url","thumbnail","link","external_url"}|({"source"} if kind=="photo" else set()))&set(body):url(body[k])
-            if kind=="video":url(body["embed"]) # URI form; HTML embed and binary upload are separate remaining variants.
+            if kind=="video" and "embed" in body and not body["embed"].lstrip().startswith("<"):url(body["embed"])
         if "format" in body and body["format"] not in ("html","markdown"):invalid()
         if "native_inline_images" in body and type(body["native_inline_images"]) is not bool:invalid()
         body.setdefault("tweet","off")
@@ -191,13 +252,15 @@ def prepare(action,payload):
             raw=explicit_post_target(raw)
             if not raw:invalid()
         else:
-            if not isinstance(raw,str) or not re.fullmatch(r"[1-9][0-9]{0,24}",raw):invalid()
+            if not isinstance(raw,str) or not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,62}:)?[1-9][0-9]{0,24}",raw):invalid()
         out["target"]=raw
     if "post_spec" in fields:
         body=parse(action,payload.get("post_spec","{}"))
         out["post_spec"]=json.dumps(body,ensure_ascii=False,sort_keys=True,separators=(",",":"))
     # The entire normalized spec is shown in the existing confirmation UI.
-    return out,name+"。接続済み自ブログのみ。対象："+out.get("target","新規")+"。投稿仕様："+out.get("post_spec","削除")+"。"
+    from tumblrkit.official_post_media import has_uploads
+    warning="。添付ファイルを公開する権利を確認して承認してください" if "post_spec" in out and has_uploads(json.loads(out["post_spec"])) else ""
+    return out,name+"。接続済み自ブログのみ。対象："+out.get("target","新規")+"。投稿仕様："+out.get("post_spec","削除")+warning+"。"
 
 def _post(adapter,blog,ident,bearer,fmt="npf"):
     data=_response(adapter,"/v2/blog/"+blog+".tumblr.com/posts/"+ident+"?post_format="+fmt,bearer)
@@ -255,15 +318,39 @@ def verify(adapter,owner,action,fields,ident,bearer):
         expected=body["state"]
         if actual.get("state") not in (("queue","queued") if expected=="queue" else (expected,)):invalid()
     if "tags" in body and (not isinstance(actual.get("tags"),list) or sorted(actual["tags"])!=sorted(body["tags"].split(",") if body["tags"] else [])):invalid()
+    from tumblrkit.official_post_media import has_uploads, verify_uploaded_content
+    uploaded=has_uploads(body)
     if fmt=="npf":
         for key in ("content","layout","interactability_reblog","source_url"):
-            if key in body and not subset(body[key],actual.get(key)):invalid()
+            if key not in body:continue
+            if key=="content" and uploaded:
+                if not verify_uploaded_content(body[key],actual.get(key),subset):invalid()
+            elif not subset(body[key],actual.get(key)):invalid()
     else:
         for key in ("type","title","body","quote","source","url","description","conversation","caption"):
             if key in body and key not in ("source",) and not subset(body[key],actual.get("text" if key=="quote" else key)):invalid()
     # Provider normalizes several optional values; mark those variants as
     # acknowledged unless an independent field can be compared exactly.
     unverifiable=set(body)-({"state","tags","content","layout","interactability_reblog","source_url","send_to_twitter"} if fmt=="npf" else {"state","tags","type","title","body","quote","url","description","conversation","caption","tweet"})
+    if "publish_on" in body:
+        scheduled=actual.get("scheduled_publish_time")
+        try:
+            observed=datetime.fromtimestamp(scheduled,timezone.utc) if type(scheduled) is int else datetime.fromisoformat(scheduled.replace("Z","+00:00"))
+            expected=datetime.fromisoformat(body["publish_on"].replace("Z","+00:00"))
+        except (ValueError,TypeError,AttributeError,OverflowError,OSError):pass
+        else:
+            if observed!=expected:invalid()
+            unverifiable.discard("publish_on")
+    if "hide_trail" in body and body["hide_trail"] is True and isinstance(actual.get("trail"),list):
+        if actual["trail"]:invalid()
+        unverifiable.discard("hide_trail")
+    if uploaded:
+        if fmt=="legacy":
+            kind=body["type"]
+            if kind=="photo" and (not isinstance(actual.get("photos"),list) or len(actual["photos"])!=len(body["upload_refs"])):invalid()
+            if kind=="audio" and not (actual.get("audio_url") or actual.get("player")):invalid()
+            if kind=="video" and not (actual.get("video_url") or actual.get("player")):invalid()
+        unverifiable.add("media_bytes")
     if body.get("send_to_twitter") is True or body.get("tweet","off")!="off":unverifiable.add("crosspost")
     result={"target":owner+":"+ident,"view":{"kind":"records","status":"connected","title":"Tumblr投稿結果","columns":["name","status"],"rows":[{"name":ident,"status":actual.get("state","取得済み")}],"total":1}}
     if unverifiable:
@@ -275,6 +362,10 @@ def perform(adapter,action,payload,drafts,writer,rejected_type):
     fields,desc=prepare(action,payload)
     if adapter is None or drafts is None:raise ValueError("operation_not_connected")
     owner=normalize_blog(adapter.blog)
+    if "target" in fields and not action.endswith("_reblog") and ":" in fields["target"]:
+        blog,ident=fields["target"].split(":")
+        if blog!=owner:raise ValueError("oauth_owner_not_verified")
+        fields["target"]=ident
     base="/v2/blog/"+owner+".tumblr.com/"
     delete=action.endswith("_delete");edit=action.endswith("_edit");reblog=action.endswith("_reblog")
     body=json.loads(fields["post_spec"]) if not delete else {"id":fields["target"]}
@@ -287,6 +378,15 @@ def perform(adapter,action,payload,drafts,writer,rejected_type):
             verify(a,o,act,f,f["target"],b)
             return True
         return execute(adapter,owner,action,fields,desc,(path,method,body,status,scope),observe,drafts,writer,rejected_type,wire_preflight=preflight)
-    return execute(adapter,owner,action,fields,desc,(path,method,body,status,scope),None,drafts,writer,rejected_type,
-                   wire_preflight=preflight if edit or reblog or "publish_on" in body else None,
+    from tumblrkit.official_post_media import has_uploads, bind_uploads, BoundWriter
+    upload=has_uploads(body)
+    bound=BoundWriter(writer,legacy="_legacy_" in action)
+    def prepare_wire(a,o,act,f,b,bearer):
+        b=preflight(a,o,act,f,b,bearer)
+        if upload:
+            b,bound.files=bind_uploads(a.publisher,b,"_legacy_" in act)
+        return b
+    return execute(adapter,owner,action,fields,desc,(path,method,body,status,scope),None,drafts,bound,rejected_type,
+                   wire_preflight=prepare_wire if upload or edit or reblog or "publish_on" in body else None,
+                   wire_preflight_calls=int(edit or reblog),
                    response_observer=lambda a,o,f,i,b:verify(a,o,action,f,i,b))

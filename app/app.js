@@ -932,6 +932,12 @@
       const text=document.createElement("span");
       text.textContent=record.name;
       row.appendChild(text);
+      if(/^(image\/|audio\/|video\/)/.test(record.media_type)&&/^[0-9a-f]{32}$/.test(record.id)){
+        const ref=document.createElement("button");
+        ref.type="button";ref.textContent="投稿用添付ID";
+        ref.addEventListener("click",()=>{const input=document.getElementById("instruction");input.value+=(input.value?"\n":"")+"添付ID: "+record.id;input.focus();});
+        row.appendChild(ref);
+      }
       bubble.appendChild(row);
     }
     messages.appendChild(bubble);

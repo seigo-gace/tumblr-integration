@@ -155,7 +155,9 @@ class ContinuationTests(unittest.TestCase):
         self.assertEqual(first["remaining_operations"],1)
         self.assertEqual(seen,["library.01"])
         second=assistant.turn("続ける",request_id=first["request_id"],session_id="owner")
-        self.assertEqual(second["state"],"completed",second)
+        self.assertEqual(second["state"],"failed",second)
+        self.assertTrue(second["plan_partial"])
+        self.assertEqual([row["state"] for row in second["execution_steps"]],["FAILED","SUCCEEDED"])
         self.assertEqual(seen,["library.01","media.07"])
 
     def test_every_shortcut_requests_a_choice_without_executing(self):
