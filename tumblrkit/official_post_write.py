@@ -119,7 +119,7 @@ def formatting(items,value):
 
 def content(items):
     if not isinstance(items,list) or len(items)>1000:invalid()
-    counts={};mentions=links=0
+    counts={};mentions=links=native_videos=0
     for block in items:
         if not isinstance(block,dict) or not isinstance(block.get("type"),str) or block["type"] not in BLOCKS or set(block)-BLOCKS[block["type"]]:invalid()
         kind=block["type"]
@@ -142,6 +142,9 @@ def content(items):
             if not ({"media","url"}&set(block)) or (not ref and not block.get("provider")):invalid()
             if "provider" in block and (not isinstance(block["provider"],str) or not block["provider"]):invalid()
             if ref and block.get("provider","tumblr")!="tumblr":invalid()
+            if kind=="video" and (ref or block.get("provider")=="tumblr"):
+                native_videos+=1
+                if native_videos>1:invalid()
             if "media" in block:media(block["media"],True)
         for key in ("url","embed_url"):
             if key in block:url(block[key])
@@ -333,14 +336,17 @@ def verify(adapter,owner,action,fields,ident,bearer):
     # acknowledged unless an independent field can be compared exactly.
     unverifiable=set(body)-({"state","tags","content","layout","interactability_reblog","source_url","send_to_twitter"} if fmt=="npf" else {"state","tags","type","title","body","quote","url","description","conversation","caption","tweet"})
     if "publish_on" in body:
-        scheduled=actual.get("scheduled_publish_time")
-        try:
-            observed=datetime.fromtimestamp(scheduled,timezone.utc) if type(scheduled) is int else datetime.fromisoformat(scheduled.replace("Z","+00:00"))
-            expected=datetime.fromisoformat(body["publish_on"].replace("Z","+00:00"))
-        except (ValueError,TypeError,AttributeError,OverflowError,OSError):pass
-        else:
+        expected=datetime.fromisoformat(body["publish_on"].replace("Z","+00:00"))
+        observed_times=[]
+        for key in ("scheduled_publish_time","publish_on"):
+            scheduled=actual.get(key)
+            try:
+                observed=datetime.fromtimestamp(scheduled,timezone.utc) if type(scheduled) is int else datetime.fromisoformat(scheduled.replace("Z","+00:00"))
+            except (ValueError,TypeError,AttributeError,OverflowError,OSError):continue
+            if observed.tzinfo is None:continue
             if observed!=expected:invalid()
-            unverifiable.discard("publish_on")
+            observed_times.append(observed)
+        if observed_times:unverifiable.discard("publish_on")
     if "hide_trail" in body and body["hide_trail"] is True and isinstance(actual.get("trail"),list):
         if actual["trail"]:invalid()
         unverifiable.discard("hide_trail")

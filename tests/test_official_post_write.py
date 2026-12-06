@@ -72,6 +72,32 @@ class PostFixture:
         return {"meta":{"status":status[0]},"response":{"id":ident}}
 
 class OfficialPostWriteTests(unittest.TestCase):
+    def test_native_video_limit_keeps_third_party_video_available(self):
+        native={"type":"video","provider":"tumblr","media":{"url":"https://example.org/native.mp4"}}
+        external={"type":"video","provider":"youtube","url":"https://www.youtube.com/watch?v=abc"}
+        action="tumblr_api.post_npf_create"
+        prepare(action,{"post_spec":json.dumps({"content":[native,external,external],"state":"draft"})})
+        with self.assertRaisesRegex(ValueError,"official_post_spec_invalid"):
+            prepare(action,{"post_spec":json.dumps({"content":[native,native],"state":"draft"})})
+
+    def test_schedule_readback_accepts_iso_field_and_rejects_conflicts(self):
+        from tumblrkit.official_post_write import verify
+        from datetime import datetime,timezone
+        f=PostFixture()
+        stamp="2099-01-01T00:00:00+00:00"
+        body={"content":[{"type":"text","text":"scheduled"}],"state":"queue","publish_on":stamp}
+        action="tumblr_api.post_npf_create"
+        fields,_=prepare(action,{"post_spec":json.dumps(body)})
+        f.posts["123"]={**body,"state":"queued"}
+        result=verify(f.adapter(),"owner",action,fields,"123","fixture")
+        self.assertNotEqual(result.get("effect_verification"),"acknowledged")
+        f.posts["123"]["scheduled_publish_time"]=int(datetime.fromisoformat(stamp).timestamp())+60
+        with self.assertRaisesRegex(ValueError,"official_post_spec_invalid"):
+            verify(f.adapter(),"owner",action,fields,"123","fixture")
+        del f.posts["123"]["scheduled_publish_time"]
+        del f.posts["123"]["publish_on"]
+        self.assertEqual(verify(f.adapter(),"owner",action,fields,"123","fixture").get("effect_verification"),"acknowledged")
+
     def test_all_routes_and_readback(self):
         f=PostFixture()
         with TemporaryDirectory() as root:

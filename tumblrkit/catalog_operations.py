@@ -7,7 +7,7 @@ explicit engagement undo, and nothing selects a paid model.
 import sqlite3
 from datetime import datetime, timezone
 
-from tumblrkit.attachments import AttachmentError
+from tumblrkit.attachments import AttachmentError, IMAGE_TYPES
 from tumblrkit.core import create_campaign
 from tumblrkit.integration import CoreLinkStore
 
@@ -99,7 +99,7 @@ def _attach(drafts, attachments, media, payload):
             described = attachments.describe(attachment_ids)
         except AttachmentError as exc:
             raise ValueError("publisher_attachment_invalid") from exc
-        if any(not item["media_type"].startswith("image/") for item in described):
+        if any(item["media_type"] not in IMAGE_TYPES | {"audio/mpeg","video/mp4"} for item in described):
             raise ValueError("publisher_attachment_invalid")
     jobs = []
     if job_ids:
