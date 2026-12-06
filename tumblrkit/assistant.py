@@ -526,7 +526,7 @@ class Assistant:
                     and (direct or registration or (args["message"] or "").startswith("一括フォロー\n") or bulk_follow_request(args["message"]) is not None or args.get("selected_action") in ("tumblr.discover","tumblr.list_posts","engagement.like","engagement.reblog") or (args["message"] or "").strip() in
                          ("登録タグ一覧","登録タグを表示","登録したタグを確認","登録済みタグ一覧"))):
                 suspended=self.dialog
-                self.dialog={"last_rows":previous_rows,**blank_dialog()}
+                self.dialog={**blank_dialog(),"last_rows":previous_rows,"result_snapshot":previous_snapshot}
             response = self._turn(**args)
             if suspended is not None:
                 # The independent instruction must not discard the outstanding
@@ -563,8 +563,8 @@ class Assistant:
                 self.dialog["last_rows"]=previous_rows
             if previous_snapshot and "result_snapshot" not in self.dialog:
                 self.dialog["result_snapshot"]=previous_snapshot
-            self._remember_result(response)
-            if response.get("state") == "completed" and self.dialog.get("result_steps"):
+            remembered=self._remember_result(response)
+            if response.get("state") == "completed" and self.dialog.get("result_steps") and (remembered or self.dialog.get("result_snapshot") and self.dialog.get("registered_active") is False):
                 steps=self.dialog.pop("result_steps")
                 response=self._append_result_candidates(response, steps)
             confirmation = response.get("state") == "confirmation_required"
@@ -666,7 +666,7 @@ class Assistant:
                             self.dialog["choices"]="巡回"
                             self.dialog["result_steps"]=steps
                             return self._drain(goals)
-                    elif self.dialog.get("result_snapshot") and ("候補" in uttered or "だけ" in uttered or "絞" in uttered):
+                    elif self.dialog.get("result_snapshot") and re.search(r"その中|この中|今回の|直近の|さっきの|前回の|取得済み|巡回結果|絞り込|動画だけ|画像だけ",uttered) and ("候補" in uttered or "だけ" in uttered or "絞" in uttered):
                         return self._append_result_candidates(self._pack("completed","取得済みの結果を使用します。",False,provider="conversation"),steps)
             if self.dialog.get("bulk_follow_queue"):
                 if uttered in ("続ける","続行","続けて"):
@@ -1358,7 +1358,7 @@ class Assistant:
         # can grant permission to perform an external mutation.
         if not isinstance(text,str) or re.search(r"しない|するな|不要|やめ|しなく|なしで|方法|手順",text):
             return None
-        actions=[name for word,name in (("フォロ","follow"),("リブログ","reblog"),("いいね","like")) if word in text]
+        actions=[name for pattern,name in ((r"フォロ(?:ー)?(?:候補|(?:を)?(?:して|しろ|する|したい))","follow"),(r"リブログ(?:候補|(?:を)?(?:して|しろ|する|したい))","reblog"),(r"いいね(?:候補|(?:を)?(?:して|しろ|する|したい))","like")) if re.search(pattern,text)]
         kind="video" if "動画" in text else "image" if "画像" in text else None
         if not actions and not kind:return None
         steps=[]
@@ -1420,6 +1420,7 @@ class Assistant:
         if fresh:
             self.dialog["last_rows"]=rows
             self.dialog["result_snapshot"]=snapshot
+        return fresh
 
     def _single_owner_action(self,kind,target):
         rows=self.dialog.get("last_rows",[])
