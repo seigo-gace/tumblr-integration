@@ -387,5 +387,8 @@ def perform(adapter, action, payload, discovery_store=None):
                 result.append({"name":_field(item.get("blog_name")),"type":"集約："+_field(item["type"]),"date":str(item["timestamp"]) if type(item.get("timestamp")) is int else ""})
         view=_view(spec.name,columns,result,api_page=True,partial=partial,
                    next_fields=next_fields,operation_id=action)
+        if action in LIKES or action=="tumblr_api.dashboard":
+            from tumblrkit.official_feed import connect_candidates
+            connect_candidates(action,values,view,params,discovery_store)
     return {"verified":True,"summary":spec.name+"：取得した表示項目 "+str(view["total"])+"件。公式APIの取得結果です。",
             "view":view,"external":True}
