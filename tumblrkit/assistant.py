@@ -489,6 +489,10 @@ class Assistant:
         self.snapshot_store = None
         self.plan_checkpoint = None
 
+    # These read owners return the same verified discovery view contract.
+    # A fresh result plan cannot mix a write or an arbitrary provider request.
+    RESULT_SOURCES=frozenset(("discovery.01","discovery.02","discovery.03","discovery.04","discovery.05","tumblr_api.blog_posts"))
+
     def _available(self):
         if self.providers is not None:
             return list(self.providers)
@@ -509,7 +513,9 @@ class Assistant:
                     existing_buttons=existing_buttons)
         with self._turn_lock:
             if session_id is None:
-                return self._turn(**args)
+                response=self._turn(**args)
+                self.dialog.pop("fresh_result_composed",None)
+                return response
             if not isinstance(session_id, str) or not session_id:
                 return self._pack("failed", "会話を識別できません。実行していません。",
                                   False, recovery=True)
@@ -673,7 +679,7 @@ class Assistant:
                 self.dialog["result_snapshot"]=previous_snapshot
             if previous_selection is not None and "result_selection" not in self.dialog:
                 self.dialog["result_selection"]=previous_selection
-            remembered=self._remember_result(response)
+            remembered=False if self.dialog.pop("fresh_result_composed",False) else self._remember_result(response)
             if response.get("state") == "completed" and self.dialog.get("result_steps") and (remembered or self.dialog.get("result_snapshot") and self.dialog.get("registered_active") is False):
                 steps=self.dialog.pop("result_steps")
                 response=self._append_result_candidates(response, steps)
@@ -947,12 +953,32 @@ class Assistant:
             return self._pack("guidance",redact("\n".join(x for x in (reply,question) if x) or "説明を生成できませんでした。")+"\n操作は実行していません。"+omitted,
                               False,recovery=True,provider=provider_name)
         if "result_steps" in plan:
-            if action or target or question or plan.get("fields") or "operations" in plan or "dependent_operations" in plan or not self.dialog.get("result_snapshot"):
-                return self._pack("invalid_response","取得済み結果の操作計画を確認できません。実行していません。",False,recovery=True,provider=provider_name)
+            if action or target or question or plan.get("fields") or "dependent_operations" in plan:
+                return self._pack("invalid_response","結果の操作計画を確認できません。実行していません。",False,recovery=True,provider=provider_name)
             try:
                 validate_steps(plan["result_steps"])
+                if "operations" in plan:
+                    items=plan["operations"]
+                    if not isinstance(items,list) or len(items)!=1 or not isinstance(items[0],dict) or set(items[0])!={"action","fields"}:
+                        raise ValueError("result_source_invalid")
+                    source=items[0]["action"]
+                    fields=items[0]["fields"]
+                    if (not isinstance(source,str) or source not in self.RESULT_SOURCES or not isinstance(fields,dict)
+                            or any(k not in OPERATION_FIELDS[source] or type(v) not in (str,int) or not 0<len(str(v))<=2000 for k,v in fields.items())):
+                        raise ValueError("result_source_invalid")
+                    fields=dict(fields)
+                    for key,value in extract(cleaned).items():
+                        if key not in OPERATION_FIELDS[source]:continue
+                        if key in fields and str(fields[key])!=value:raise ValueError("result_source_conflict")
+                        fields[key]=value
+                    self.dialog=blank_dialog()
+                    self.dialog.update(current=source,fields=fields,ai_provider=provider_name,
+                                       fresh_result_source=source,fresh_result_steps=plan["result_steps"])
+                    return self._drain(goals)
             except ValueError:
-                return self._pack("invalid_response","結果の絞り込み計画が不正です。実行していません。",False,recovery=True,provider=provider_name)
+                return self._pack("invalid_response","結果の取得・絞り込み計画が不正です。実行していません。",False,recovery=True,provider=provider_name)
+            if not self.dialog.get("result_snapshot"):
+                return self._pack("invalid_response","取得済み結果がありません。実行していません。",False,recovery=True,provider=provider_name)
             return self._append_result_candidates(self._pack("completed","取得済みの結果を使用します。",False,provider=provider_name),plan["result_steps"])
         if "dependent_operations" in plan:
             if action or target or question or plan.get("fields") or "operations" in plan or "result_steps" in plan:
@@ -1124,6 +1150,7 @@ class Assistant:
                if compose else "")
             + ("。今回は説明のみ。actionは空、operationsは省略し、実行指示を返さない。" if consultation else "")
             + ("。取得済み巡回結果が存在する。利用者が候補表示・絞り込みを求める場合のみactionを空にし、result_stepsを返せる。最大8段。opはtype（value: text/image/photo/video/audio/quote/link/chat/answer）、limit（value: 1から100の整数）、distinct_blogs（追加キーなし）、最後にcandidates（actions: follow/reblog/like/viewの配列）。外部書込はせず、利用者が対象を選ぶための候補表示だけを行う。" if self.dialog.get("result_snapshot") and not compose and not consultation else "")
+            + ("。新しい検索・取得後に候補を絞る場合に限り、operationsには次の取得操作IDから1件だけを指定し、result_stepsには絞り込みと最後のcandidatesを指定できる。取得操作ID："+",".join(sorted(self.RESULT_SOURCES))+"。既存結果だけの場合はoperationsを含めない。候補の表示と実際の書込は区別し、対象IDを推測しない。" if not compose and not consultation else "")
             + question_prefix + "。利用者の文: " + cleaned
         )
         return self._complete_once(providers, prompt)
@@ -1350,6 +1377,7 @@ class Assistant:
         views = []
         executed = False
         response = None
+        fresh_source_completed=False
         for _ in range(8):
             if not self.dialog.get("current"):
                 if not self.dialog.get("queue"):
@@ -1367,6 +1395,12 @@ class Assistant:
             dependent_plan.mark(self.dialog,{},wait="RUNNING")
             self._save_plan()
             response = self._hold(decision) if decision["kind"]=="confirm" else self._run_decision(decision)
+            if self.dialog.get("fresh_result_steps"):
+                if decision["action"]==self.dialog.get("fresh_result_source") and response["state"]=="completed":
+                    fresh_source_completed=True
+                else:
+                    self.dialog.pop("fresh_result_steps",None)
+                    self.dialog.pop("fresh_result_source",None)
             if response["state"] == "confirmation_required":
                 dependent_plan.mark(self.dialog,response,wait="NEEDS_USER_ACTION")
                 self._save_plan()
@@ -1433,6 +1467,18 @@ class Assistant:
                                   False, recovery=True, provider="conversation")
         if views:
             response["views"] = views
+        if fresh_source_completed:
+            steps=self.dialog.pop("fresh_result_steps")
+            self.dialog.pop("fresh_result_source",None)
+            sources=[v for v in views if v.get("action")=="tumblr.discover" and not v.get("candidate_selection")]
+            if len(sources)==1 and sources[0].get("from_cache") is not True and response["state"]=="completed":
+                sources[0]["replace_result_context"]=True
+                self._remember_result(response)
+                response=self._append_result_candidates(response,steps)
+                self.dialog["fresh_result_composed"]=True
+            else:
+                response.update(state="failed",recovery=True)
+                response["text"]+="\n新しい取得結果を照合できません。以前の結果を代用せず、候補操作は行っていません。"
         if self.dialog.get("ai_provider"):
             response["provider"]=self.dialog["ai_provider"]
         if goals:
