@@ -47,7 +47,10 @@ OPERATIONS = {
     "tumblr_api.post": Operation("指定投稿の詳細情報を見る", "/v2/blog/{blog}/posts/{post}", ("target","post_format"), ("post_format",)),
     "tumblr_api.community_members": Operation("コミュニティのメンバー一覧を見る", "/v2/communities/{community}/members", ("target","page","member_filter"), ("page","member_filter"), "members"),
     "tumblr_api.community_invites": Operation("コミュニティの保留中の招待を見る", "/v2/communities/{community}/invitations", ("target","before"), ("before",), "invitations"),
-    "tumblr_api.community_invite_status": Operation("自分へのコミュニティ招待を確認する", "/v2/communities/{community}/invitations/{owner}", ("target",)),
+    "tumblr_api.community_invite_status": Operation("自分へのコミュニティ招待を確認する", "/v2/communities/{community}/invitations/{owner}", ("target","member_blog"), ("member_blog",)),
+    "tumblr_api.blog_followers": Operation("指定ブログのフォロワーを条件指定して取得する", "/v2/blog/{blog}/followers", ("target","offset","limit"), ("offset","limit"), "users"),
+    "tumblr_api.user_following": Operation("自分のフォロー先を条件指定して取得する", "/v2/user/following", ("offset","limit"), ("offset","limit"), "blogs"),
+    "tumblr_api.tagged": Operation("タグ投稿を条件指定して取得する", "/v2/tagged", ("target","before","limit","post_filter"), ("before","limit","post_filter")),
 }
 FIELDS = {key: op.fields for key, op in OPERATIONS.items()}
 
@@ -116,7 +119,8 @@ def perform(adapter, action, payload, discovery_store=None):
         return avatar(adapter,payload)
     owner=normalize_blog(adapter.blog)
     args=dict(payload)
-    path=spec.path.replace("{owner}",quote(owner+".tumblr.com",safe=""))
+    recipient=normalize_blog(args.get("member_blog",owner)) if action=="tumblr_api.community_invite_status" else owner
+    path=spec.path.replace("{owner}",quote(recipient+".tumblr.com",safe=""))
     target=None
     post_id=None
     if action in ("tumblr_api.notes","tumblr_api.post"):
@@ -125,7 +129,7 @@ def perform(adapter, action, payload, discovery_store=None):
             raise ValueError("tumblr_api_post_target_invalid")
         target,post_id=value.split(":")
         path=path.replace("{blog}",quote(target+".tumblr.com",safe="")).replace("{post}",post_id)
-    elif action in ("tumblr_api.blog_info","tumblr_api.blog_likes","tumblr_api.blog_following","tumblr_api.followed_by","tumblr_api.blog_posts"):
+    elif action in ("tumblr_api.blog_info","tumblr_api.blog_likes","tumblr_api.blog_following","tumblr_api.followed_by","tumblr_api.blog_posts","tumblr_api.blog_followers"):
         target=normalize_blog(args["target"])
         path=path.replace("{blog}",quote(target+".tumblr.com",safe=""))
     if action.startswith("tumblr_api.community_"):
@@ -134,6 +138,9 @@ def perform(adapter, action, payload, discovery_store=None):
     offset=_number(args.get("offset",0)) if "offset" in spec.fields else None
     before=_number(args.get("before_id",0),10**25-1) if "before_id" in spec.fields else None
     params={}
+    if action=="tumblr_api.tagged":
+        from tumblrkit.official_relationships import tag_query
+        params=tag_query(args)
     if action=="tumblr_api.community_info" and "community_context" in args:
         if args["community_context"]!="edit":raise ValueError("tumblr_api_context_invalid")
         params["context"]="edit"
@@ -171,6 +178,10 @@ def perform(adapter, action, payload, discovery_store=None):
         adapter.transport.budget.reserve(1 if action=="tumblr_api.user_info" else 2)
     bearer=adapter.token_provider() if adapter.token_provider else token_from_file(adapter.token_file)
     user=_owner_identity(adapter,bearer)
+    if action=="tumblr_api.community_invite_status":
+        if not any(isinstance(b,dict) and isinstance(b.get("name"),str)
+                   and b["name"].lower().removesuffix(".tumblr.com")==recipient for b in user["blogs"]):
+            raise ValueError("oauth_owner_not_verified")
     data=user if action=="tumblr_api.user_info" else _response(adapter,path,bearer)
     view=None
     if action=="tumblr_api.user_info":
@@ -197,6 +208,9 @@ def perform(adapter, action, payload, discovery_store=None):
     elif action=="tumblr_api.blog_posts":
         from tumblrkit.official_posts import result
         view=result(data,target,args,params,discovery_store)
+    elif action in ("tumblr_api.blog_followers","tumblr_api.user_following","tumblr_api.tagged"):
+        from tumblrkit.official_relationships import result
+        view=result(action,spec.name,data,args,params,discovery_store)
     elif action=="tumblr_api.followed_by":
         followed=data.get("followed_by") if isinstance(data,dict) else None
         if type(followed) is not bool:raise ValueError("tumblr_api_response_unverified")
@@ -243,7 +257,7 @@ def perform(adapter, action, payload, discovery_store=None):
         sender=data.get("sender") if isinstance(data,dict) else None
         if not isinstance(sender,dict) or not isinstance(sender.get("name"),str):
             raise ValueError("tumblr_api_response_unverified")
-        view=_view(spec.name,["label","value"],[_metric("コミュニティ",target),_metric("招待者",sender["name"])])
+        view=_view(spec.name,["label","value"],[_metric("コミュニティ",target),_metric("受取ブログ",recipient),_metric("招待者",sender["name"])])
     elif action in ("tumblr_api.filtered_tags","tumblr_api.filtered_content"):
         values=data.get(spec.response_key) if isinstance(data,dict) else None
         if not isinstance(values,list) or any(not isinstance(x,str) or len(x)>500 for x in values):
