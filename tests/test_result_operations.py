@@ -190,3 +190,63 @@ class ResultOperationsTests(unittest.TestCase):
         self.assertEqual(result["state"],"failed",result)
         self.assertNotIn("context_id",result)
         self.assertFalse(any(v.get("candidate_selection") for v in result.get("views",[])))
+
+
+    def test_numbered_follow_then_reblog_reuses_dependency_executor(self):
+        from tests.assistant_acceptance_support import candidate
+        from tests.test_engagement_runtime import Reader,Writer,Budget
+        from tumblrkit.engagement_runtime import EngagementAdapter
+        class Source(ReadAdapter):
+            def perform(self,action,target,payload):
+                self.calls.append((action,target))
+                return {"verified":True,"rows":[{"blog":"source","candidate_id":"source:123","title":"fixture","type":"text","url":"https://source.tumblr.com/post/123"}]}
+        source=Source()
+        with app(adapters={"tumblr":source}) as (server,root,oauth):
+            store=server.httpd.discovery_store
+            candidate(store)
+            reader=Reader()
+            writer=Writer(reader)
+            server.assistant.bridge.adapters["engagement"]=EngagementAdapter("owner",store,lambda:"valid-owner-token",reader,Budget(),writer)
+            first=request(server,selected_action="tumblr.discover",selected_target="tag:art")
+            proposed=request(server,message="1番の投稿をフォローしてリブログして",request_id=first["context_id"])
+            self.assertEqual(proposed["state"],"confirmation_required",proposed)
+            self.assertEqual([r["action"] for r in proposed["execution_steps"]],["engagement.05","engagement.03"])
+            self.assertEqual(writer.calls,[])
+            next_step=request(server,confirm=True,request_id=proposed["request_id"])
+            self.assertEqual(next_step["state"],"confirmation_required",next_step)
+            self.assertEqual([r["state"] for r in next_step["execution_steps"]],["SUCCEEDED","NEEDS_USER_ACTION"])
+            self.assertEqual([x[0] for x in writer.calls],["/v2/user/follow"])
+            done=request(server,confirm=True,request_id=next_step["request_id"])
+            self.assertEqual(done["state"],"completed",done)
+            self.assertEqual([r["state"] for r in done["execution_steps"]],["SUCCEEDED","SUCCEEDED"])
+            self.assertEqual([x[0] for x in writer.calls],["/v2/user/follow","/v2/blog/owner.tumblr.com/post/reblog"])
+
+    def test_numbered_composition_failure_never_executes_dependent_reblog(self):
+        from tests.assistant_acceptance_support import candidate
+        from tests.test_engagement_runtime import Reader,Writer,Budget
+        from tumblrkit.engagement_runtime import EngagementAdapter
+        class Source(ReadAdapter):
+            def perform(self,action,target,payload):
+                self.calls.append((action,target))
+                return {"verified":True,"rows":[{"blog":"source","candidate_id":"source:123","title":"fixture","type":"text","url":"https://source.tumblr.com/post/123"}]}
+        with app(adapters={"tumblr":Source()}) as (server,root,oauth):
+            store=server.httpd.discovery_store
+            candidate(store)
+            reader=Reader()
+            writer=Writer(reader)
+            writer.failure="engagement_post_uncertain"
+            server.assistant.bridge.adapters["engagement"]=EngagementAdapter("owner",store,lambda:"valid-owner-token",reader,Budget(),writer)
+            first=request(server,selected_action="tumblr.discover",selected_target="tag:art")
+            proposed=request(server,message="1番をフォローしてからリブログして",request_id=first["context_id"])
+            result=request(server,confirm=True,request_id=proposed["request_id"])
+            self.assertEqual(result["state"],"input_required",result)
+            result=request(server,message="続ける",request_id=result["request_id"])
+            self.assertEqual(result["state"],"failed",result)
+            self.assertEqual([r["state"] for r in result["execution_steps"]],["UNKNOWN","SKIPPED"])
+            self.assertEqual([x[0] for x in writer.calls],["/v2/user/follow"])
+
+    def test_numbered_sequence_parser_rejects_ambiguous_and_negative_requests(self):
+        from tumblrkit.conversation import numbered_engagement_sequence
+        self.assertEqual(numbered_engagement_sequence("2番目の投稿をいいねして、リブログしてからフォローして"),(2,["engagement.01","engagement.03","engagement.05"]))
+        for text in ("1番をフォローしないでリブログして","1番をフォローして2番をリブログして","1番をフォローしてフォローして","1番をリブログする方法"):
+            self.assertIsNone(numbered_engagement_sequence(text),text)

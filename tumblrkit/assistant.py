@@ -22,7 +22,7 @@ from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, ALL_FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
     everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting, consultation_request, _extract_fields,
     registered_patrol, step, tag_registration_request, unlisted_management_request,
-    single_owner_request, explicit_blog_target, bulk_follow_request, SHORTCUT_CHOICES,
+    single_owner_request, numbered_engagement_sequence, explicit_blog_target, bulk_follow_request, SHORTCUT_CHOICES,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
 from tumblrkit.result_operations import compose as compose_results, validate_steps
@@ -856,6 +856,9 @@ class Assistant:
             bulk=bulk_follow_request(message)
             if bulk is not None:
                 return self._natural_bulk_follow(*bulk)
+            sequence=numbered_engagement_sequence(message)
+            if sequence and not self.dialog.get("paused") and not self.dialog.get("current") and not self.dialog.get("queue"):
+                return self._numbered_engagement_plan(*sequence,goals)
             registration=tag_registration_request(message)
             single=single_owner_request(message)
             if registration is not None or (self.dialog.get("tag_import_mode") and not single):
@@ -1724,6 +1727,28 @@ class Assistant:
             self.dialog["result_snapshot"]=snapshot
             self.dialog.pop("result_selection",None)
         return fresh
+
+    def _numbered_engagement_plan(self,index,actions,goals):
+        active=self.dialog.get("result_selection")
+        rows=active if isinstance(active,list) else self.dialog.get("last_rows",[])
+        row=next((r for r in rows if isinstance(r,dict) and r.get("result_index")==index),None)
+        blog=row.get("blog") if row else None
+        candidate=row.get("candidate_id") if row else None
+        if (not isinstance(blog,str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog)
+                or not isinstance(candidate,str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",candidate)
+                or candidate.split(":")[0]!=blog):
+            return self._pack("guidance","指定された投稿番号を現在の取得済み結果から確認できません。表示した投稿の番号を指定してください。実行していません。",False,recovery=True,provider="conversation")
+        # Reuse the existing dependency executor and exact owner gates.
+        # No later effect is attempted unless the previous effect is verified.
+        commands=[]
+        for i,action in enumerate(actions):
+            commands.append({"id":"s"+str(i+1),"action":action,
+                             "fields":{"target":blog if action=="engagement.05" else candidate},
+                             "depends_on":["s"+str(i)] if i else []})
+        self.pending.clear()
+        self.dialog=blank_dialog()
+        dependent_plan.initialize(self.dialog,dependent_plan.normalize(commands,OPERATION_FIELDS,{}))
+        return self._drain(goals)
 
     def _single_owner_action(self,kind,target):
         active=self.dialog.get("result_selection")
