@@ -173,4 +173,4 @@ def perform(adapter, action, payload):
         view=_view(spec.name,columns,result,api_page=True,
                    next_fields=next_fields,operation_id=action)
     return {"verified":True,"summary":spec.name+"：取得した表示項目 "+str(view["total"])+"件。公式APIの取得結果です。",
-            "view":view}
+            "view":view,"external":True}
