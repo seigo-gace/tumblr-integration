@@ -1,4 +1,5 @@
 import unittest
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -20,6 +21,9 @@ class Fixture:
         self.unknown=False
         self.partial=False
         self.missing_links=False
+        self.muted={}
+        self.mute_fields_missing=False
+        self.mute_expiry_wrong=False
 
     def reserve(self,n):self.calls.append(("reserve",n))
     def get(self,path,bearer):
@@ -30,6 +34,12 @@ class Fixture:
             if not self.missing_links:result["_links"]={}
             if self.partial:result["_links"]={"next":{"href":"/unsafe"}}
         elif "/posts/queue?" in path:result={"posts":[{"id_string":x} for x in self.queue]}
+        elif "/posts?id=" in path:
+            ident=path.split("id=",1)[1].split("&",1)[0]
+            item={"id_string":ident}
+            if not self.mute_fields_missing:
+                item.update(muted=ident in self.muted,mute_end_timestamp=self.muted.get(ident,0))
+            result={"blog":{"name":"owner"},"posts":[item]}
         else:raise AssertionError(path)
         return {"meta":{"status":200},"response":result}
 
@@ -43,6 +53,12 @@ class Fixture:
             target=body["post_id"]
             self.queue.remove(target)
             self.queue.insert(0 if body["insert_after"]=="0" else self.queue.index(body["insert_after"])+1,target)
+        elif path.endswith("/mute") and "/posts/" in path:
+            ident=path.split("/posts/",1)[1].split("/",1)[0]
+            if method=="DELETE":self.muted.pop(ident,None)
+            else:
+                duration=body["mute_length_seconds"]
+                self.muted[ident]=int(time.time())+duration+(500 if self.mute_expiry_wrong else 0) if duration else 0
         if self.unknown:raise ValueError("connection_lost")
         return {"meta":{"status":expected[0]},"response":{}}
 
@@ -72,7 +88,7 @@ class BlogManagementTests(unittest.TestCase):
                 self.assertEqual(len(f.calls),before)
                 result=request(server,confirm=True,request_id=result["request_id"])
                 self.assertEqual(result["state"],"completed",result)
-                if key in ("block_anonymous","block_anonymous_clear","queue_shuffle","post_mute","post_unmute"):
+                if key in ("block_anonymous","block_anonymous_clear","queue_shuffle"):
                     self.assertIn("独立した状態読戻しは未確認",result["text"])
                 else:self.assertIn("状態を照合",result["text"])
         self.assertEqual(len([x for x in f.calls if x[0]=="write"]),9)
@@ -183,3 +199,33 @@ class BlogManagementTests(unittest.TestCase):
             self.assertEqual([x["state"] for x in final["execution_steps"]],["UNKNOWN","SKIPPED","SUCCEEDED"])
             self.assertEqual(seen,["tumblr_api.queue_shuffle","media.07"])
             self.assertNotEqual(final["state"],"completed")
+
+
+    def test_post_mute_timing_and_unknown_recovery(self):
+        f=Fixture()
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            payload={"target":"123","mute_seconds":"600"}
+            f.unknown=True
+            with self.assertRaisesRegex(ValueError,"management_write_uncertain"):
+                perform(reader(f),"tumblr_api.post_mute",payload,drafts)
+            f.unknown=False
+            result=perform(reader(f),"tumblr_api.post_mute",payload,DraftStore(drafts.path))
+            self.assertIn("再送していません",result["summary"])
+            self.assertEqual(len([x for x in f.calls if x[0]=="write"]),1)
+            result=perform(reader(f),"tumblr_api.post_unmute",{"target":"123"},drafts)
+            self.assertIn("状態を照合",result["summary"])
+            self.assertFalse(f.muted)
+            result=perform(reader(f),"tumblr_api.post_mute",{"target":"123","mute_seconds":"0"},drafts)
+            self.assertIn("状態を照合",result["summary"])
+            self.assertEqual(f.muted["123"],0)
+
+    def test_mute_missing_or_wrong_duration_never_succeeds_or_replays(self):
+        for flag in ("mute_fields_missing","mute_expiry_wrong"):
+            with self.subTest(flag=flag),TemporaryDirectory() as root:
+                f=Fixture();setattr(f,flag,True)
+                drafts=DraftStore(Path(root)/"state.db")
+                for _ in range(2):
+                    with self.assertRaisesRegex(ValueError,"management_readback_unresolved"):
+                        perform(reader(f),"tumblr_api.post_mute",{"target":"123","mute_seconds":"600"},drafts)
+                self.assertEqual(len([x for x in f.calls if x[0]=="write"]),1)

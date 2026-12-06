@@ -13,10 +13,16 @@ def _db(drafts):
     db.execute("CREATE TABLE IF NOT EXISTS tumblr_management_receipts("
                "owner TEXT NOT NULL,scope TEXT NOT NULL,digest TEXT NOT NULL,"
                "state TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(owner,scope))")
+    # Preserve the original send time across unknown-result recovery.
+    # Existing receipts may have no start time; never invent one.
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if "started" not in {row[1] for row in db.execute("PRAGMA table_info(tumblr_management_receipts)")}:
+            db.execute("ALTER TABLE tumblr_management_receipts ADD COLUMN started INTEGER")
     return db
 
 
-def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type,ack_result=None):
+def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type,ack_result=None,observe_started=False):
     path,method,body,status,scope=route
     token=getattr(getattr(adapter,"publisher",None),"token_provider",None)
     if not callable(token):raise ValueError("tumblr_write_not_connected")
@@ -29,7 +35,7 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
     digest=hashlib.sha256(json.dumps([action,identity_fields],sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
     key=(owner,scope)
     with closing(_db(drafts)) as db:
-        previous=db.execute("SELECT digest,state FROM tumblr_management_receipts WHERE owner=? AND scope=?",key).fetchone()
+        previous=db.execute("SELECT digest,state,started FROM tumblr_management_receipts WHERE owner=? AND scope=?",key).fetchone()
     recovery=previous is not None and previous[1] in ("reserved","unknown")
     if recovery and (previous[0]!=digest or not observe):
         raise ValueError("management_unknown_write_no_replay")
@@ -40,8 +46,12 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
         with closing(_db(drafts)) as db,db:
             db.execute("UPDATE tumblr_management_receipts SET state=?,updated=? WHERE owner=? AND scope=? AND digest=?",
                        (state,int(time.time()),*key,digest))
+    def readback(started):
+        if observe_started:
+            return observer(adapter,owner,action,fields,bearer,started)
+        return observer(adapter,owner,action,fields,bearer)
     if recovery:
-        try:actual=observer(adapter,owner,action,fields,bearer)
+        try:actual=readback(previous[2])
         except (ValueError,OSError,TimeoutError):
             mark("unknown");raise ValueError("management_readback_unavailable") from None
         if actual is not True:
@@ -52,9 +62,10 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
         db.execute("BEGIN IMMEDIATE")
         row=db.execute("SELECT state FROM tumblr_management_receipts WHERE owner=? AND scope=?",key).fetchone()
         if row and row[0] in ("reserved","unknown"):raise ValueError("management_unknown_write_no_replay")
-        db.execute("INSERT INTO tumblr_management_receipts VALUES(?,?,?,?,?) "
-                   "ON CONFLICT(owner,scope) DO UPDATE SET digest=excluded.digest,state=excluded.state,updated=excluded.updated",
-                   (*key,digest,"reserved",int(time.time())))
+        started=int(time.time())
+        db.execute("INSERT INTO tumblr_management_receipts(owner,scope,digest,state,updated,started) VALUES(?,?,?,?,?,?) "
+                   "ON CONFLICT(owner,scope) DO UPDATE SET digest=excluded.digest,state=excluded.state,updated=excluded.updated,started=excluded.started",
+                   (*key,digest,"reserved",started,started))
     try:
         written=writer.send(path,method,body,status,bearer,budget)
     except rejected_type:
@@ -62,7 +73,7 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
     except (ValueError,OSError,TimeoutError):
         mark("unknown");raise ValueError("management_write_uncertain") from None
     if observe:
-        try:actual=observer(adapter,owner,action,fields,bearer)
+        try:actual=readback(started)
         except (ValueError,OSError,TimeoutError):
             mark("unknown");raise ValueError("management_readback_unavailable") from None
         if actual is not True:
