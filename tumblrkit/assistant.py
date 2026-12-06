@@ -30,6 +30,7 @@ from tumblrkit import dependent_plan
 from tumblrkit.plan_checkpoint import CheckpointError
 from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS
 from tumblrkit.official_controls import CONTROLS
+from tumblrkit.api_safety import TumblrBudgetCooldown
 
 MODULES = (
     "account", "discovery", "library", "media", "engagement",
@@ -1302,6 +1303,13 @@ class Assistant:
                 if texts:
                     response["text"] = "\n".join(texts) + "\n" + response["text"]
                 break
+            if self.dialog.get("active_step_id") and response.get("preflight_retry") is True:
+                dependent_plan.mark(self.dialog,response,wait="RATE_WAIT")
+                self._save_plan()
+                response["state"]="guidance"
+                response["recovery"]=True
+                response["text"]="\n".join(texts+[response["text"],"利用間隔が解除されたら「続ける」で同じ処理を再開できます。"])
+                break
             dependent_plan.mark(self.dialog,response)
             self._save_plan()
             if response["state"] != "completed":
@@ -1460,6 +1468,11 @@ class Assistant:
                               False, recovery=True, action=action, provider="conversation")
         try:
             result = self.catalog_perform(action, fields)
+        except TumblrBudgetCooldown as exc:
+            response=self._pack("failed","APIの利用間隔待ちです。対象の処理はまだ送信していません。",False,recovery=True,action=action,provider="conversation")
+            if type(exc.retry_after_seconds) is int and 1<=exc.retry_after_seconds<=60:
+                response.update(preflight_retry=True,retry_after_seconds=exc.retry_after_seconds)
+            return response
         except ValueError as exc:
             code = str(exc)
             if not re.fullmatch(r"[A-Za-z0-9_]{1,80}", code):
@@ -1991,6 +2004,13 @@ class Assistant:
         if not self.dialog.get("paused"):
             return response
         self.dialog["paused"] = False
+        if self.dialog.get("active_step_id") and response.get("preflight_retry") is True:
+            dependent_plan.mark(self.dialog,response,wait="RATE_WAIT")
+            self._save_plan()
+            response["state"]="guidance"
+            response["recovery"]=True
+            response["text"]+="\n利用間隔解除後に「続ける」で対象を再確認できます。前の承認は再利用しません。"
+            return response
         dependent_plan.mark(self.dialog,response)
         self._save_plan()
         if self.dialog.get("registered_follow_active") and response.get("state")!="completed":
@@ -2408,6 +2428,9 @@ class Assistant:
         response=self._pack(result.state,message,False,action=result.action,provider=provider,recovery=True)
         if code in notices:
             response["error_code"]=code
+        delay=result.detail.get("retry_after_seconds") if isinstance(result.detail,dict) else None
+        if code=="tumblr_budget_cooldown" and type(delay) is int and 1<=delay<=60:
+            response.update(preflight_retry=True,retry_after_seconds=delay)
         return response
 
     @staticmethod
