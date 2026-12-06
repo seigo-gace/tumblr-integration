@@ -160,7 +160,8 @@ class PlanCheckpointTests(unittest.TestCase):
                 bot.plan_checkpoint=store
                 return bot
             first=engine().turn("登録タグを巡回してフォローできるものは全部フォローして",session_id="owner")
-            self.assertEqual(first["patrol_resume_after_seconds"],1800)
+            self.assertEqual(first.get("patrol_resume_after_seconds"),1800,first)
+            self.assertEqual(store.pending_patrol(),first["resume_plan"])
             self.assertEqual(writes,[])
             bot=engine()
             restored=bot.restore_plan("owner",first["resume_plan"])
@@ -178,3 +179,4 @@ class PlanCheckpointTests(unittest.TestCase):
             self.assertEqual(set(writes),set(tags+["shared"]))
             self.assertEqual(len(writes),8)
             self.assertEqual(model.prompts,[])
+            self.assertIsNone(store.pending_patrol())

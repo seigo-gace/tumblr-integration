@@ -1725,21 +1725,20 @@
     card.appendChild(button);messages.appendChild(card);
   }
   const planResumeKey="tgtumbler-plan-checkpoint-v1";
-  const patrolResumeKey="tgtumbler-patrol-checkpoint-v1";
   function rememberPlan(turn){
     try{
-      if(turn.durable_patrol){
-        if(["completed","aborted"].includes(turn.state)||turn.state==="failed"&&!turn.request_id)localStorage.removeItem(patrolResumeKey);
-        else if(typeof turn.resume_plan==="string"&&/^[0-9a-f]{32}$/.test(turn.resume_plan))localStorage.setItem(patrolResumeKey,turn.resume_plan);
-        return;
-      }
+      if(turn.durable_patrol)return; // Owner-scoped server index, no browser credential storage.
       if(turn.state==="aborted"&&turn.resume_plan)sessionStorage.removeItem(planResumeKey);
       else if(typeof turn.resume_plan==="string"&&/^[0-9a-f]{32}$/.test(turn.resume_plan))sessionStorage.setItem(planResumeKey,turn.resume_plan);
     }catch(error){/* Optional opaque reference only. */}
   }
-  function offerPlanRestore(){
+  async function offerPlanRestore(){
     let token;
-    try{token=localStorage.getItem(patrolResumeKey)||sessionStorage.getItem(planResumeKey);}catch(error){return;}
+    try{token=sessionStorage.getItem(planResumeKey);}catch(error){/* optional */}
+    try{
+      const response=await fetch("/assistant/pending-patrol",{credentials:"same-origin"});
+      if(response.ok){const state=await response.json();if(state.available===true)token=state.resume_plan;}
+    }catch(error){/* existing session restore remains available */}
     if(!/^[0-9a-f]{32}$/.test(token||""))return;
     const card=document.createElement("div");card.className="assistant-card";
     const button=document.createElement("button");button.type="button";button.textContent="前回の実行計画を復元";

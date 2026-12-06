@@ -38,6 +38,7 @@ class PlanCheckpoint:
 
     def _db(self):
         db=self.drafts._connect()
+        db.execute("CREATE TABLE IF NOT EXISTS assistant_registered_patrol_index(scope TEXT PRIMARY KEY, token TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS assistant_plan_checkpoints("
                    "scope TEXT NOT NULL, token_hash TEXT NOT NULL, revision INTEGER NOT NULL,"
                    "expires INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(scope,token_hash))")
@@ -78,9 +79,21 @@ class PlanCheckpoint:
                                   "WHERE scope=? AND token_hash=? AND revision=?",
                                   (revision+1,expiry,raw,self.scope,digest,revision))
                 if cursor.rowcount!=1:raise ValueError("stale_plan_checkpoint")
+            if dialog.get("registered_job"):
+                if dialog.get("tag_queue") or dialog.get("bulk_follow_queue"):
+                    db.execute("INSERT INTO assistant_registered_patrol_index VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET token=excluded.token",(self.scope,token))
+                else:
+                    db.execute("DELETE FROM assistant_registered_patrol_index WHERE scope=? AND token=?",(self.scope,token))
         dialog["plan_resume"]=token
         dialog["plan_revision"]=revision+1
         return token
+
+    def pending_patrol(self):
+        with closing(self._db()) as db:
+            row=db.execute("SELECT token FROM assistant_registered_patrol_index WHERE scope=?",(self.scope,)).fetchone()
+            if row is None:return None
+            active=db.execute("SELECT 1 FROM assistant_plan_checkpoints WHERE scope=? AND token_hash=? AND expires>?",(self.scope,self._digest(row[0]),int(self.clock()))).fetchone()
+            return row[0] if active else None
 
     def restore(self,token):
         digest=self._digest(token)

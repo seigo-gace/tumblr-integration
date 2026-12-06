@@ -780,6 +780,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"posts": rows, "blogs": blogs, "verified": True,
                              "total": total, "offset": offset, "limit": limit})
             return
+        if parts.path=="/assistant/pending-patrol":
+            if not _authorized(self):
+                self._unauthorized()
+                return
+            try:
+                token=self.server.assistant.plan_checkpoint.pending_patrol()
+            except (ValueError,OSError,sqlite3.Error):
+                self._json(503,{"available":False})
+                return
+            self._json(200,{"available":bool(token),"resume_plan":token})
+            return
         if parts.path == "/ai/status":
             if not _authorized(self):
                 self._unauthorized()

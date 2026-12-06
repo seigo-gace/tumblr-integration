@@ -844,6 +844,14 @@ class Assistant:
                 re.search(re.escape(op[0].removesuffix("する"))+r"(?:は)?(?:しない|するな|しなくて|せず|しません|不要)",instruction)]
             if denied:
                 return self._pack("guidance","管理設定の変更を行わない指示を受け取りました。変更は実行していません。",False,provider="conversation")
+            # Resolve explicit whole-patrol requests before the narrower
+            # single/bulk-follow parsers can treat the entire sentence as a target.
+            patrol=registered_patrol(uttered)
+            if (patrol and patrol["follow"] and re.search(r"全部|全件|すべて|全て|一括",instruction)
+                    and not re.search(r"(?:フォロ[ー]?)(?:は|を)?(?:しない|するな|せず|不要|解除)|候補|リブログ|いいね|相談|方法|できるか",instruction)
+                    and not self.dialog.get("registered_active") and not self.dialog.get("bulk_follow_queue")
+                    and not self.dialog.get("current") and not self.dialog.get("queue") and not self.dialog.get("paused")):
+                return self._start_registered_patrol(True,goals,all_follow=True)
             # Only read-only candidate composition, never inferred external writes.
             # The existing pending approval/queue still owns already selected work.
             if not self.dialog.get("paused") and not self.dialog.get("bulk_follow_queue") and not self.dialog.get("current") and not self.dialog.get("registered_active"):
