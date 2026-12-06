@@ -407,13 +407,24 @@ _DO = re.compile(r"(して|しろ|してくれ|やれ|お願い|頼む|見せて
 _PARTICLES = frozenset({"を", "は", "が", "に", "で", "と", "も", "から", "して", "しろ", "見て", "新着", "巡回", "タグ"})
 
 
+SHORTCUT_CHOICES = {
+    "巡回": (("登録タグの新着","登録タグを巡回"),("フォロワー","フォロワー"),("フォロー先","フォロー先"),("指定タグ","タグ"),("指定ブログ・新着","新着")),
+    "投稿": (("新規投稿文","投稿文をゼロから作る"),("下書きの修正","元文を手直しする"),("Tumblr本体の下書き","Tumblr本体の下書き一覧を見る"),("今すぐ投稿","今すぐ投稿"),("予約投稿","予約投稿"),("予約一覧","Tumblr本体の予約投稿一覧を見る"),("投稿編集","投稿を編集"),("投稿結果","投稿結果を見る")),
+    "キャンペーン": (("新規企画","新規企画を作る"),("企画文","企画文を作る"),("応募条件","応募条件を設定"),("応募状況","応募状況を見る"),("抽選","抽選を実行"),("企画結果","企画結果を見る")),
+    "集計": (("今日","今日の集計"),("今週","今週の集計"),("今月","今月の集計"),("期間比較","期間比較"),("フォロワー推移","フォロワー推移"),("API利用上限","TumblrのAPI利用上限を見る")),
+    "メディア": (("保存候補","保存候補を見る"),("投稿一覧","投稿一覧を見る"),("検索","検索する"),("保存履歴","保存状況を見る"),("保存済み検索","保存済みを探す"),("保存容量","容量を確認")),
+}
+
+
 def choice_prompt(dialog):
     choices = dialog.get("choices")
     if choices == "several":
         names = "、".join(dialog.get("goal_set") or ())
         return "どれを実行しますか。" + names + " のどれか一言で書いてください。"
     if choices == "巡回":
-        return "巡回を実行します。フォロワー、フォロー先、新着のどれを見ますか。新着ならタグかブログ名も書いてください。"
+        return "巡回を実行します。どのような巡回をしますか？ 登録タグ、フォロワー、フォロー先、新着を選べます。"
+    if choices in SHORTCUT_CHOICES:
+        return "「"+choices+"」では何をしますか？ 下の選択肢、または自由な日本語で答えてください。"
     return None
 
 
@@ -478,6 +489,12 @@ def pick_waiting(dialog, text):
         dialog["choices"] = None
         dialog["goal_set"] = ()
         return everyday(dialog, hits[0], [hits[0]])
+    if choices in SHORTCUT_CHOICES and choices!="巡回":
+        matches=[command for label,command in SHORTCUT_CHOICES[choices] if text.strip()==label]
+        if len(matches)==1 and find_actions(matches[0]):
+            dialog["choices"]=None
+            ingest(dialog,matches[0])
+            return True
     action = _option(choices, text) or _plain(text)
     if not action:
         return False
