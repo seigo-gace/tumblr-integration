@@ -114,19 +114,25 @@ def _perform_filter(adapter,action,payload,drafts):
     value=validate_target(payload["target"],kind)
     if adapter is None or drafts is None:
         raise ValueError("operation_not_connected")
+    publisher=getattr(adapter,"publisher",None)
+    token_provider=getattr(publisher,"token_provider",None)
+    if not callable(token_provider):
+        raise ValueError("tumblr_write_not_connected")
     reader=adapter.transport
-    budget=reader.budget if isinstance(reader,OfficialTransport) else None
+    budget=getattr(reader,"budget",None)
+    if not callable(getattr(budget,"reserve",None)):
+        raise ValueError("tumblr_budget_unavailable")
     writer=getattr(adapter,"filter_transport",None)
     if writer is None:
         if budget is None:raise ValueError("operation_not_connected")
         writer=FilterTransport()
-    key=(adapter.blog,kind,hashlib.sha256(value.encode()).hexdigest())
+    key=(adapter.blog,kind,hashlib.sha256(value.casefold().encode()).hexdigest())
     # Read the outstanding receipt and reserve a bounded operation before network use.
     with closing(_db(drafts)) as db:
         previous=db.execute("SELECT desired,state FROM tumblr_filter_receipts WHERE owner=? AND kind=? AND target_hash=?",key).fetchone()
     recovery=previous is not None and previous[1] in ("reserved","unknown")
-    if budget:budget.reserve(2 if recovery else 3)
-    bearer=adapter.token_provider() if adapter.token_provider else token_from_file(adapter.token_file)
+    budget.reserve(2 if recovery else 3)
+    bearer=token_provider()
     _owner_identity(adapter,bearer)
     if recovery:
         state=_read_state(adapter,kind,value,bearer)
