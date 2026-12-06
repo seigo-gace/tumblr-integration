@@ -1611,6 +1611,23 @@ class _Handler(BaseHTTPRequestHandler):
         except (AttachmentError, OSError, sqlite3.Error, TypeError):
             self._json(400, {"error": "invalid_attachment_reference"})
             return
+        if records or "media_post" in payload:
+            from tumblrkit.chat_media_post import proposal
+            try:
+                fields=proposal(records,message,payload.get("media_post"),"media_post" in payload)
+            except ValueError:
+                self._json(200,{**self.server.assistant._pack("attachments_received",
+                    "投稿指定を確認できません。添付は保存済みです。投稿本文・タグ・公開状態を指定してやり直してください。",False),"attachments":records})
+                return
+            if fields is not None:
+                if any(payload.get(k) for k in ("confirm","abort","draft","catalog_action","selected_action")):
+                    self._json(400,{"error":"media_post_conflicting_action"})
+                    return
+                result=self.server.assistant.turn(session_id=session_id,request_id=request_id,
+                    catalog_action="tumblr_api.post_npf_create",catalog_payload=fields)
+                result["attachments"]=records
+                self._json(200,result)
+                return
         # Owner-only CM commands reuse the existing private drafts SQLite.
         # Preview/management never sends a Telegram message.
         if message.strip().startswith(("CM一覧", "CMを追加", "このCMを停止",
@@ -1639,7 +1656,7 @@ class _Handler(BaseHTTPRequestHandler):
             result = self.server.assistant._pack(
                 "attachments_received",
                 str(len(records)) + "件の写真・ファイルを受け取りました。"
-                "現在はAIの画像・文書解析が未接続のため、内容を解析・公開していません。",
+                "投稿するには「この画像を投稿して」などの指示、または添付の投稿ボタンを使ってください。AIによる画像・文書解析は未接続です。公開はしていません。",
                 False,
             )
             result["attachments"] = records
