@@ -444,6 +444,7 @@ class Assistant:
         # One durable Owner draft store; no second in-memory draft ledger.
         self.draft_store = draft_store
         self.catalog_perform = catalog_perform
+        self.snapshot_store = None
 
     def _available(self):
         if self.providers is not None:
@@ -470,6 +471,27 @@ class Assistant:
                 return self._pack("failed", "会話を識別できません。実行していません。",
                                   False, recovery=True)
             return self._scoped_turn(session_id, args)
+
+    def restore_snapshot(self, session_id, token):
+        """Restore read context only; never restore pending execution or approval."""
+        with self._turn_lock:
+            try:
+                rows=self.snapshot_store.load(token) if self.snapshot_store else None
+            except (ValueError,OSError,sqlite3.Error):
+                rows=None
+            if not rows:
+                return self._pack("failed","保存済みの取得結果を復元できません。外部操作は行っていません。",False)
+            view=compose_results(rows,[{"op":"candidates","actions":["view"]}])
+            rows=[dict(row,result_index=i) for i,row in enumerate(rows,1)]
+            view=compose_results(rows,[{"op":"candidates","actions":["view"]}])
+            view["title"]="前回の取得済み結果"
+            context=uuid.uuid4().hex
+            self._scoped_turns[(session_id,context)]={"kind":"context",
+                "dialog":{**blank_dialog(),"last_rows":rows,"result_snapshot":rows},
+                "pending":{},"goals":[],"expires":time.monotonic()+12*60*60}
+            response=self._pack("completed","取得済みの読取結果を復元しました。実行待ち・承認は復元していません。",False)
+            response.update(context_id=context,view=view,resume_snapshot=token)
+            return response
 
     def _scoped_turn(self, session_id, args):
         now = time.monotonic()
@@ -598,6 +620,12 @@ class Assistant:
                                               "model_question":self.dialog.get("model_question")},
                     "pending":{},"goals":list(args["goals"] or []),
                     "expires":now+12*60*60}
+                if self.snapshot_store and self.dialog.get("result_snapshot"):
+                    try:
+                        token=self.snapshot_store.save(self.dialog["result_snapshot"])
+                        if token:response["resume_snapshot"]=token
+                    except (ValueError,OSError,sqlite3.Error):
+                        response["resume_unavailable"]=True
             return response
         finally:
             self.dialog, self.pending = previous_dialog, previous_pending
@@ -632,7 +660,7 @@ class Assistant:
                 or any(not isinstance(goal,str) or goal not in GOALS for goal in goals)
                 or len(set(goals))!=len(goals)):
             return self._pack("invalid_goals", "目的の選択が不正です。実行していません。", False, recovery=True)
-        if (selected_action is None and catalog_action is None and len(goals)==1 and message.strip()==goals[0]
+        if (selected_action is None and catalog_action is None and len(goals)==1 and isinstance(message,str) and message.strip()==goals[0]
                 and goals[0] in SHORTCUT_CHOICES and not self.dialog.get("current") and not self.dialog.get("paused")
                 and not self.dialog.get("queue") and not self.dialog.get("registered_active")):
             self.dialog["choices"]=goals[0]
