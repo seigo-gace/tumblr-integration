@@ -365,13 +365,21 @@ class DiscoveryEngine:
             result["related_basis"]="observed_cooccurring_tags"
         return result
 
-    def recheck_candidate(self,candidate_id,include_content=False):
+    def recheck_candidate(self,candidate_id,include_content=False,explicit=False):
         """Explicit one-post inspection only; never periodic availability probing.
 
         404 from the official exact-id endpoint may mean deleted or non-public.
         Network failures and 403 are not deletion evidence.
         """
-        record=self.store.candidate(candidate_id)
+        try:
+            record=self.store.candidate(candidate_id)
+        except ValueError as exc:
+            if (not explicit or str(exc)!="discovery_candidate_not_found"
+                    or not isinstance(candidate_id,str)
+                    or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",candidate_id)):
+                raise
+            blog,post_id=candidate_id.split(":")
+            record={"blog":blog,"post_id":post_id,"title":candidate_id}
         blog=normalize_blog(record["blog"])
         post_id=record["post_id"]
         if not post_id.isascii() or not post_id.isdecimal():
@@ -410,6 +418,11 @@ class DiscoveryEngine:
             matched=item
         if matched is None:
             raise ValueError("discovery_candidate_check_unverified")
+        if matched.get("state") in ("private","draft","queued"):
+            self.store.mark_unavailable(candidate_id)
+            return {"verified":True,"candidate_id":candidate_id,"state":"unavailable"}
+        # Direct read is read-only; it does not manufacture a discovery
+        # receipt or make an unsaved post eligible for automatic engagement.
         result={"verified":True,"candidate_id":candidate_id,"state":"visible"}
         if include_content:
             # Use the actual exact-ID response, never the discovery summary.
