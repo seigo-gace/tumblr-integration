@@ -14,8 +14,8 @@ from urllib.parse import quote,urlencode
 from urllib.request import Request,build_opener,HTTPRedirectHandler
 from tumblrkit.tumblr_read import API,MAX_REPLY,OfficialTransport
 from tumblrkit.official_operations import _owner_identity,_response
-from tumblrkit import blog_management,community_management,community_admin
-MANAGEMENT_ACTIONS={**blog_management.ACTIONS,**community_management.ACTIONS,**community_admin.ACTIONS}
+from tumblrkit import blog_management,community_management,community_admin,official_post_write
+MANAGEMENT_ACTIONS={**blog_management.ACTIONS,**community_management.ACTIONS,**community_admin.ACTIONS,**official_post_write.ACTIONS}
 
 FILTER_CONTROLS={
     "tumblr_api.filter_tag_add":("Tumblrのタグフィルターを追加する","filtered_tags",True),
@@ -45,6 +45,7 @@ def confirmation(action,fields):
     if action in blog_management.ACTIONS:return blog_management.prepare(action,fields)
     if action in community_management.ACTIONS:return community_management.prepare(action,fields)
     if action in community_admin.ACTIONS:return community_admin.prepare(action,fields)
+    if action in official_post_write.ACTIONS:return official_post_write.prepare(action,fields)
     values,batch=filter_targets(action,fields)
     if batch:
         encoded=json.dumps(values,ensure_ascii=False,separators=(",",":"))
@@ -162,6 +163,8 @@ def perform(adapter,action,payload,drafts,engagement=None):
         if engagement is None:raise ValueError("operation_not_connected")
         fields,_=confirmation(action,payload)
         return engagement.undo_explicit(DIRECT_CONTROLS[action][1],fields["target"])
+    if action in official_post_write.ACTIONS:
+        return official_post_write.perform(adapter,action,payload,drafts,getattr(adapter,"management_writer",None) or FilterWriter(),Rejected)
     if action in community_admin.ACTIONS:
         return community_admin.perform(adapter,action,payload,drafts,getattr(adapter,"management_writer",None) or FilterWriter(),Rejected)
     if action in community_management.ACTIONS:

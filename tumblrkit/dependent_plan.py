@@ -18,6 +18,7 @@ UNKNOWN_EFFECT_CODES=frozenset((
     "management_receipt_unavailable",
 ))
 OUTPUTS={
+    **{action:frozenset(("target",)) for action in ("tumblr_api.post_npf_create","tumblr_api.post_npf_edit","tumblr_api.post_npf_reblog","tumblr_api.post_legacy_create","tumblr_api.post_legacy_edit","tumblr_api.post_legacy_reblog")},
     "publisher.01":frozenset(("draft_id",)),
     "publisher.02":frozenset(("draft_id",)),
     "publisher.03":frozenset(("draft_id",)),

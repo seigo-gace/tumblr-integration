@@ -1,0 +1,287 @@
+"""Explicit typed official post routes for the configured owner only.
+
+Reuses management receipts and OAuth/budget; never accepts arbitrary paths or
+provider keys from model output. Remote uploads via existing media owner remain
+a separate authoring path. Provider normalization is fail-closed on readback.
+"""
+import hashlib
+import json
+import re
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+from tumblrkit.tumblr_read import normalize_blog
+from tumblrkit.official_operations import _response
+from tumblrkit.management_execution import execute
+
+ACTIONS={
+    "tumblr_api.post_npf_create":("NPF形式でTumblr投稿を作成する",("post_spec",),()),
+    "tumblr_api.post_npf_edit":("NPF形式で既存Tumblr投稿を編集する",("target","post_spec"),()),
+    "tumblr_api.post_npf_reblog":("NPF形式でTumblr投稿をリブログする",("target","post_spec"),("post_spec",)),
+    "tumblr_api.post_legacy_create":("旧形式でTumblr投稿を作成する",("post_spec",),()),
+    "tumblr_api.post_legacy_edit":("旧形式で既存Tumblr投稿を編集する",("target","post_spec"),()),
+    "tumblr_api.post_legacy_reblog":("旧形式でTumblr投稿をリブログする",("target","post_spec"),("post_spec",)),
+    "tumblr_api.post_delete":("指定IDのTumblr投稿を削除する",("target",),()),
+}
+NPF_COMMON={"content","layout","state","publish_on","date","tags","source_url","send_to_twitter","is_private","slug","interactability_reblog"}
+LEGACY_COMMON={"type","state","tags","tweet","date","format","slug","native_inline_images"}
+LEGACY_TYPES={
+    "text":({"title","body"},{"body"}),
+    "photo":({"caption","link","source"},{"source"}),
+    "quote":({"quote","source"},{"quote"}),
+    "link":({"title","url","description","thumbnail","excerpt","author"},{"url"}),
+    "chat":({"title","conversation"},{"conversation"}),
+    "audio":({"caption","external_url"},{"external_url"}),
+    "video":({"caption","embed"},{"embed"}),
+}
+BLOCKS={
+    "text":{"type","text","subtype","indent_level","formatting"},
+    "image":{"type","media","alt_text","caption"},
+    "link":{"type","url","title","description","author","site_name","poster"},
+    "audio":{"type","url","media","provider","title","artist","album","poster","embed_url"},
+    "video":{"type","url","media","provider","poster","embed_url","duration","can_autoplay_on_cellular"},
+}
+def invalid():
+    raise ValueError("official_post_spec_invalid")
+
+def text(value,maximum=16000):
+    if not isinstance(value,str) or len(value)>maximum or "\x00" in value:invalid()
+    return value
+
+def url(value):
+    text(value,2048)
+    try:p=urlsplit(value)
+    except ValueError:invalid()
+    if p.scheme not in ("https","http") or not p.hostname or p.username or p.password:invalid()
+
+def integer(value,low,high):
+    if type(value) is not int or not low<=value<=high:invalid()
+
+def media(obj):
+    if not isinstance(obj,dict) or set(obj)-{"url","type","width","height"} or "url" not in obj:invalid()
+    url(obj["url"])
+    if "type" in obj and not re.fullmatch(r"(?:image|audio|video)/[a-zA-Z0-9.+-]+",text(obj["type"],80)):invalid()
+    for k in ("width","height"):
+        if k in obj:integer(obj[k],1,100000)
+
+def media_list(items):
+    if not isinstance(items,list) or not items:invalid()
+    for item in items:media(item)
+
+def formatting(items,value):
+    if not isinstance(items,list):invalid()
+    for item in items:
+        if not isinstance(item,dict) or set(item)-{"start","end","type","url","hex"} or not {"start","end","type"}<=set(item):invalid()
+        integer(item["start"],0,len(value));integer(item["end"],item["start"]+1,len(value))
+        kind=item["type"]
+        if kind not in ("bold","italic","strikethrough","small","link","color"):invalid()
+        if kind=="link":
+            if set(item)!={"start","end","type","url"}:invalid()
+            url(item["url"])
+        elif kind=="color":
+            if set(item)!={"start","end","type","hex"} or not re.fullmatch(r"#[0-9A-Fa-f]{6}",text(item["hex"],7)):invalid()
+        elif set(item)!={"start","end","type"}:invalid()
+
+def content(items):
+    if not isinstance(items,list) or len(items)>250:invalid()
+    for block in items:
+        if not isinstance(block,dict) or not isinstance(block.get("type"),str) or block["type"] not in BLOCKS or set(block)-BLOCKS[block["type"]]:invalid()
+        kind=block["type"]
+        if kind=="text":
+            value=text(block.get("text"),4096)
+            if "subtype" in block and block["subtype"] not in ("heading1","heading2","quirky","quote","indented","chat","ordered-list-item","unordered-list-item"):invalid()
+            if "indent_level" in block:integer(block["indent_level"],0,7)
+            if "formatting" in block:formatting(block["formatting"],value)
+        elif kind=="image":media_list(block.get("media"))
+        elif kind=="link":url(block.get("url"))
+        else:
+            if not isinstance(block.get("provider"),str) or not block["provider"] or not ({"media","url"}&set(block)):invalid()
+            if "media" in block:media(block["media"])
+        for key in ("url","embed_url"):
+            if key in block:url(block[key])
+        if "poster" in block:media_list(block["poster"])
+        for key in ("alt_text","caption","title","description","author","site_name","provider","artist","album"):
+            if key in block:text(block[key],4096)
+        if "duration" in block:integer(block["duration"],0,2**31-1)
+        if "can_autoplay_on_cellular" in block and type(block["can_autoplay_on_cellular"]) is not bool:invalid()
+
+def layout(items,n):
+    if not isinstance(items,list):invalid()
+    seen=set()
+    for item in items:
+        if not isinstance(item,dict) or item.get("type")!="rows" or set(item)-{"type","display","truncate_after"}:invalid()
+        rows=item.get("display")
+        if not isinstance(rows,list):invalid()
+        for row in rows:
+            if not isinstance(row,dict) or set(row)-{"blocks","mode"} or not isinstance(row.get("blocks"),list) or not row["blocks"]:invalid()
+            for index in row["blocks"]:
+                integer(index,0,n-1)
+                if index in seen:invalid()
+                seen.add(index)
+            if "mode" in row and row["mode"] not in ({"type":"weighted"},{"type":"carousel"}):invalid()
+        if "truncate_after" in item:integer(item["truncate_after"],0,n-1)
+
+def time_value(value,future=False):
+    try:
+        stamp=datetime.fromisoformat(text(value,64).replace("Z","+00:00"))
+        if stamp.tzinfo is None:invalid()
+        if (stamp>datetime.now(timezone.utc))!=future:invalid()
+    except (TypeError,ValueError,OverflowError):invalid()
+
+def parse(action,raw):
+    if not isinstance(raw,str) or len(raw)>16000:invalid()
+    try:body=json.loads(raw)
+    except (ValueError,TypeError):invalid()
+    if not isinstance(body,dict):invalid()
+    npf="_npf_" in action
+    reblog=action.endswith("_reblog")
+    if npf:
+        extra={"hide_trail","exclude_trail_items"} if reblog or action.endswith("_edit") else set()
+        if set(body)-NPF_COMMON-extra:invalid()
+        if not reblog and "content" not in body:invalid()
+        content(body.get("content",[]))
+        if not reblog and not body["content"]:invalid()
+        if "layout" in body:layout(body["layout"],len(body.get("content",[])))
+        if "hide_trail" in body and "exclude_trail_items" in body:invalid()
+        if "exclude_trail_items" in body:
+            indices=body["exclude_trail_items"]
+            if not isinstance(indices,list) or any(type(i) is not int or i<0 for i in indices) or len(set(indices))!=len(indices):invalid()
+        if "interactability_reblog" in body and body["interactability_reblog"] not in ("everyone","noone"):invalid()
+        if "source_url" in body:url(body["source_url"])
+        if "publish_on" in body:
+            if body.get("state")!="queue":invalid()
+            time_value(body["publish_on"],True)
+        for k in ("send_to_twitter","is_private","hide_trail"):
+            if k in body and type(body[k]) is not bool:invalid()
+        body.setdefault("send_to_twitter",False)
+    else:
+        kind=body.get("type")
+        if reblog:
+            if set(body)-LEGACY_COMMON-{"comment"}:invalid()
+            if kind is not None and kind not in LEGACY_TYPES:invalid()
+            if "comment" in body:text(body["comment"])
+        else:
+            if not isinstance(kind,str) or kind not in LEGACY_TYPES:invalid()
+            optional,required=LEGACY_TYPES[kind]
+            if set(body)-LEGACY_COMMON-optional or not required<=set(body):invalid()
+            for k in optional&set(body):text(body[k])
+            for k in ({"url","thumbnail","link","external_url"}|({"source"} if kind=="photo" else set()))&set(body):url(body[k])
+            if kind=="video":url(body["embed"]) # URI form; HTML embed and binary upload are separate remaining variants.
+        if "format" in body and body["format"] not in ("html","markdown"):invalid()
+        if "native_inline_images" in body and type(body["native_inline_images"]) is not bool:invalid()
+        body.setdefault("tweet","off")
+    if "state" in body and body["state"] not in (("published","draft","queue","private","unapproved") if npf else ("published","draft","queue","private")):invalid()
+    for k in ("tags","slug","tweet"):
+        if k in body:text(body[k],4096)
+    if "date" in body:time_value(body["date"])
+    if not action.endswith("_edit"):body.setdefault("state","published")
+    return body
+
+def prepare(action,payload):
+    if action not in ACTIONS or not isinstance(payload,dict):invalid()
+    name,fields,optional=ACTIONS[action]
+    if set(payload)-set(fields) or not set(fields)-set(optional)<=set(payload):invalid()
+    out={}
+    if "target" in fields:
+        raw=payload["target"]
+        if action.endswith("_reblog"):
+            from tumblrkit.conversation import explicit_post_target
+            raw=explicit_post_target(raw)
+            if not raw:invalid()
+        else:
+            if not isinstance(raw,str) or not re.fullmatch(r"[1-9][0-9]{0,24}",raw):invalid()
+        out["target"]=raw
+    if "post_spec" in fields:
+        body=parse(action,payload.get("post_spec","{}"))
+        out["post_spec"]=json.dumps(body,ensure_ascii=False,sort_keys=True,separators=(",",":"))
+    # The entire normalized spec is shown in the existing confirmation UI.
+    return out,name+"。接続済み自ブログのみ。対象："+out.get("target","新規")+"。投稿仕様："+out.get("post_spec","削除")+"。"
+
+def _post(adapter,blog,ident,bearer,fmt="npf"):
+    data=_response(adapter,"/v2/blog/"+blog+".tumblr.com/posts/"+ident+"?post_format="+fmt,bearer)
+    if not isinstance(data,dict) or str(data.get("id_string",data.get("id")))!=ident:invalid()
+    observed=data.get("blog_name")
+    if observed is None and isinstance(data.get("blog"),dict):observed=data["blog"].get("name")
+    if observed!=blog:invalid()
+    return data
+
+def preflight(adapter,owner,action,fields,body,bearer):
+    if action.endswith("_reblog"):
+        blog,ident=fields["target"].split(":")
+        parent=_post(adapter,blog,ident,bearer)
+        key=parent.get("reblog_key")
+        if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",key) or parent.get("state")!="published":invalid()
+        if "_npf_" in action:
+            uuid=parent.get("tumblelog_uuid")
+            if not isinstance(uuid,str) or not re.fullmatch(r"t:[A-Za-z0-9_-]{1,128}",uuid):invalid()
+            return {**body,"parent_tumblelog_uuid":uuid,"parent_post_id":int(ident),"reblog_key":key}
+        return {**body,"id":ident,"reblog_key":key}
+    if action.endswith("_edit") or action.endswith("_delete"):
+        current=_post(adapter,owner,fields["target"],bearer,"legacy" if "_legacy_" in action else "npf")
+        if action.endswith("_edit"):
+            # Do not silently publish or unschedule an existing post.
+            state=current.get("state")
+            if state=="queued":state="queue"
+            if "state" not in body and state not in ("published","draft","private","queue","unapproved"):invalid()
+            if "state" not in body and state=="queue" and "_npf_" in action and "publish_on" not in body:invalid()
+            if "_legacy_" in action:return {**body,"id":fields["target"]}
+        return body
+    return body
+
+def subset(expected,actual):
+    if isinstance(expected,dict):
+        return isinstance(actual,dict) and all(k in actual and subset(v,actual[k]) for k,v in expected.items())
+    if isinstance(expected,list):
+        return isinstance(actual,list) and len(expected)==len(actual) and all(subset(a,b) for a,b in zip(expected,actual))
+    return type(expected) is type(actual) and expected==actual
+
+def verify(adapter,owner,action,fields,ident,bearer):
+    if action.endswith("_delete"):
+        try:_post(adapter,owner,ident,bearer)
+        except ValueError as exc:
+            if str(exc)=="tumblr_post_unavailable":return {"target":owner+":"+ident}
+            raise
+        invalid()
+    fmt="npf" if "_npf_" in action else "legacy"
+    actual=_post(adapter,owner,ident,bearer,fmt)
+    body=json.loads(fields["post_spec"])
+    if action.endswith("_edit") and ident!=fields["target"]:invalid()
+    if action.endswith("_reblog") and str(actual.get("parent_post_id"))!=fields["target"].split(":")[1]:invalid()
+    if "state" in body:
+        expected=body["state"]
+        if actual.get("state") not in (("queue","queued") if expected=="queue" else (expected,)):invalid()
+    if "tags" in body and (not isinstance(actual.get("tags"),list) or sorted(actual["tags"])!=sorted(body["tags"].split(",") if body["tags"] else [])):invalid()
+    if fmt=="npf":
+        for key in ("content","layout","interactability_reblog","source_url"):
+            if key in body and not subset(body[key],actual.get(key)):invalid()
+    else:
+        for key in ("type","title","body","quote","source","url","description","conversation","caption"):
+            if key in body and key not in ("source",) and not subset(body[key],actual.get("text" if key=="quote" else key)):invalid()
+    # Provider normalizes several optional values; mark those variants as
+    # acknowledged unless an independent field can be compared exactly.
+    unverifiable=set(body)-({"state","tags","content","layout","interactability_reblog","source_url","send_to_twitter"} if fmt=="npf" else {"state","tags","type","title","body","quote","url","description","conversation","caption","tweet"})
+    if body.get("send_to_twitter") is True or body.get("tweet","off")!="off":unverifiable.add("crosspost")
+    result={"target":owner+":"+ident,"view":{"kind":"records","status":"connected","title":"Tumblr投稿結果","columns":["name","status"],"rows":[{"name":ident,"status":actual.get("state","取得済み")}],"total":1}}
+    if unverifiable:
+        result["effect_verification"]="acknowledged"
+        result["summary"]="投稿IDと照合可能な状態を確認しました。一部の指定項目は独立照合できていません。"
+    return result
+
+def perform(adapter,action,payload,drafts,writer,rejected_type):
+    fields,desc=prepare(action,payload)
+    if adapter is None or drafts is None:raise ValueError("operation_not_connected")
+    owner=normalize_blog(adapter.blog)
+    base="/v2/blog/"+owner+".tumblr.com/"
+    delete=action.endswith("_delete");edit=action.endswith("_edit");reblog=action.endswith("_reblog")
+    body=json.loads(fields["post_spec"]) if not delete else {"id":fields["target"]}
+    if delete:path,method,status=base+"post/delete","POST",(200,)
+    elif "_legacy_" in action:path,method,status=base+("post/edit" if edit else "post/reblog" if reblog else "post"),"POST",(200,) if edit else (201,)
+    else:path,method,status=base+"posts"+("/"+fields["target"] if edit else ""),("PUT" if edit else "POST"),(200,) if edit else (201,)
+    scope="post:"+fields["target"] if edit or delete else "post-create:"+hashlib.sha256(json.dumps([action,fields],sort_keys=True).encode()).hexdigest()
+    if delete:
+        def observe(a,o,act,f,b):
+            verify(a,o,act,f,f["target"],b)
+            return True
+        return execute(adapter,owner,action,fields,desc,(path,method,body,status,scope),observe,drafts,writer,rejected_type,wire_preflight=preflight)
+    return execute(adapter,owner,action,fields,desc,(path,method,body,status,scope),None,drafts,writer,rejected_type,
+                   wire_preflight=preflight if edit or reblog else None,
+                   response_observer=lambda a,o,f,i,b:verify(a,o,action,f,i,b))
