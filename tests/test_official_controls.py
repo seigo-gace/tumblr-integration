@@ -5,7 +5,7 @@ from unittest.mock import patch
 from tumblrkit.drafts import DraftStore
 from types import SimpleNamespace
 from tumblrkit.assistant import ScriptedProvider
-from tumblrkit.official_controls import CONTROLS,perform,target_value,FilterWriter
+from tumblrkit.official_controls import FILTER_CONTROLS as CONTROLS,perform,target_value,FilterWriter
 from tumblrkit.tumblr_read import TumblrReadAdapter
 from tests.assistant_acceptance_support import app,request
 
