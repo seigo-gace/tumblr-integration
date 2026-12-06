@@ -180,3 +180,50 @@ class PlanCheckpointTests(unittest.TestCase):
             self.assertEqual(len(writes),8)
             self.assertEqual(model.prompts,[])
             self.assertIsNone(store.pending_patrol())
+
+
+    def test_provider_rejection_keeps_exact_unprocessed_read_without_model(self):
+        from tumblrkit.bridge import Bridge
+        from tests.test_conversation import Probe
+        with tempfile.TemporaryDirectory() as root:
+            store=PlanCheckpoint(DraftStore(Path(root)/"owner.sqlite3"),"owner")
+            probe=Probe()
+            seen=[]
+            def perform(action,target,payload):
+                seen.append(target)
+                if len(seen)==1:
+                    raise ValueError("tumblr_rate_limited")
+                return {"verified":True,"rows":[],"page_blogs":[]}
+            probe.perform=perform
+            model=ScriptedProvider("openrouter",error="unexpected_model_call",paid=False)
+            def engine():
+                bot=Assistant(bridge=Bridge({"tumblr":probe}),providers=[model],
+                    catalog_perform=lambda *_:{"verified":True,"tags":["first","second"]})
+                bot.plan_checkpoint=store
+                return bot
+            bot=engine()
+            first=bot.turn("登録タグを巡回して",session_id="owner")
+            self.assertEqual(first["state"],"input_required",first)
+            self.assertFalse(first["continue_patrol"])
+            self.assertNotIn("patrol_resume_after_seconds",first)
+            self.assertEqual(seen,["refresh:tag:first"])
+            bot=engine()
+            restored=bot.restore_plan("owner",first["resume_plan"])
+            final=bot.turn("続ける",request_id=restored["request_id"],session_id="owner")
+            self.assertEqual(final["state"],"completed",final)
+            self.assertEqual(seen,["refresh:tag:first","refresh:tag:first","refresh:tag:second"])
+            self.assertEqual(model.prompts,[])
+
+    def test_partial_read_range_status_is_consistent_after_restore(self):
+        with tempfile.TemporaryDirectory() as root:
+            store=PlanCheckpoint(DraftStore(Path(root)/"owner.sqlite3"),"owner")
+            dialog=blank_dialog()
+            dialog.update(registered_job=True,registered_active=False,patrol_partial=["tag"],
+                          registered_failed=[],bulk_follow_failed=[],tag_queue=[],bulk_follow_queue=[])
+            token=store.save(dialog)
+            bot=Assistant(providers=[])
+            bot.plan_checkpoint=store
+            result=bot.restore_plan("owner",token)
+            self.assertEqual(result["state"],"completed",result)
+            self.assertTrue(result["patrol_partial"])
+            self.assertIn("全履歴の取得ではありません",result["text"])

@@ -600,8 +600,11 @@ class Assistant:
             if dialog.get("registered_job"):
                 response.update(resume_plan=token,durable_patrol=True)
                 if dialog.get("patrol_cancelled"):response["state"]="aborted"
-                elif not active and (dialog.get("registered_failed") or dialog.get("bulk_follow_failed") or dialog.get("patrol_partial")):
+                elif not active and (dialog.get("registered_failed") or dialog.get("bulk_follow_failed")):
                     response["state"]="failed"
+                if dialog.get("patrol_partial"):
+                    response["patrol_partial"]=True
+                    response["text"]+="\n取得範囲の上限に達したタグがあります。全履歴の取得ではありません。"
                 if dialog.get("bulk_follow_total"):
                     response["text"]+="\n確認済み "+str(len(dialog["bulk_follow_done"]))+"件、未確認・失敗 "+str(len(dialog["bulk_follow_failed"]))+"件、未処理 "+str(len(dialog["bulk_follow_queue"]))+"件。"
             return dependent_plan.report(dialog,response)
@@ -2230,12 +2233,17 @@ class Assistant:
                 if code in ("tumblr_budget_cooldown","tumblr_budget_exhausted") and type(delay) is int and 1<=delay<=86400:
                     resume_delay=delay
                 break
-            self.dialog["registered_failed"].append(tag)
             if result.state=="not_connected" or code in (
                     "tumblr_rate_limited","tumblr_auth_expired","tumblr_permission_denied",
                     "oauth_not_connected","oauth_refresh_unavailable","oauth_token_permissions"):
+                # A stopped GET has no external write effect. Keep the exact
+                # unprocessed tag; provider rejection requires explicit resume,
+                # while a known local budget delay may continue automatically.
+                queue.insert(0,tag)
                 blocked = True
+                blocked_code=code
                 break
+            self.dialog["registered_failed"].append(tag)
         total = self.dialog["registered_total"]
         ok = self.dialog["registered_ok"]
         failed = self.dialog["registered_failed"]
@@ -2280,6 +2288,7 @@ class Assistant:
                 response = self._pack("failed" if failed else "completed",summary,
                                       bool(ok) and not failed,recovery=bool(failed),provider="conversation")
         if self.dialog.get("patrol_partial"):
+            response["patrol_partial"]=True
             response["text"]+="\n設定された各タグ50件の取得範囲を超える可能性があるタグ："+str(len(set(self.dialog["patrol_partial"])))+"件。全履歴の取得ではありません。"
         if views:
             if not self.dialog.get("registered_job"):
