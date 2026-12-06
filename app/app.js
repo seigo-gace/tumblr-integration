@@ -1513,11 +1513,19 @@
       data.items.forEach(function(entry){
         const row=document.createElement("div");row.className="library-controls";
         const label=document.createElement("span");
-        label.textContent=entry.action+" / "+entry.target+" / "+entry.state+
+        label.textContent=entry.action+" / "+entry.target+" / "+(entry.state==="undo_only"?"直接解除":entry.state)+
           (entry.undone===true?" / 取り消し済み":
            entry.undo_state==="sent"?" / 取消送信済み・未確認":
            entry.undo_state==="reserved"?" / 取消結果不明・再送不可":"");
         row.appendChild(label);
+        if(entry.undone!==true&&["reserved","sent"].includes(entry.undo_state)&&
+            ["engagement.like","engagement.follow"].includes(entry.action)&&
+            (entry.state==="undo_only"||entry.undo_state==="reserved")){
+          const check=document.createElement("button");
+          check.type="button";check.textContent="解除状態を照合（再送なし）";
+          check.addEventListener("click",()=>{check.disabled=true;post({catalog_action:entry.action==="engagement.follow"?"tumblr_api.unfollow":"tumblr_api.unlike",catalog_payload:{target:entry.target}},false,true).finally(()=>{check.disabled=false;});});
+          row.appendChild(check);
+        }
         if(entry.state==="verified"&&entry.undone!==true&&entry.undo_state!=="reserved"){
           const undo=document.createElement("button");
           const reconcile=entry.undo_state==="sent";

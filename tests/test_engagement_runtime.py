@@ -407,5 +407,44 @@ class EngagementTests(unittest.TestCase):
         self.assertEqual(result["state"],"completed",result)
         self.assertEqual(self.writer.calls[0][0],"/v2/user/unfollow")
 
+    def test_explicit_url_engagement_without_discovery(self):
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("DELETE FROM discovery_posts")
+        bot=self.bot()
+        for instruction,action,path in (
+            ("https://source.tumblr.com/post/123 をいいねして","engagement.like","/v2/user/like"),
+            ("source:123をリブログして","engagement.reblog","/v2/blog/owner.tumblr.com/post/reblog")):
+            before=len(self.writer.calls)
+            proposal=bot.turn(instruction,session_id="owner")
+            self.assertEqual(proposal["state"],"confirmation_required",proposal)
+            self.assertEqual(proposal["action"],action)
+            self.assertEqual(len(self.writer.calls),before)
+            result=bot.turn(confirm=True,request_id=proposal["request_id"],session_id="owner")
+            self.assertEqual(result["state"],"completed",result)
+            self.assertEqual(self.writer.calls[-1][0],path)
+            self.assertEqual(len(self.writer.calls),before+1)
+            self.assertFalse(bot.turn(confirm=True,request_id=proposal["request_id"],session_id="owner")["executed"])
+        self.assertEqual(self.adapter.undo("engagement.like","source:123")["state"],"undone")
+
+    def test_explicit_url_requires_exact_public_post_and_respects_exclusion(self):
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("DELETE FROM discovery_posts")
+        original=self.reader.get
+        def private(path,bearer):
+            data=original(path,bearer)
+            data["response"]["state"]="private"
+            return data
+        self.reader.get=private
+        with self.assertRaisesRegex(ValueError,"engagement_target_missing"):
+            self.adapter.perform("engagement.like","source:123",{"explicit_target":True})
+        self.assertEqual(self.writer.calls,[])
+        self.reader.get=original
+        self.store.exclude_blog("source")
+        before=len(self.reader.calls)
+        with self.assertRaisesRegex(ValueError,"engagement_target_missing"):
+            self.adapter.perform("engagement.like","source:123",{"explicit_target":True})
+        self.assertEqual(len(self.reader.calls),before)
+        self.assertEqual(self.writer.calls,[])
+
 if __name__=="__main__":
     unittest.main()
