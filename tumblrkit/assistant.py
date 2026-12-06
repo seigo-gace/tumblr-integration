@@ -2074,8 +2074,12 @@ class Assistant:
         if mode=="names":
             names=targets
         elif mode=="all":
-            names=list(dict.fromkeys(row["blog"] for row in rows
-                      if isinstance(row.get("blog"),str)))
+            # Number history may contain earlier searches. Use only the active
+            # filtered selection or current verified result snapshot.
+            snapshot=self.dialog.get("result_snapshot")
+            scoped=active if isinstance(active,list) else snapshot if isinstance(snapshot,list) and snapshot else rows
+            names=list(dict.fromkeys(row["blog"] for row in scoped
+                      if isinstance(row,dict) and isinstance(row.get("blog"),str)))
         elif mode=="numbers":
             indexed={row.get("result_index"):row.get("blog") for row in rows}
             if any(not indexed.get(n) for n in targets):
