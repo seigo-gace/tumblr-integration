@@ -66,11 +66,17 @@ def _typed(setting,value):
 def prepare(action,payload):
     if action not in ACTIONS or not isinstance(payload,dict):raise ValueError("management_action_invalid")
     name,fields,optional=ACTIONS[action]
-    if set(payload)-set(fields) or any(k not in payload for k in fields if k not in optional):
+    allowed=set(fields)|({"invite_hash"} if action=="tumblr_api.community_join" else set())
+    if set(payload)-allowed or any(k not in payload for k in fields if k not in optional):
         raise ValueError("management_input_invalid")
     data={"target":_community(payload["target"])}
     key=action.removeprefix("tumblr_api.community_")
     if "member_blog" in fields:data["member_blog"]=normalize_blog(payload["member_blog"])
+    if key=="join" and "invite_hash" in payload:
+        secret=payload["invite_hash"]
+        if not isinstance(secret,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}",secret):
+            raise ValueError("management_invite_hash_invalid")
+        data["invite_hash"]=secret
     if key=="settings":
         setting=payload["community_setting"]
         if not isinstance(setting,str) or setting not in SETTINGS:raise ValueError("management_setting_invalid")
@@ -104,6 +110,7 @@ def prepare(action,payload):
     if key=="member_role":desc+="新しい役割："+data["member_role"]+"。"
     if key=="invite" and data.get("invite_message"):desc+="招待文："+data["invite_message"]+"。"
     if key=="invite_decline":desc+="今後の招待拒否："+("行う" if data["do_not_invite"]=="true" else "行わない")+"。"
+    if key=="join" and "invite_hash" in data:desc+="招待コードを指定しました（非表示）。"
     if key=="invite_regenerate":desc+="既存の招待リンクは無効になります。"
     return data,desc
 
@@ -120,7 +127,9 @@ def wire(owner,action,fields):
         # scope prevents a retry under the new handle after an unknown write.
         receipt_scope="community:rename" if setting=="handle" else scope+":settings"
         return base,"PUT",{setting:_typed(setting,fields["community_value"])},(200,),receipt_scope
-    if key=="join":return base+"/members","PUT",{},(200,),scope+":membership"
+    if key=="join":
+        body={"invite_hash":fields["invite_hash"]} if "invite_hash" in fields else {}
+        return base+"/members","PUT",body,(200,),scope+":membership"
     if key=="leave":
         return member_path,"DELETE",{"reason":"other","note":"自己退出","ban_user":False},(200,),scope+":membership"
     if key=="member_remove":

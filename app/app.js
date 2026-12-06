@@ -1720,6 +1720,31 @@
     });
     card.appendChild(button);messages.appendChild(card);
   }
+  function secureInviteInput(){
+    const existing=messages.querySelector("[data-secure-invite]");
+    if(existing)existing.remove();
+    const panel=document.createElement("section");panel.className="assistant-card";panel.dataset.secureInvite="true";
+    const heading=document.createElement("strong");heading.textContent="招待コードでコミュニティに参加";panel.appendChild(heading);
+    const targetLabel=document.createElement("label");targetLabel.textContent="コミュニティ名";
+    const target=document.createElement("input");target.type="text";target.maxLength=100;target.required=true;target.autocomplete="off";target.setAttribute("aria-label","招待先コミュニティ名");targetLabel.appendChild(target);
+    const secretLabel=document.createElement("label");secretLabel.textContent="招待コード";
+    const secret=document.createElement("input");secret.type="password";secret.maxLength=200;secret.required=true;secret.autocomplete="off";secret.setAttribute("aria-label","招待コード");secretLabel.appendChild(secret);
+    panel.append(targetLabel,secretLabel);
+    const submit=document.createElement("button");submit.type="button";submit.textContent="参加内容を確認";
+    const cancel=document.createElement("button");cancel.type="button";cancel.textContent="入力を中止";
+    submit.addEventListener("click",async()=>{
+      if(assistantBusy||sending||pending){display("進行中の操作を終了してから指定してください。","system");return;}
+      const name=target.value.trim();const code=secret.value.trim();
+      if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(name)||!/^[A-Za-z0-9_-]{1,200}$/.test(code)){
+        display("コミュニティ名または招待コードを確認してください。","system");return;
+      }
+      secret.value="";panel.remove();
+      await post({catalog_action:"tumblr_api.community_join",catalog_payload:{target:name,invite_hash:code}},false,true);
+    });
+    cancel.addEventListener("click",()=>{secret.value="";panel.remove();});
+    panel.append(submit,cancel);messages.appendChild(panel);
+    messages.scrollTop=messages.scrollHeight;
+  }
   function apply(turn){
     rememberPlan(turn);
     rememberSnapshot(turn);
@@ -1737,6 +1762,7 @@
     if(Array.isArray(turn.views)&&turn.views.length)turn.views.forEach(renderView);
     else renderView(turn.view);
     renderPlan(turn);
+    if(turn.secure_invite_input===true)secureInviteInput();
     if(Array.isArray(turn.execution_steps)){
       const panel=document.createElement("section");
       panel.className="assistant-card";
@@ -1868,7 +1894,12 @@
     try{
       const uploaded=[];
       for(const file of files)uploaded.push(await uploadAttachment(file));
-      if(message){lastText=message;display(message,"user");}
+      if(message){
+        const visible=message.replace(/(https?:\/\/(?:www\.)?tumblr\.com\/join\/)[^/?#\s<>]+/gi,"$1[非表示]")
+          .replace(/([?&]invite_hash=)[^&#\s<>]+/gi,"$1[非表示]")
+          .replace(/((?:invite_hash|招待コード|招待ハッシュ)[ \t]*[:：=][ \t]*)[^\s<>]+/gi,"$1[非表示]");
+        lastText=visible;display(visible,"user");
+      }
       if(uploaded.length)displayAttachments(uploaded);
       instruction.value="";
       resetDraftEdit();
@@ -2656,7 +2687,7 @@
       adminActions(community,[["リアクション追加",()=>adminAsk("コミュニティ投稿にリアクションする")],["リアクション解除",()=>adminAsk("コミュニティ投稿のリアクションを解除する")],
         ["ミュート",()=>adminAsk("コミュニティをミュートする")],["ミュート解除",()=>adminAsk("コミュニティのミュートを解除する")]]);
       const communityAdmin=adminCard("Tumblrコミュニティ管理",adminContent);
-      adminActions(communityAdmin,[["設定変更",()=>adminAsk("コミュニティの設定を変更する")],["参加",()=>adminAsk("コミュニティに参加する")],
+      adminActions(communityAdmin,[["設定変更",()=>adminAsk("コミュニティの設定を変更する")],["参加",()=>adminAsk("コミュニティに参加する")],["招待コードで参加",()=>adminAsk("招待コードでコミュニティに参加したい")],
         ["退出",()=>adminAsk("コミュニティから退出する")],["メンバー除外",()=>adminAsk("コミュニティのメンバーを除外する")],
         ["役割変更",()=>adminAsk("コミュニティのメンバー役割を変更する")],["招待",()=>adminAsk("コミュニティにメンバーを招待する")],
         ["招待取消",()=>adminAsk("コミュニティの招待を取り消す")],["自分への招待辞退",()=>adminAsk("コミュニティへの招待を辞退する")],

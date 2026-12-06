@@ -23,7 +23,10 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
     budget=getattr(adapter.transport,"budget",None)
     if not callable(getattr(budget,"reserve",None)):raise ValueError("tumblr_budget_unavailable")
     observe=observer is not None
-    digest=hashlib.sha256(json.dumps([action,fields],sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+    # A join is the same desired membership effect regardless of credential.
+    # Never persist the invite secret, even indirectly as a guessable digest.
+    identity_fields={k:v for k,v in fields.items() if k!="invite_hash"} if action=="tumblr_api.community_join" else fields
+    digest=hashlib.sha256(json.dumps([action,identity_fields],sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
     key=(owner,scope)
     with closing(_db(drafts)) as db:
         previous=db.execute("SELECT digest,state FROM tumblr_management_receipts WHERE owner=? AND scope=?",key).fetchone()
