@@ -1302,7 +1302,7 @@
                   ? [["engagement.follow","フォロー","blog",record.blog]]
                   : (typeof record.candidate_id==="string"&&
                      /^[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}$/.test(record.candidate_id)
-                      ? [["engagement.like","いいね","post",record.candidate_id],
+                      ? [["engagement.like","スキ","post",record.candidate_id],
                          ["engagement.reblog","リブログ","post",record.candidate_id],
                          ["engagement.follow","フォロー","blog",record.blog]]
                       : []);
@@ -2785,7 +2785,7 @@
         ["匿名ブロック全解除",()=>adminAsk("匿名ブロックをすべて解除する")],["予約順変更",()=>adminAsk("Tumblr予約投稿の順番を変更する")],
         ["予約順シャッフル",()=>adminAsk("Tumblr予約投稿の順番をシャッフルする")],["投稿通知ミュート",()=>adminAsk("指定投稿の通知をミュートする")],
         ["投稿通知ミュート解除",()=>adminAsk("指定投稿の通知ミュートを解除する")],
-        ["フォロー解除",()=>adminAsk("指定ブログのフォローを解除する")],["いいね解除",()=>adminAsk("指定投稿のいいねを解除する")]]);
+        ["フォロー解除",()=>adminAsk("指定ブログのフォローを解除する")],["スキ解除",()=>adminAsk("指定投稿のスキを解除する")]]);
       const community=adminCard("Tumblrコミュニティ操作",adminContent);
       adminActions(community,[["リアクション追加",()=>adminAsk("コミュニティ投稿にリアクションする")],["リアクション解除",()=>adminAsk("コミュニティ投稿のリアクションを解除する")],
         ["ミュート",()=>adminAsk("コミュニティをミュートする")],["ミュート解除",()=>adminAsk("コミュニティのミュートを解除する")]]);
@@ -2806,14 +2806,14 @@
       const official=adminCard("Tumblr公式情報",adminContent);
       adminActions(official,[["ブログ詳細",()=>adminAsk("ブログの詳細情報を見る")],["条件指定で投稿取得",()=>adminAsk("指定ブログの投稿を条件指定して取得する")],
         ["アバター",()=>adminAsk("ブログのアバターを見る")],
-        ["指定ブログのいいね",()=>adminAsk("指定ブログのいいね投稿を見る")],
+        ["指定ブログのスキ",()=>adminAsk("指定ブログのスキ投稿を見る")],
         ["指定ブログのフォロー先",()=>adminAsk("指定ブログのフォロー先を見る")],
         ["指定ブログのフォロワー",()=>adminAsk("指定ブログのフォロワーを条件指定して取得する")],
         ["自分のフォロー先",()=>adminAsk("自分のフォロー先を条件指定して取得する")],
         ["タグ投稿の条件取得",()=>adminAsk("タグ投稿を条件指定して取得する")],
         ["フォロー関係",()=>adminAsk("指定ブログからのフォロー状態を見る")],
         ["ダッシュボード投稿",()=>adminAsk("Tumblrダッシュボードの投稿を見る")],
-        ["自分のいいね",()=>adminAsk("自分がいいねしたTumblr投稿を見る")],
+        ["自分のスキ",()=>adminAsk("自分がスキを付けたTumblr投稿を見る")],
         ["通知履歴",()=>adminAsk("Tumblrの通知履歴を見る")],
         ["投稿のノート",()=>adminAsk("指定投稿のノートを見る")],
         ["投稿詳細",()=>adminAsk("指定投稿の詳細情報を見る")],

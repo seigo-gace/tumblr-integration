@@ -269,7 +269,7 @@ class EngagementAdapter:
             db.commit()
 
     def _result(self, action, candidate, verified_at=None, reused=False, post_id=""):
-        label={"engagement.like":"いいね","engagement.reblog":"リブログ",
+        label={"engagement.like":"スキ","engagement.reblog":"リブログ",
                "engagement.follow":"フォロー"}[action]
         return {
             "verified":True,"verification":"oauth_readback",

@@ -285,3 +285,16 @@ class FullCandidateScopeTests(unittest.TestCase):
             response=assistant.turn("その中から動画だけ見せて",request_id=restored["context_id"],session_id="owner")
             self.assertEqual([r["result_index"] for r in response["views"][-1]["rows"]],list(range(101,151)))
             self.assertFalse(response["executed"])
+
+
+class SukiTerminologyTests(unittest.TestCase):
+    def test_canonical_suki_and_input_aliases(self):
+        from tumblrkit.conversation import numbered_engagement_sequence, single_owner_request, find_actions
+        from tumblrkit.assistant import Assistant
+        for term in ("スキ","好き","いいね"):
+            self.assertEqual(single_owner_request("https://source.tumblr.com/post/123 を"+term+"して"),("engagement.01","https://source.tumblr.com/post/123"))
+            self.assertEqual(single_owner_request("https://source.tumblr.com/post/123 を"+term+"解除して"),("tumblr_api.unlike","https://source.tumblr.com/post/123"))
+            self.assertEqual(numbered_engagement_sequence("2番目の投稿を"+term+"して、リブログして"),(2,["engagement.01","engagement.03"]))
+            self.assertTrue(Assistant._candidate_request(term+"候補"))
+        self.assertEqual(find_actions("指定ブログのスキ投稿を見る"),["tumblr_api.blog_likes"])
+        self.assertEqual(find_actions("自分がスキを付けたTumblr投稿を見る"),["tumblr_api.user_likes"])

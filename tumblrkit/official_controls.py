@@ -25,7 +25,7 @@ FILTER_CONTROLS={
 }
 DIRECT_CONTROLS={
     "tumblr_api.unfollow":("指定ブログのフォローを解除する","engagement.follow",None),
-    "tumblr_api.unlike":("指定投稿のいいねを解除する","engagement.like",None),
+    "tumblr_api.unlike":("指定投稿のスキを解除する","engagement.like",None),
 }
 CONTROLS={**FILTER_CONTROLS,**DIRECT_CONTROLS,**{key:(spec[0],"management",None) for key,spec in MANAGEMENT_ACTIONS.items()}}
 FILTER_ADDS=frozenset(key for key,spec in FILTER_CONTROLS.items() if spec[2])

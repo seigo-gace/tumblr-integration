@@ -182,7 +182,7 @@ LABELS = (
     ("登録解除", "mode"), ("添付ID", "attachment_ids"),
     ("動画ジョブ", "media_job_ids"), ("適用タグ", "apply"),
 )
-_NAMES = tuple(sorted([(item.name,item.action_id) for item in CATALOG]+[(op.name, ident) for ident,op in OFFICIAL_OPERATIONS.items()]+[(op[0],ident) for ident,op in CONTROLS.items()]+[("結果確認の案内を送る","campaign.08"),("期限切れを処理する","campaign.10")], key=lambda item: len(item[0]), reverse=True))
+_NAMES = tuple(sorted([(item.name,item.action_id) for item in CATALOG]+[(op.name, ident) for ident,op in OFFICIAL_OPERATIONS.items()]+[(op[0],ident) for ident,op in CONTROLS.items()]+[("指定ブログのいいね投稿を見る","tumblr_api.blog_likes"),("自分がいいねしたTumblr投稿を見る","tumblr_api.user_likes"),("指定投稿のいいねを解除する","tumblr_api.unlike"),("結果確認の案内を送る","campaign.08"),("期限切れを処理する","campaign.10")], key=lambda item: len(item[0]), reverse=True))
 
 
 def blank_dialog():
@@ -664,8 +664,8 @@ def numbered_engagement_sequence(text):
     phrase=m.group(2)
     actions=[];end=0
     names={"フォロ":"engagement.05","フォロー":"engagement.05",
-           "リブログ":"engagement.03","いいね":"engagement.01","スキ":"engagement.01"}
-    for item in re.finditer(r"(フォロー?|リブログ|いいね|スキ)(?:を)?",phrase):
+           "リブログ":"engagement.03","いいね":"engagement.01","スキ":"engagement.01","好き":"engagement.01"}
+    for item in re.finditer(r"(フォロー?|リブログ|いいね|スキ|好き)(?:を)?",phrase):
         gap=phrase[end:item.start()]
         if (not actions and gap) or (actions and not re.fullmatch(r"\s*(?:して(?:から)?|と|、)(?:\s*(?:、|その後|続けて|次に|そして))?\s*",gap)):
             return None
@@ -682,7 +682,7 @@ def single_owner_request(text):
         return None
     text=text.strip()
     end=r"(?:して(?:ください|くれ|こい)?|しろ|お願い)[。！!]*"
-    for pattern,action in ((r"フォロー(?:を)?解除","tumblr_api.unfollow"),(r"いいね(?:を)?(?:解除|取り消し)","tumblr_api.unlike")):
+    for pattern,action in ((r"フォロー(?:を)?解除","tumblr_api.unfollow"),(r"(?:スキ|好き|いいね)(?:を)?(?:解除|取り消し)","tumblr_api.unlike")):
         m=re.fullmatch(r"(?:(.+?)\s*を\s*)?"+pattern+end,text)
         if m:return action,(m.group(1) or "").strip()
     m=re.fullmatch(r"(?:(.+?)\s*を\s*)?フォロ(?:ー)?"+end,text)
@@ -697,7 +697,7 @@ def single_owner_request(text):
     m=re.fullmatch(r"(?:(.+?)の)?(?:本投稿|元の投稿|元投稿|オリジナル投稿)(?:の本文)?(?:を)?(見せて|開いて|見たい|表示して|参照して|取得して|読んで)[。！!]*",text)
     if m:
         return ("original" if m.group(2)=="開いて" else "original_read"),(m.group(1) or "").strip()
-    for pattern,action in ((r"(?:いいね|スキ)(?:を)?","engagement.01"),(r"リブログ","engagement.03")):
+    for pattern,action in ((r"(?:いいね|スキ|好き)(?:を)?","engagement.01"),(r"リブログ","engagement.03")):
         m=re.fullmatch(r"(?:(.+?)\s*を\s*)?"+pattern+end,text)
         if m:
             target=(m.group(1) or "").strip()

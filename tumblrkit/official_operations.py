@@ -37,11 +37,11 @@ OPERATIONS = {
     "tumblr_api.submissions": Operation("Tumblr本体の投稿募集一覧を見る", "/v2/blog/{owner}/posts/submission", ("offset","post_filter"), ("offset","post_filter"), "posts"),
     "tumblr_api.communities": Operation("参加中のTumblrコミュニティ一覧を見る", "/v2/communities"),
     "tumblr_api.community_info": Operation("Tumblrコミュニティの詳細を見る", "/v2/communities/{community}", ("target","community_context"), ("community_context",)),
-    "tumblr_api.blog_likes": Operation("指定ブログのいいね投稿を見る", "/v2/blog/{blog}/likes", ("target","offset","limit","before","after"), ("offset","limit","before","after"), "liked_posts"),
+    "tumblr_api.blog_likes": Operation("指定ブログのスキ投稿を見る", "/v2/blog/{blog}/likes", ("target","offset","limit","before","after"), ("offset","limit","before","after"), "liked_posts"),
     "tumblr_api.blog_following": Operation("指定ブログのフォロー先を見る", "/v2/blog/{blog}/following", ("target","offset","limit"), ("offset","limit"), "blogs"),
     "tumblr_api.followed_by": Operation("指定ブログからのフォロー状態を見る", "/v2/blog/{owner}/followed_by", ("target",)),
     "tumblr_api.dashboard": Operation("Tumblrダッシュボードの投稿を見る", "/v2/user/dashboard", ("offset","limit","post_type","since_id","reblog_info","notes_info","post_format"), ("offset","limit","post_type","since_id","reblog_info","notes_info","post_format"), "posts"),
-    "tumblr_api.user_likes": Operation("自分がいいねしたTumblr投稿を見る", "/v2/user/likes", ("offset","limit","before","after"), ("offset","limit","before","after"), "liked_posts"),
+    "tumblr_api.user_likes": Operation("自分がスキを付けたTumblr投稿を見る", "/v2/user/likes", ("offset","limit","before","after"), ("offset","limit","before","after"), "liked_posts"),
     "tumblr_api.notifications": Operation("Tumblrの通知履歴を見る", "/v2/blog/{owner}/notifications", ("before","notification_types","rollups","omit_post_ids"), ("before","notification_types","rollups","omit_post_ids"), "notifications"),
     "tumblr_api.notes": Operation("指定投稿のノートを見る", "/v2/blog/{blog}/notes", ("target","before","notes_mode"), ("before","notes_mode"), "notes"),
     "tumblr_api.post": Operation("指定投稿の詳細情報を見る", "/v2/blog/{blog}/posts/{post}", ("target","post_format"), ("post_format",)),
@@ -186,7 +186,7 @@ def perform(adapter, action, payload, discovery_store=None):
     view=None
     if action=="tumblr_api.user_info":
         view=_view(spec.name,["label","value"],[_metric("操作対象ブログ",owner),
-              _metric("アカウントのフォロー数",data.get("following")),_metric("いいね数",data.get("likes")),
+              _metric("アカウントのフォロー数",data.get("following")),_metric("スキ数",data.get("likes")),
               _metric("既定投稿形式",data.get("default_post_format"))])
     elif action=="tumblr_api.limits":
         limits=data.get("user") if isinstance(data,dict) else None
