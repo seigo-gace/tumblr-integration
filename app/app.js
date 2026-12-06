@@ -2639,10 +2639,27 @@
         ["API利用上限",()=>adminAsk("TumblrのAPI利用上限を見る")],["Tumblrアカウント情報",()=>adminAsk("Tumblrのアカウント情報を見る")],
         ["Tumblr本体の下書き",()=>adminAsk("Tumblr本体の下書き一覧を見る")],["Tumblr予約一覧",()=>adminAsk("Tumblr本体の予約投稿一覧を見る")],
         ["ブロック一覧",()=>adminAsk("Tumblrのブロック一覧を見る")],["タグフィルター",()=>adminAsk("Tumblrのフィルター済みタグ一覧を見る")],
-        ["内容フィルター",()=>adminAsk("Tumblrのフィルター済み内容一覧を見る")],
-        ["タグフィルター追加",()=>adminAsk("Tumblrのタグフィルターを追加")],["タグフィルター解除",()=>adminAsk("Tumblrのタグフィルターを解除")],
-        ["内容フィルター追加",()=>adminAsk("Tumblrの内容フィルターを追加")],["内容フィルター解除",()=>adminAsk("Tumblrの内容フィルターを解除")],
-        ["参加コミュニティ",()=>adminAsk("参加中のTumblrコミュニティ一覧を見る")]]);
+        ["内容フィルター",()=>adminAsk("Tumblrのフィルター済み内容一覧を見る")],["参加コミュニティ",()=>adminAsk("参加中のTumblrコミュニティ一覧を見る")]]);
+      const filters=adminCard("Tumblr表示フィルター",adminContent);
+      adminActions(filters,[["タグを隠す",()=>adminAsk("Tumblrのタグフィルターを追加する")],
+        ["タグフィルター解除",()=>adminAsk("Tumblrのタグフィルターを解除する")],
+        ["内容を隠す",()=>adminAsk("Tumblrの内容フィルターを追加する")],
+        ["内容フィルター解除",()=>adminAsk("Tumblrの内容フィルターを解除する")]]);
+      const official=adminCard("Tumblr公式情報",adminContent);
+      adminActions(official,[["ブログ詳細",()=>adminAsk("ブログの詳細情報を見る")],
+        ["指定ブログのいいね",()=>adminAsk("指定ブログのいいね投稿を見る")],
+        ["指定ブログのフォロー先",()=>adminAsk("指定ブログのフォロー先を見る")],
+        ["フォロー関係",()=>adminAsk("指定ブログからのフォロー状態を見る")],
+        ["ダッシュボード投稿",()=>adminAsk("Tumblrダッシュボードの投稿を見る")],
+        ["自分のいいね",()=>adminAsk("自分がいいねしたTumblr投稿を見る")],
+        ["通知履歴",()=>adminAsk("Tumblrの通知履歴を見る")],
+        ["投稿のノート",()=>adminAsk("指定投稿のノートを見る")],
+        ["投稿詳細",()=>adminAsk("指定投稿の詳細情報を見る")],
+        ["投稿募集",()=>adminAsk("Tumblr本体の投稿募集一覧を見る")],
+        ["コミュニティ詳細",()=>adminAsk("Tumblrコミュニティの詳細を見る")],
+        ["コミュニティメンバー",()=>adminAsk("コミュニティのメンバー一覧を見る")],
+        ["保留中の招待",()=>adminAsk("コミュニティの保留中の招待を見る")],
+        ["自分への招待",()=>adminAsk("自分へのコミュニティ招待を確認する")]]);
       const status=adminElement("p","AI接続設定を取得中…");card.append(status);
       libraryRequest("/ai/status").then(data=>{if(generation===adminRender)status.textContent=
         "AI設定："+(data.configured?"設定あり":"未設定")+"／実接続："+(data.provider_verified?"確認済み":"未確認");}).catch(()=>{if(generation===adminRender)status.textContent="AI設定を取得できません。";});
