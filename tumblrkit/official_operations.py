@@ -21,6 +21,8 @@ class Operation:
 
 
 OPERATIONS = {
+    "tumblr_api.avatar": Operation("ブログのアバターを見る", "/v2/blog/{blog}/avatar/{size}", ("target","size"), ("size",)),
+    "tumblr_api.community_timeline": Operation("コミュニティの投稿一覧を見る", "/v2/communities/{community}/timeline", ("target","timeline_type"), ("timeline_type",)),
     "tumblr_api.user_info": Operation("Tumblrのアカウント情報を見る", "/v2/user/info"),
     "tumblr_api.limits": Operation("TumblrのAPI利用上限を見る", "/v2/user/limits"),
     "tumblr_api.blog_info": Operation("ブログの詳細情報を見る", "/v2/blog/{blog}/info", ("target",)),
@@ -97,6 +99,9 @@ def perform(adapter, action, payload):
         raise ValueError("tumblr_api_input_invalid")
     if adapter is None or not all(hasattr(adapter,k) for k in ("blog","token_file","token_provider","transport")):
         raise ValueError("operation_not_connected")
+    if action=="tumblr_api.avatar":
+        from tumblrkit.public_avatar import perform as avatar
+        return avatar(adapter,payload)
     owner=normalize_blog(adapter.blog)
     args=dict(payload)
     path=spec.path.replace("{owner}",quote(owner+".tumblr.com",safe=""))
@@ -119,6 +124,11 @@ def perform(adapter, action, payload):
     offset=_number(args.get("offset",0)) if "offset" in spec.fields else None
     before=_number(args.get("before_id",0),10**25-1) if "before_id" in spec.fields else None
     params={}
+    if action=="tumblr_api.community_timeline":
+        kind=args.get("timeline_type","recent")
+        if not isinstance(kind,str) or kind not in ("recent","polls","discover"):
+            raise ValueError("tumblr_api_timeline_type_invalid")
+        params["type"]=kind
     if offset is not None and action in ("tumblr_api.blog_likes","tumblr_api.user_likes") and offset>1000:
         raise ValueError("tumblr_api_offset_limit")
     if "before" in args:
@@ -174,6 +184,27 @@ def perform(adapter, action, payload):
         view=_view(spec.name,["label","value"],[_metric("ブログ",target),_metric("投稿ID",post_id),
             _metric("種類",",".join(kinds)),_metric("リブログ許可",data.get("interactability_reblog")),
             _metric("予約時刻",data.get("scheduled_publish_time"))])
+    elif action=="tumblr_api.community_timeline":
+        # Beta endpoint documents a standard timeline, not a stable expanded schema.
+        # Accept the recognized envelope only; never follow provider-supplied links.
+        timeline=data.get("timeline") if isinstance(data,dict) else None
+        entries=timeline.get("elements") if isinstance(timeline,dict) else None
+        if not isinstance(entries,list):
+            raise ValueError("tumblr_api_timeline_unverified")
+        rows=[]
+        for entry in entries:
+            if not isinstance(entry,dict) or entry.get("object_type")!="post":
+                raise ValueError("tumblr_api_timeline_unverified")
+            post=entry.get("id_string",entry.get("id"))
+            if type(post) is int:post=str(post)
+            if not isinstance(post,str) or not re.fullmatch(r"[0-9]{1,25}",post):
+                raise ValueError("tumblr_api_timeline_unverified")
+            rows.append({"name":post,"title":_field(entry.get("summary",entry.get("title"))),
+                         "type":_field(entry.get("type")),"date":_field(entry.get("date"))})
+        links=timeline.get("_links",data.get("_links"))
+        view=_view(spec.name,["name","title","type","date"],rows,
+                   partial=bool(isinstance(links,dict) and links.get("next")),
+                   api_page=True,next_fields=None,operation_id=action)
     elif action=="tumblr_api.community_invite_status":
         sender=data.get("sender") if isinstance(data,dict) else None
         if not isinstance(sender,dict) or not isinstance(sender.get("name"),str):
