@@ -120,3 +120,46 @@ class DependentPlanTests(unittest.TestCase):
                 dependent_plan.advance(dialog)
                 self.assertEqual(dialog["dependent_plan"]["first"]["state"],"UNKNOWN")
                 self.assertEqual(dialog["dependent_plan"]["second"]["state"],"SKIPPED")
+
+
+    def test_prompt_contract_examples_are_actual_json_and_match_registry(self):
+        import json
+        from tumblrkit import dependent_plan
+        prompt=dependent_plan.prompt_contract()
+        lines=prompt.splitlines()
+        example=json.loads(next(line for line in lines if line.startswith('{"action"')))
+        self.assertEqual(example["dependent_operations"][1]["fields"]["draft_id"],{"from":"s1","key":"draft_id"})
+        self.assertEqual(normalize(example["dependent_operations"],ALL_FIELDS,{}),example["dependent_operations"])
+        actual=json.loads(next(line for line in lines if line.startswith("参照可能出力=")).split("=",1)[1])
+        self.assertEqual(actual,{k:sorted(v) for k,v in dependent_plan.OUTPUTS.items()})
+
+    def test_reference_diagnostics_reject_without_any_execution(self):
+        cases=[
+            ("reference_shape",{"from":"draft"},["draft"],"publisher.01",{}),
+            ("reference_source",{"from":"missing","key":"draft_id"},["draft"],"publisher.01",{}),
+            ("reference_not_dependency",{"from":"draft","key":"draft_id"},[],"publisher.01",{}),
+            ("reference_field_mismatch",{"from":"draft","key":"id"},["draft"],"publisher.01",{}),
+            ("reference_output_unsupported",{"from":"draft","key":"draft_id"},["draft"],"tumblr_api.limits",{}),
+            ("reference_explicit_conflict",{"from":"draft","key":"draft_id"},["draft"],"publisher.01",{"draft_id":"explicit"}),
+        ]
+        from tumblrkit import dependent_plan
+        for detail,ref,deps,producer,explicit in cases:
+            with self.subTest(detail=detail):
+                plan=[plan_step("draft",producer),plan_step("preview","publisher.06",{"draft_id":ref},deps)]
+                with self.assertRaises(dependent_plan.PlanReferenceError) as failure:
+                    normalize(plan,ALL_FIELDS,explicit)
+                self.assertEqual(str(failure.exception),"plan_reference_invalid")
+                self.assertEqual(failure.exception.detail,detail)
+
+    def test_model_prompt_and_failure_detail_use_same_contract(self):
+        seen=[]
+        model=ScriptedProvider("openrouter",{"dependent_operations":[
+            plan_step("draft","publisher.01",{"text":"原稿"}),
+            plan_step("preview","publisher.06",{"draft_id":{"from":"draft","key":"id"}},["draft"])]},paid=False)
+        assistant=Assistant(providers=[model],catalog_perform=lambda a,f:seen.append(a))
+        result=assistant.turn("原稿を保存し内容を見たい",session_id="owner")
+        self.assertEqual(result["state"],"invalid_response",result)
+        self.assertEqual(result["diagnostic_detail"],"reference_field_mismatch")
+        self.assertEqual(seen,[])
+        self.assertIn('{"from":"s1","key":"draft_id"}',model.prompts[-1])
+        self.assertIn('参照可能出力=',model.prompts[-1])
