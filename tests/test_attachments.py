@@ -182,7 +182,8 @@ class LargeMediaUploadTests(unittest.TestCase):
                 response=conn.getresponse();status=response.status;raw=response.read();conn.close()
                 return status,json.loads(raw) if status in (200,201,400) else None
             media=b"\x00\x00\x00\x18ftypmp42"+b"a"*(MAX_ATTACHMENT_BYTES+1)
-            self.assertEqual(upload("private.mp4",media,False)[0],401)
+            # Rejected clients can be disconnected before their body is sent.
+            self.assertEqual(upload("private.mp4",media[:32],False)[0],401)
             self.assertEqual(upload("memo.txt",b"hello")[0],400)
             status,record=upload("phone.mp4",media)
             self.assertEqual(status,201)
