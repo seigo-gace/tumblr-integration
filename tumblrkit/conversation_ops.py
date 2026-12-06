@@ -425,7 +425,7 @@ def _engagement_history(services, payload):
             or not 0 <= len(history["items"]) <= min(100, history["total"])):
         raise ValueError("engagement_history_unverified")
     actions = {"engagement.like": "スキ", "engagement.reblog": "リブログ", "engagement.follow": "フォロー"}
-    states = {"reserved": "予約済み・未確認", "sent": "送信済み・未確認", "verified": "確認済み"}
+    states = {"reserved": "予約済み・未確認", "sent": "送信済み・未確認", "verified": "確認済み", "undo_only": "直接解除"}
     rows = []
     for item in history["items"]:
         status = states.get(item["state"], "未確認")
@@ -880,7 +880,7 @@ def _registered_tags(services, payload):
 
 def perform(action, payload, services):
     if action in CONTROLS:
-        return perform_control(services.get("tumblr"),action,payload,services.get("drafts"))
+        return perform_control(services.get("tumblr"),action,payload,services.get("drafts"),services.get("engagement"))
     if action in OFFICIAL_OPERATIONS:
         return perform_official(services.get("tumblr"),action,payload,services.get("discovery"))
     if action=="publisher.schedule_preview":

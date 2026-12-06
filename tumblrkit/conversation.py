@@ -648,6 +648,9 @@ def single_owner_request(text):
         return None
     text=text.strip()
     end=r"(?:して(?:ください|くれ|こい)?|しろ|お願い)[。！!]*"
+    for pattern,action in ((r"フォロー(?:を)?解除","tumblr_api.unfollow"),(r"いいね(?:を)?(?:解除|取り消し)","tumblr_api.unlike")):
+        m=re.fullmatch(r"(?:(.+?)\s*を\s*)?"+pattern+end,text)
+        if m:return action,(m.group(1) or "").strip()
     m=re.fullmatch(r"(?:(.+?)\s*を\s*)?フォロ(?:ー)?"+end,text)
     if m:
         return "follow",(m.group(1) or "").strip()
