@@ -8,7 +8,8 @@ import re
 import sqlite3
 
 from tumblrkit.conversation import FIELDS, operation_timestamp
-from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS, perform as perform_official
+from tumblrkit.official_operations import READ_OPERATIONS as OFFICIAL_OPERATIONS, perform as perform_official
+from tumblrkit.filter_mutations import FILTER_CHANGES, perform_filter
 
 _BLANK = frozenset({"なし", "なし。", "ない", "-"})
 _INTS = frozenset({"deadline", "winners", "claim_seconds", "publish_at", "media_index", "threshold"})
@@ -878,6 +879,8 @@ def _registered_tags(services, payload):
 
 
 def perform(action, payload, services):
+    if action in FILTER_CHANGES:
+        return perform_filter(services.get("tumblr"),action,payload,services.get("drafts"))
     if action in OFFICIAL_OPERATIONS:
         return perform_official(services.get("tumblr"),action,payload)
     if action=="publisher.schedule_preview":
