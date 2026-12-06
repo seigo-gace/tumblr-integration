@@ -31,17 +31,38 @@ class Transport:
             result=[{"name":"sample","title":"test","member_count":4}]
         elif path=="/v2/communities/sample":
             result={"name":"sample","title":"test","member_count":4}
+        elif path.startswith("/v2/blog/source.tumblr.com/likes?") or path.startswith("/v2/user/likes?"):
+            result={"liked_posts":[{"id_string":"123","summary":"liked","type":"text"}]}
+        elif path.startswith("/v2/blog/source.tumblr.com/following?"):
+            result={"blogs":[{"name":"other","title":"other blog"}]}
+        elif path=="/v2/blog/owner.tumblr.com/followed_by?query=source":
+            result={"followed_by":True}
+        elif path.startswith("/v2/user/dashboard?"):
+            result={"posts":[{"id_string":"123","summary":"dashboard","type":"text"}]}
+        elif path.startswith("/v2/blog/owner.tumblr.com/notifications"):
+            result={"notifications":[{"id":"10","timestamp":1000,"type":"like","from_tumblelog_name":"source"}]}
+        elif path.startswith("/v2/blog/source.tumblr.com/notes?"):
+            result={"notes":[{"timestamp":1000,"type":"like","blog_name":"source"}]}
+        elif path=="/v2/blog/source.tumblr.com/posts/123?post_format=npf":
+            result={"id":"123","content":[{"type":"text","text":"fixture"}],"reblog_key":"secret"}
+        elif path.startswith("/v2/communities/sample/members?"):
+            result={"members":[{"name":"member","title":"member blog"}]}
+        elif path=="/v2/communities/sample/invitations":
+            result={"invitations":[{"sender":{"name":"owner"},"recipient":{"name":"other"},"sent_on":1000}]}
+        elif path=="/v2/communities/sample/invitations/owner.tumblr.com":
+            result={"sender":{"name":"source"}}
         else:raise AssertionError(path)
         return {"meta":{"status":200},"response":result}
 
 
 class OfficialOperationTests(unittest.TestCase):
-    def test_all_eleven_extended_actions_authenticated_http_and_existing_owners(self):
+    def test_all_extended_actions_authenticated_http_and_existing_owners(self):
         transport=Transport()
         reader=TumblrReadAdapter("owner","unused",transport=transport,token_provider=lambda:"fixture-token")
         with app(adapters={"tumblr":reader}) as (server,root,oauth):
             for ident,op in OPERATIONS.items():
-                fields={"target":"sample" if ident=="tumblr_api.community_info" else "source"} if "target" in op.fields else {}
+                target="sample" if ident.startswith("tumblr_api.community_") else "source:123" if ident in ("tumblr_api.post","tumblr_api.notes") else "source"
+                fields={"target":target} if "target" in op.fields else {}
                 msg=op.name+("\n対象: "+fields["target"] if fields else "")
                 with self.subTest(ident=ident):
                     response=request(server,message=msg)
@@ -50,7 +71,8 @@ class OfficialOperationTests(unittest.TestCase):
                     self.assertTrue(response["view"]["rows"])
                     self.assertNotIn("private@example.com",str(response))
                     self.assertNotIn("reblog_key",str(response))
-            self.assertEqual(len(transport.calls),21)
+            self.assertEqual(len(OPERATIONS),22)
+            self.assertEqual(len(transport.calls),2*len(OPERATIONS)-1)
 
     def test_owner_mismatch_and_unknown_fields_stop_before_requested_read(self):
         t=Transport("different")

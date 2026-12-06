@@ -32,6 +32,17 @@ OPERATIONS = {
     "tumblr_api.submissions": Operation("Tumblr本体の投稿募集一覧を見る", "/v2/blog/{owner}/posts/submission", ("offset",), ("offset",), "posts"),
     "tumblr_api.communities": Operation("参加中のTumblrコミュニティ一覧を見る", "/v2/communities"),
     "tumblr_api.community_info": Operation("Tumblrコミュニティの詳細を見る", "/v2/communities/{community}", ("target",)),
+    "tumblr_api.blog_likes": Operation("指定ブログのいいね投稿を見る", "/v2/blog/{blog}/likes", ("target","offset"), ("offset",), "liked_posts"),
+    "tumblr_api.blog_following": Operation("指定ブログのフォロー先を見る", "/v2/blog/{blog}/following", ("target","offset"), ("offset",), "blogs"),
+    "tumblr_api.followed_by": Operation("指定ブログからのフォロー状態を見る", "/v2/blog/{owner}/followed_by", ("target",)),
+    "tumblr_api.dashboard": Operation("Tumblrダッシュボードの投稿を見る", "/v2/user/dashboard", ("offset",), ("offset",), "posts"),
+    "tumblr_api.user_likes": Operation("自分がいいねしたTumblr投稿を見る", "/v2/user/likes", ("offset",), ("offset",), "liked_posts"),
+    "tumblr_api.notifications": Operation("Tumblrの通知履歴を見る", "/v2/blog/{owner}/notifications", ("before",), ("before",), "notifications"),
+    "tumblr_api.notes": Operation("指定投稿のノートを見る", "/v2/blog/{blog}/notes", ("target","before"), ("before",), "notes"),
+    "tumblr_api.post": Operation("指定投稿の詳細情報を見る", "/v2/blog/{blog}/posts/{post}", ("target",)),
+    "tumblr_api.community_members": Operation("コミュニティのメンバー一覧を見る", "/v2/communities/{community}/members", ("target","page"), ("page",), "members"),
+    "tumblr_api.community_invites": Operation("コミュニティの保留中の招待を見る", "/v2/communities/{community}/invitations", ("target","before"), ("before",), "invitations"),
+    "tumblr_api.community_invite_status": Operation("自分へのコミュニティ招待を確認する", "/v2/communities/{community}/invitations/{owner}", ("target",)),
 }
 FIELDS = {key: op.fields for key, op in OPERATIONS.items()}
 
@@ -90,10 +101,17 @@ def perform(adapter, action, payload):
     args=dict(payload)
     path=spec.path.replace("{owner}",quote(owner+".tumblr.com",safe=""))
     target=None
-    if action=="tumblr_api.blog_info":
+    post_id=None
+    if action in ("tumblr_api.notes","tumblr_api.post"):
+        value=args["target"]
+        if not isinstance(value,str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}",value):
+            raise ValueError("tumblr_api_post_target_invalid")
+        target,post_id=value.split(":")
+        path=path.replace("{blog}",quote(target+".tumblr.com",safe="")).replace("{post}",post_id)
+    elif action in ("tumblr_api.blog_info","tumblr_api.blog_likes","tumblr_api.blog_following","tumblr_api.followed_by"):
         target=normalize_blog(args["target"])
         path=path.replace("{blog}",quote(target+".tumblr.com",safe=""))
-    if action=="tumblr_api.community_info":
+    if action.startswith("tumblr_api.community_"):
         target=args["target"]
         if not isinstance(target,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}",target):
             raise ValueError("tumblr_api_community_invalid")
@@ -101,9 +119,20 @@ def perform(adapter, action, payload):
     offset=_number(args.get("offset",0)) if "offset" in spec.fields else None
     before=_number(args.get("before_id",0),10**25-1) if "before_id" in spec.fields else None
     params={}
+    if offset is not None and action in ("tumblr_api.blog_likes","tumblr_api.user_likes") and offset>1000:
+        raise ValueError("tumblr_api_offset_limit")
+    if "before" in args:
+        params["before_timestamp" if action=="tumblr_api.notes" else "before"]=_number(args["before"],10**12)
+    if "page" in spec.fields:
+        page=_number(args.get("page",1),10**6)
+        if page<1:raise ValueError("tumblr_api_page_invalid")
+        params["page"]=page
+    if action=="tumblr_api.followed_by":params["query"]=target
+    if action=="tumblr_api.notes":params.update(id=post_id,mode="all")
+    if action=="tumblr_api.post":params["post_format"]="npf"
     if offset is not None:
         params["offset"]=offset
-        if action in ("tumblr_api.queue","tumblr_api.blocks"):params["limit"]=20
+        if action in ("tumblr_api.queue","tumblr_api.blocks","tumblr_api.blog_likes","tumblr_api.blog_following","tumblr_api.dashboard","tumblr_api.user_likes"):params["limit"]=20
     if before is not None:params["before_id"]=before
     if params:path+="?"+urlencode(params)
     if isinstance(adapter.transport,OfficialTransport):
@@ -133,6 +162,23 @@ def perform(adapter, action, payload):
         if not isinstance(blog,dict) or blog.get("name")!=target:raise ValueError("tumblr_api_response_unverified")
         view=_view(spec.name,["label","value"],[_metric("ブログ",target),_metric("タイトル",blog.get("title")),
             _metric("投稿数",blog.get("posts")),_metric("フォロー済み",blog.get("followed"))])
+    elif action=="tumblr_api.followed_by":
+        followed=data.get("followed_by") if isinstance(data,dict) else None
+        if type(followed) is not bool:raise ValueError("tumblr_api_response_unverified")
+        view=_view(spec.name,["label","value"],[_metric(target+"からのフォロー",followed)])
+    elif action=="tumblr_api.post":
+        if not isinstance(data,dict) or str(data.get("id_string",data.get("id")))!=post_id or not isinstance(data.get("content"),list):
+            raise ValueError("tumblr_api_response_unverified")
+        # No authentication keys or full arbitrary raw API responses exposed.
+        kinds=[b.get("type") for b in data["content"] if isinstance(b,dict) and isinstance(b.get("type"),str)]
+        view=_view(spec.name,["label","value"],[_metric("ブログ",target),_metric("投稿ID",post_id),
+            _metric("種類",",".join(kinds)),_metric("リブログ許可",data.get("interactability_reblog")),
+            _metric("予約時刻",data.get("scheduled_publish_time"))])
+    elif action=="tumblr_api.community_invite_status":
+        sender=data.get("sender") if isinstance(data,dict) else None
+        if not isinstance(sender,dict) or not isinstance(sender.get("name"),str):
+            raise ValueError("tumblr_api_response_unverified")
+        view=_view(spec.name,["label","value"],[_metric("コミュニティ",target),_metric("招待者",sender["name"])])
     elif action in ("tumblr_api.filtered_tags","tumblr_api.filtered_content"):
         values=data.get(spec.response_key) if isinstance(data,dict) else None
         if not isinstance(values,list) or any(not isinstance(x,str) or len(x)>500 for x in values):
@@ -151,9 +197,24 @@ def perform(adapter, action, payload):
             raise ValueError("tumblr_api_response_unverified")
         result=[]
         for item in values:
-            if action=="tumblr_api.blocks":
+            if action in ("tumblr_api.blocks","tumblr_api.blog_following","tumblr_api.community_members"):
                 if not isinstance(item.get("name"),str):raise ValueError("tumblr_api_response_unverified")
                 result.append({"name":_field(item["name"]),"title":_field(item.get("title"))})
+                continue
+            if action in ("tumblr_api.notifications","tumblr_api.notes"):
+                timestamp=item.get("timestamp")
+                kind=item.get("type")
+                if type(timestamp) is not int or timestamp<0 or not isinstance(kind,str):
+                    raise ValueError("tumblr_api_response_unverified")
+                result.append({"type":_field(kind),"date":str(timestamp)+" (Unix秒)",
+                    "name":_field(item.get("from_tumblelog_name",item.get("blog_name")))})
+                continue
+            if action=="tumblr_api.community_invites":
+                sender,recipient=item.get("sender"),item.get("recipient")
+                stamp=item.get("sent_on")
+                if not isinstance(sender,dict) or not isinstance(recipient,dict) or not all(isinstance(x.get("name"),str) for x in (sender,recipient)) or type(stamp) is not int or stamp<0:
+                    raise ValueError("tumblr_api_response_unverified")
+                result.append({"name":_field(recipient["name"]),"title":_field(sender["name"]),"date":str(stamp)+" (Unix秒)"})
                 continue
             post=item.get("id_string",item.get("id"))
             if type(post) is int:post=str(post)
@@ -162,15 +223,23 @@ def perform(adapter, action, payload):
             # Never expose anonymous submission emails or reblog keys.
             result.append({"name":post,"title":_field(item.get("summary",item.get("title"))),
                            "type":_field(item.get("type")),"date":_field(item.get("date"))})
-        columns=["name","title"] if action=="tumblr_api.blocks" else ["name","title","type","date"]
+        columns=["name","title"] if action in ("tumblr_api.blocks","tumblr_api.blog_following","tumblr_api.community_members") else ["name","type","date"] if action in ("tumblr_api.notifications","tumblr_api.notes") else ["name","title","date"] if action=="tumblr_api.community_invites" else ["name","title","type","date"]
         # Bounded page, explicit continuation. Do not follow remote links.
         next_fields=None
-        if offset is not None and len(values)==20:
+        if offset is not None and len(values)==20 and not (action in ("tumblr_api.blog_likes","tumblr_api.user_likes") and offset>=1000):
             next_fields={"offset":str(offset+20)}
+            if target is not None:next_fields["target"]=args["target"]
         elif before is not None and values:
             last=result[-1]["name"]
             if int(last)>0 and (not before or int(last)<before):next_fields={"before_id":last}
+        if action in ("tumblr_api.notes","tumblr_api.notifications","tumblr_api.community_invites") and values and isinstance(data.get("_links"),dict) and data["_links"].get("next"):
+            stamp=values[-1].get("sent_on" if action=="tumblr_api.community_invites" else "timestamp")
+            if type(stamp) is int and stamp>0 and ("before" not in args or stamp<_number(args["before"],10**12)):
+                next_fields={"before":str(stamp)}
+                if target is not None:next_fields["target"]=args["target"]
+        if action=="tumblr_api.community_members" and values and page<10**6:
+            next_fields={"target":target,"page":str(page+1)}
         view=_view(spec.name,columns,result,api_page=True,
                    next_fields=next_fields,operation_id=action)
     return {"verified":True,"summary":spec.name+"：取得した表示項目 "+str(view["total"])+"件。公式APIの取得結果です。",
-            "view":view}
+            "view":view,"external":True}

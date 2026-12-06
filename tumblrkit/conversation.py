@@ -79,6 +79,8 @@ QUESTIONS = {
     "target": "対象を書いてください。",
     "offset": "取得開始位置を書いてください。",
     "before_id": "前の投稿IDを書いてください。",
+    "before": "取得境界のUnix秒を書いてください。",
+    "page": "取得するページ番号を書いてください。",
     "query": "検索語を書いてください。",
     "candidate_id": "候補IDを書いてください。",
     "comment": "リブログ文を書いてください。",
@@ -117,6 +119,7 @@ QUESTIONS = {
 LABELS = (
     ("結果発表方式", "result_mode"), ("企画名", "campaign_title"), ("抽選方式", "channel_draw_mode"), ("リブログ対象投稿ID", "reblog_post_id"), ("条件別賞品個数", "channel_quantities"), ("条件別当選人数", "channel_counts"), ("応募条件", "entry_mode"), ("現在の本文", "expected_text"), ("下書きID", "draft_id"),
     ("取得開始位置", "offset"), ("前の投稿ID", "before_id"),
+    ("取得境界", "before"), ("ページ番号", "page"),
     ("候補ID", "candidate_id"), ("企画ID", "campaign_id"),
     ("取消操作", "engagement_action"), ("通知ID", "event_id"),
     ("紹介者", "referrer_id"), ("投稿ID", "source_post_id"),
