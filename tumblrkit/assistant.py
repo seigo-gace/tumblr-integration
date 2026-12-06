@@ -780,6 +780,7 @@ class Assistant:
             previous_rows=list(self.dialog.get("last_rows",[]))
             previous_snapshot=list(self.dialog.get("result_snapshot",[]))
             previous_selection=self.dialog.get("result_selection")
+            previous_source=self.dialog.get("result_source")
             suspended=None
             direct=single_owner_request(args["message"])
             registration=tag_registration_request(args["message"])
@@ -787,7 +788,8 @@ class Assistant:
                     and (direct or registration or (args["message"] or "").startswith("一括フォロー\n") or bulk_follow_request(args["message"]) is not None or args.get("selected_action") in ("tumblr.discover","tumblr.list_posts","engagement.like","engagement.reblog") or (args["message"] or "").strip() in
                          ("登録タグ一覧","登録タグを表示","登録したタグを確認","登録済みタグ一覧"))):
                 suspended=self.dialog
-                self.dialog={**blank_dialog(),"last_rows":previous_rows,"result_snapshot":previous_snapshot}
+                self.dialog={**blank_dialog(),"last_rows":previous_rows,"result_snapshot":previous_snapshot,
+                             "result_selection":previous_selection,"result_source":previous_source}
             response = self._turn(**args)
             if suspended is not None:
                 # The independent instruction must not discard the outstanding
@@ -826,6 +828,8 @@ class Assistant:
                 self.dialog["result_snapshot"]=previous_snapshot
             if previous_selection is not None and "result_selection" not in self.dialog:
                 self.dialog["result_selection"]=previous_selection
+            if previous_source is not None and "result_source" not in self.dialog:
+                self.dialog["result_source"]=previous_source
             remembered=False if self.dialog.pop("fresh_result_composed",False) else self._remember_result(response)
             if response.get("state") == "completed" and self.dialog.get("result_steps") and (remembered or self.dialog.get("result_snapshot") and self.dialog.get("registered_active") is False):
                 steps=self.dialog.pop("result_steps")
@@ -862,6 +866,7 @@ class Assistant:
                                               "last_rows":self.dialog.get("last_rows",[]),
                                               "result_snapshot":self.dialog.get("result_snapshot",[]),
                                               "result_selection":self.dialog.get("result_selection"),
+                                              "result_source":self.dialog.get("result_source"),
                                               "model_question":self.dialog.get("model_question")},
                     "pending":{},"goals":list(args["goals"] or []),
                     "expires":now+12*60*60}
@@ -1874,10 +1879,18 @@ class Assistant:
         indexed={(r.get("candidate_id") or "blog:"+r["blog"]):r for r in rows}
         patrol_seen=self.dialog.setdefault("patrol_seen_ids",set()) if append_patrol else set()
         snapshot=list(self.dialog.get("result_snapshot",[])) if append_patrol else []
+        source=self.dialog.get("result_source")
         fresh=False
         for view in views:
             if not isinstance(view,dict) or view.get("action")!="tumblr.discover" or view.get("candidate_selection"):
                 continue
+            view_source=view.get("next_target")
+            if not isinstance(view_source,str) or not view_source:view_source=None
+            if not append_patrol and not fresh and source and source==view_source and view.get("replace_result_context") is not True:
+                snapshot=list(self.dialog.get("result_snapshot",[]))
+            if not append_patrol:
+                if fresh and source!=view_source:snapshot=[]
+                source=view_source
             fresh=True
             if view.get("replace_result_context") is True:
                 rows=[];indexed={};snapshot=[]
@@ -1910,7 +1923,14 @@ class Assistant:
                 view["rows"]=unique
         if fresh:
             self.dialog["last_rows"]=rows
-            self.dialog["result_snapshot"]=snapshot
+            # Same-source continuation can repeat the first stored page. Keep
+            # exactly one copy of each actual returned identity.
+            merged={}
+            for row in snapshot:
+                key=row.get("candidate_id") or ("blog:"+row["blog"] if row.get("blog") else None)
+                if key:merged[key]=row
+            self.dialog["result_snapshot"]=list(merged.values())
+            self.dialog["result_source"]=source if not append_patrol else None
             self.dialog.pop("result_selection",None)
         return fresh
 
@@ -2122,7 +2142,7 @@ class Assistant:
         if not eligible:
             return self._pack("guidance","現在の取得結果に実行可能なフォロー対象がありません。フォローしていません。",False,recovery=True,provider="conversation")
         names=eligible
-        context={k:self.dialog[k] for k in ("last_rows","result_snapshot","result_selection") if k in self.dialog}
+        context={k:self.dialog[k] for k in ("last_rows","result_snapshot","result_selection","result_source") if k in self.dialog}
         self.dialog={**blank_dialog(),**context}
         self.pending.clear()
         request_id=uuid.uuid4().hex

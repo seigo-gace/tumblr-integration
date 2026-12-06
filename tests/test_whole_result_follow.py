@@ -64,3 +64,16 @@ class WholeResultFollowTests(unittest.TestCase):
         empty=assistant._natural_bulk_follow("all",None)
         self.assertNotEqual(empty["state"],"confirmation_required")
         self.assertEqual(engagement.calls,[])
+
+    def test_same_source_pages_accumulate_but_new_source_does_not_expand_scope(self):
+        engagement=Engagement()
+        assistant=Assistant(bridge=Bridge({"engagement":engagement}),providers=[])
+        def view(source,names):
+            return {"view":{"action":"tumblr.discover","next_target":source,"rows":[{"blog":name,"candidate_id":name+":1","title":name} for name in names]}}
+        assistant._remember_result(view("tag:art",["one","two"]))
+        assistant._remember_result(view("tag:art",["two","three"]))
+        self.assertEqual([r["blog"] for r in assistant.dialog["result_snapshot"]],["one","two","three"])
+        assistant._remember_result(view("tag:new",["four"]))
+        proposed=assistant._natural_bulk_follow("all",None)
+        self.assertEqual(assistant.pending[proposed["request_id"]]["names"],["four"])
+        self.assertEqual(engagement.calls,[])
