@@ -22,7 +22,7 @@ from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, ALL_FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
     everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting, consultation_request, _extract_fields,
     registered_patrol, step, tag_registration_request, unlisted_management_request,
-    single_owner_request, explicit_blog_target, bulk_follow_request,
+    single_owner_request, explicit_blog_target, bulk_follow_request, SHORTCUT_CHOICES,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
 from tumblrkit.result_operations import compose as compose_results, validate_steps
@@ -632,6 +632,11 @@ class Assistant:
                 or any(not isinstance(goal,str) or goal not in GOALS for goal in goals)
                 or len(set(goals))!=len(goals)):
             return self._pack("invalid_goals", "目的の選択が不正です。実行していません。", False, recovery=True)
+        if (selected_action is None and catalog_action is None and len(goals)==1 and message.strip()==goals[0]
+                and goals[0] in SHORTCUT_CHOICES and not self.dialog.get("current") and not self.dialog.get("paused")
+                and not self.dialog.get("queue") and not self.dialog.get("registered_active")):
+            self.dialog["choices"]=goals[0]
+            return self._drain(goals)
         if catalog_action in OFFICIAL_OPERATIONS:
             return self._execute_owner(catalog_action, catalog_payload if isinstance(catalog_payload,dict) else {})
         if catalog_action in CATALOG_FIELDS:
@@ -1138,8 +1143,8 @@ class Assistant:
         prompt = choice_prompt(self.dialog)
         if prompt and not self.dialog.get("current") and not self.dialog.get("queue"):
             response = self._pack("guidance", prompt, False, recovery=True, provider="conversation")
-            if self.dialog.get("choices")=="巡回":
-                response["choices"]=[{"label":label,"message":message} for label,message in (("登録タグの新着","登録タグを巡回"),("フォロワー","フォロワー"),("フォロー先","フォロー先"),("指定タグ","タグ"),("指定ブログ・新着","新着"))]
+            if self.dialog.get("choices") in SHORTCUT_CHOICES:
+                response["choices"]=[{"label":label,"message":message} for label,message in SHORTCUT_CHOICES[self.dialog["choices"]]]
             if goals:
                 response["plan"] = {"goals": list(goals), "recommendations": [],
                                     "not_connected_goals": [], "all_actions_count": 0,
