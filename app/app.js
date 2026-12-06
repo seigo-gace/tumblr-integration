@@ -1908,6 +1908,12 @@
         queueContinuation(id,kind,followDelay);
         break;
       }
+      const planDelay=turn.plan_resume_after_seconds;
+      if(turn.state==="input_required"&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(planDelay)&&planDelay>=1&&planDelay<=86400){
+        document.getElementById("operation-status").textContent="API操作再開まで："+planDelay+"秒";
+        queueContinuation(turn.request_id,"input_required",planDelay);
+        break;
+      }
       const delay=turn.patrol_resume_after_seconds;
       if(turn.state==="input_required"&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(delay)&&delay>=1&&delay<=86400){
         const id=turn.request_id;

@@ -12,7 +12,7 @@ import uuid
 
 from tumblrkit.conversation import blank_dialog
 
-KEYS=("dependent_plan","queue","current","fields","active_step_id")
+KEYS=("dependent_plan","queue","current","fields","active_step_id","plan_wait_until","ai_provider")
 TTL=12*60*60
 PATROL_TTL=30*24*60*60
 PATROL_KEYS=("registered_job","registered_active","registered_all","registered_total","registered_ok",
@@ -61,6 +61,12 @@ class PlanCheckpoint:
             raise ValueError("plan_checkpoint_too_large")
         return raw
 
+    @staticmethod
+    def _expiry(dialog,now):
+        if dialog.get("registered_job"):return now+PATROL_TTL
+        due=dialog.get("plan_wait_until")
+        return max(now,due if type(due) is int and due<=now+86400 else now)+TTL
+
     def save(self,dialog):
         token=dialog.get("plan_resume")
         revision=dialog.get("plan_revision",0)
@@ -71,7 +77,7 @@ class PlanCheckpoint:
         # Keep the existing owner-scoped opaque reference in each patrol
         # checkpoint, not only the single legacy pending index.
         raw=self._payload({**dialog,"plan_resume":token})
-        expiry=now+(PATROL_TTL if dialog.get("registered_job") else TTL)
+        expiry=self._expiry(dialog,now)
         with closing(self._db()) as db, db:
             db.execute("DELETE FROM assistant_plan_checkpoints WHERE expires<=?",(now,))
             if new:
@@ -182,7 +188,7 @@ class PlanCheckpoint:
             raw=self._payload(dialog)
             db.execute("UPDATE assistant_plan_checkpoints SET revision=?,expires=?,payload=? "
                        "WHERE scope=? AND token_hash=?",
-                       (row[0]+1,now+(PATROL_TTL if dialog.get("registered_job") else TTL),raw,self.scope,digest))
+                       (row[0]+1,self._expiry(dialog,now),raw,self.scope,digest))
         dialog["plan_resume"]=token
         dialog["plan_revision"]=row[0]+1
         return dialog
