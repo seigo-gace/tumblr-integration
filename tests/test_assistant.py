@@ -407,6 +407,17 @@ class AssistantTests(unittest.TestCase):
         self.assertIn("ticket=[redacted]",provider.prompts[0])
         self.assertIn("reverse=[redacted]",provider.prompts[0])
 
+    def test_community_invite_capabilities_do_not_enter_model_prompt(self):
+        provider=ScriptedProvider("openrouter",{"action":"","reply":"説明"},paid=False)
+        text=("この招待情報について説明して https://www.tumblr.com/join/SecretAbc123 "
+              "https://tumblr.com/join/SecondToken https://example.test/?invite_hash=ThirdToken "
+              "invite_hash: FourthToken 招待コード： FifthToken 招待ハッシュ=SixthToken")
+        Assistant(providers=[provider]).turn(text)
+        self.assertEqual(len(provider.prompts),1)
+        for secret in ("SecretAbc123","SecondToken","ThirdToken","FourthToken","FifthToken","SixthToken"):
+            self.assertNotIn(secret,provider.prompts[0])
+        self.assertIn("https://www.tumblr.com/join/[redacted]",provider.prompts[0])
+
     def test_rate_limit_stops_without_consuming_fallback(self):
         paid = ScriptedProvider("groq", error="rate_limited")
         other_paid = ScriptedProvider("gemini", {"action": "analytics.get_summary", "target": "week"})

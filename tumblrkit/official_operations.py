@@ -57,6 +57,15 @@ def _response(adapter, path, bearer):
     return value["response"]
 
 
+def _community_read_target(value):
+    # Tumblr UUIDs are opaque, case-sensitive identifiers, not handles.
+    if isinstance(value,str) and re.fullmatch(r"t:[A-Za-z0-9_-]{1,100}",value):
+        return value
+    if isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}",value):
+        return value.lower()
+    raise ValueError("tumblr_api_community_invalid")
+
+
 def _number(value, maximum=10**15):
     if isinstance(value,str) and re.fullmatch(r"0|[1-9][0-9]{0,24}",value):
         value=int(value)
@@ -117,10 +126,7 @@ def perform(adapter, action, payload):
         target=normalize_blog(args["target"])
         path=path.replace("{blog}",quote(target+".tumblr.com",safe=""))
     if action.startswith("tumblr_api.community_"):
-        target=args["target"]
-        if not isinstance(target,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}",target):
-            raise ValueError("tumblr_api_community_invalid")
-        target=target.lower()
+        target=_community_read_target(args["target"])
         path=path.replace("{community}",quote(target,safe=""))
     offset=_number(args.get("offset",0)) if "offset" in spec.fields else None
     before=_number(args.get("before_id",0),10**25-1) if "before_id" in spec.fields else None
@@ -227,9 +233,13 @@ def perform(adapter, action, payload):
         values=data if action=="tumblr_api.communities" else [data]
         if not isinstance(values,list) or any(not isinstance(x,dict) or not isinstance(x.get("name"),str) for x in values):
             raise ValueError("tumblr_api_response_unverified")
-        if target is not None and (len(values)!=1 or values[0]["name"]!=target):raise ValueError("tumblr_api_response_unverified")
-        view=_view(spec.name,["name","title","value"],[{"name":_field(x["name"]),"title":_field(x.get("title")),
-            "value":str(x["member_count"]) if type(x.get("member_count")) is int else "未確認"} for x in values])
+        if target is not None:
+            if len(values)!=1:raise ValueError("tumblr_api_response_unverified")
+            identity=values[0].get("uuid") if target.startswith("t:") else values[0]["name"].lower()
+            if identity!=target:raise ValueError("tumblr_api_response_unverified")
+        view=_view(spec.name,["name","title","value","uuid"],[{"name":_field(x["name"]),"title":_field(x.get("title")),
+            "value":str(x["member_count"]) if type(x.get("member_count")) is int else "未確認",
+            "uuid":x["uuid"] if isinstance(x.get("uuid"),str) and re.fullmatch(r"t:[A-Za-z0-9_-]{1,100}",x["uuid"]) else ""} for x in values])
         if action=="tumblr_api.community_info" and args.get("community_context")=="edit":
             item=values[0]
             settings=item.get("settings")

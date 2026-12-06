@@ -122,7 +122,13 @@ def redact(text):
     cleaned = TELEGRAM.sub("[redacted]", cleaned)
     # One-time campaign claim/reverse-link capabilities and OAuth secrets
     # are credentials too, even when pasted as a URL rather than a header.
-    cleaned = re.sub(r"(?i)([?&](?:ticket|reverse|code|state|access_token|refresh_token|client_secret|api_key|token)=)[^&#\s<>]+",
+    cleaned = re.sub(r"(?i)([?&](?:ticket|reverse|code|state|access_token|refresh_token|client_secret|api_key|token|invite_hash)=)[^&#\s<>]+",
+                     r"\1[redacted]", cleaned)
+    # Invitation links are bearer capabilities. Strip the secret even when
+    # the user pastes a complete URL, or a labelled invite_hash in chat.
+    cleaned = re.sub(r"(?i)(https?://(?:www\.)?tumblr\.com/join/)[^/?#\s<>]+",
+                     r"\1[redacted]", cleaned)
+    cleaned = re.sub(r"(?i)((?:invite_hash|招待コード|招待ハッシュ)[ \t]*[:：=][ \t]*)[^\s<>]+",
                      r"\1[redacted]", cleaned)
     return cleaned
 
