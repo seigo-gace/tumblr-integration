@@ -7,6 +7,7 @@ from contextlib import closing
 import hashlib
 import json
 import re
+import sqlite3
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
@@ -35,8 +36,9 @@ class _NoRedirect(HTTPRedirectHandler):
         raise ValueError("tumblr_filter_redirect_refused")
 
 
-def validate_target(value):
-    if (not isinstance(value,str) or not value.strip() or len(value)>250
+def validate_target(value,kind="filtered_content"):
+    maximum=250 if kind=="filtered_content" else 2000
+    if (not isinstance(value,str) or not value.strip() or len(value)>maximum
             or value in (".","..") or any(ord(c)<32 or ord(c)==127 for c in value)):
         raise ValueError("tumblr_filter_target_invalid")
     try:value.encode("utf-8")
@@ -48,7 +50,7 @@ class FilterTransport:
     def change(self,kind,present,value,bearer,budget):
         if kind not in ("filtered_tags","filtered_content") or type(present) is not bool:
             raise ValueError("tumblr_filter_operation_invalid")
-        value=validate_target(value)
+        value=validate_target(value,kind)
         path="/v2/user/"+kind
         body=None
         if present:
@@ -95,23 +97,30 @@ def _read_state(adapter,kind,value,bearer):
     values=data.get(kind) if isinstance(data,dict) else None
     if not isinstance(values,list) or any(not isinstance(x,str) for x in values):
         raise ValueError("tumblr_filter_readback_invalid")
-    return any(x.casefold()==value.casefold() for x in values)
+    return value in values
 
 
 def perform_filter(adapter,action,payload,drafts):
+    try:
+        return _perform_filter(adapter,action,payload,drafts)
+    except (sqlite3.Error,OSError):
+        raise ValueError("tumblr_filter_receipt_unavailable") from None
+
+
+def _perform_filter(adapter,action,payload,drafts):
     if action not in FILTER_CHANGES or not isinstance(payload,dict) or set(payload)!={"target"}:
         raise ValueError("tumblr_filter_operation_invalid")
-    value=validate_target(payload["target"])
+    kind,desired=FILTER_CHANGES[action]
+    value=validate_target(payload["target"],kind)
     if adapter is None or drafts is None:
         raise ValueError("operation_not_connected")
-    kind,desired=FILTER_CHANGES[action]
     reader=adapter.transport
     budget=reader.budget if isinstance(reader,OfficialTransport) else None
     writer=getattr(adapter,"filter_transport",None)
     if writer is None:
         if budget is None:raise ValueError("operation_not_connected")
         writer=FilterTransport()
-    key=(adapter.blog,kind,hashlib.sha256(value.casefold().encode()).hexdigest())
+    key=(adapter.blog,kind,hashlib.sha256(value.encode()).hexdigest())
     # Read the outstanding receipt and reserve a bounded operation before network use.
     with closing(_db(drafts)) as db:
         previous=db.execute("SELECT desired,state FROM tumblr_filter_receipts WHERE owner=? AND kind=? AND target_hash=?",key).fetchone()
