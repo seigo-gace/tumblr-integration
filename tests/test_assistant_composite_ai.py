@@ -111,3 +111,44 @@ class CompositeAI(unittest.TestCase):
             self.assertEqual(replay["state"],"failed")
             self.assertEqual(len(writer.calls),1)
             self.assertEqual(len(provider.prompts),1)
+
+
+class DurableCompositeWaitTests(unittest.TestCase):
+    def test_plain_model_plan_survives_daily_wait_and_restart_without_second_model(self):
+        from tumblrkit.assistant import Assistant
+        from tumblrkit.api_safety import TumblrBudgetWait
+        from tumblrkit.plan_checkpoint import PlanCheckpoint
+        from tumblrkit.drafts import DraftStore
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        seen=[]
+        def owner(action,fields):
+            seen.append(action)
+            if action=="tumblr_api.limits" and seen.count(action)==1:
+                raise TumblrBudgetWait("tumblr_budget_exhausted",72000)
+            return {"verified":True,"summary":"fixture","draft_id":"a"*32}
+        model=ScriptedProvider("openrouter",{"operations":[
+            {"action":"publisher.01","fields":{"text":"fixture"}},
+            {"action":"tumblr_api.limits","fields":{}},
+            {"action":"publisher.06","fields":{"draft_id":"a"*32}}]},paid=False)
+        with TemporaryDirectory() as root:
+            now=[1000]
+            store=DraftStore(Path(root)/"drafts.db")
+            assistant=Assistant(providers=[model],catalog_perform=owner)
+            assistant.plan_checkpoint=PlanCheckpoint(store,"owner",clock=lambda:now[0])
+            first=assistant.turn("文章を準備して利用枠と内容を確認したい",session_id="owner")
+            self.assertEqual(first["state"],"input_required",first)
+            self.assertEqual(first["plan_resume_after_seconds"],72000)
+            self.assertEqual([s["state"] for s in first["execution_steps"]],["SUCCEEDED","RATE_WAIT","PLANNED"])
+            self.assertEqual(seen,["publisher.01","tumblr_api.limits"])
+            now[0]+=50000
+            fresh=Assistant(providers=[],catalog_perform=owner)
+            fresh.plan_checkpoint=PlanCheckpoint(store,"owner",clock=lambda:now[0])
+            restored=fresh.restore_plan("owner",first["resume_plan"])
+            self.assertEqual(restored["state"],"input_required",restored)
+            self.assertEqual(restored["plan_resume_after_seconds"],22000)
+            now[0]+=22000
+            final=fresh.turn("続ける",session_id="owner",request_id=restored["request_id"])
+            self.assertEqual(final["state"],"completed",final)
+            self.assertEqual(seen,["publisher.01","tumblr_api.limits","tumblr_api.limits","publisher.06"])
+            self.assertEqual(len(model.prompts),1)

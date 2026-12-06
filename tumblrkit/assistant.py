@@ -30,7 +30,7 @@ from tumblrkit import dependent_plan
 from tumblrkit.plan_checkpoint import CheckpointError
 from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS
 from tumblrkit.official_controls import CONTROLS, FIELDS as CONTROL_FIELDS
-from tumblrkit.api_safety import TumblrBudgetCooldown
+from tumblrkit.api_safety import TumblrBudgetCooldown,TumblrBudgetWait
 
 MODULES = (
     "account", "discovery", "library", "media", "engagement",
@@ -595,8 +595,12 @@ class Assistant:
             if active:
                 ident=uuid.uuid4().hex
                 response["request_id"]=ident
+                due=dialog.get("plan_wait_until")
+                wait=max(0,due-int(self.plan_checkpoint.clock())) if type(due) is int else 0
                 self._scoped_turns[(session_id,ident)]={"kind":"input","dialog":dialog,"pending":{},
-                    "goals":[],"expires":time.monotonic()+(30*24*60*60 if dialog.get("registered_job") else 12*60*60)}
+                    "goals":[],"expires":time.monotonic()+(30*24*60*60 if dialog.get("registered_job") else 12*60*60+wait)}
+                if 1<=wait<=86400 and (dialog.get("current") in OFFICIAL_OPERATIONS or dialog.get("current") in self.RESULT_SOURCES):
+                    response["plan_resume_after_seconds"]=wait
             if dialog.get("registered_job"):
                 response.update(resume_plan=token,durable_patrol=True,
                                 patrol_active=bool(dialog.get("registered_active") and dialog.get("tag_queue")))
@@ -844,7 +848,7 @@ class Assistant:
                 self._scoped_turns[(session_id, next_id)] = {
                     "kind": "confirm" if confirmation else "input",
                     "dialog": self.dialog, "pending": self.pending,
-                    "goals": list(args["goals"] or []), "expires": now + (30*24*60*60 if self.dialog.get("registered_job") else 12*60*60),
+                    "goals": list(args["goals"] or []), "expires": now + (30*24*60*60 if self.dialog.get("registered_job") else 12*60*60+max(0,self.dialog.get("plan_wait_until",0)-int(self.plan_checkpoint.clock() if self.plan_checkpoint else time.time()))),
                 }
             elif self.dialog.get("last_rows") or self.dialog.get("result_snapshot") or self.dialog.get("model_question"):
                 # Reuse the scoped continuation record for completed read context.
@@ -1186,7 +1190,11 @@ class Assistant:
                 return self._pack("guidance",redact(question)+"\n回答と操作対象を指定してください。実行していません。"+omitted,
                                   False,recovery=True,provider=provider_name)
             self.dialog=blank_dialog()
-            self.dialog["queue"]=commands
+            # Ordered, independent operations share the existing durable
+            # dependency executor. Do not re-plan after a known local wait or
+            # silently replay a successful operation after process restart.
+            dependent_plan.initialize(self.dialog,[{"id":"s"+str(i+1),"action":item["action"],
+                "fields":item["fields"],"depends_on":[]} for i,item in enumerate(commands)])
             self.dialog["ai_provider"]=provider_name
             return self._drain(goals)
         if action in OPERATION_FIELDS:
@@ -1567,13 +1575,20 @@ class Assistant:
                 if texts:
                     response["text"] = "\n".join(texts) + "\n" + response["text"]
                 break
-            if self.dialog.get("active_step_id") and response.get("preflight_retry") is True:
+            if response.get("preflight_retry") is True:
                 dependent_plan.mark(self.dialog,response,wait="RATE_WAIT")
+                delay=response.get("retry_after_seconds")
+                if type(delay) is int and 1<=delay<=86400:
+                    now=int(self.plan_checkpoint.clock()) if self.plan_checkpoint else int(time.time())
+                    self.dialog["plan_wait_until"]=now+delay
+                    if decision["action"] in OFFICIAL_OPERATIONS or decision["action"] in self.RESULT_SOURCES:
+                        response["plan_resume_after_seconds"]=delay
                 self._save_plan()
                 response["state"]="guidance"
                 response["recovery"]=True
                 response["text"]="\n".join(texts+[response["text"],"利用間隔が解除されたら「続ける」で同じ処理を再開できます。"])
                 break
+            self.dialog.pop("plan_wait_until",None)
             dependent_plan.mark(self.dialog,response)
             self._save_plan()
             if response["state"] != "completed":
@@ -1745,10 +1760,10 @@ class Assistant:
                               False, recovery=True, action=action, provider="conversation")
         try:
             result = self.catalog_perform(action, fields)
-        except TumblrBudgetCooldown as exc:
-            response=self._pack("failed","APIの利用間隔待ちです。対象の処理はまだ送信していません。",False,recovery=True,action=action,provider="conversation")
-            if type(exc.retry_after_seconds) is int and 1<=exc.retry_after_seconds<=60:
-                response.update(preflight_retry=True,retry_after_seconds=exc.retry_after_seconds)
+        except (TumblrBudgetCooldown,TumblrBudgetWait) as exc:
+            response=self._pack("failed","APIの利用間隔・上限待ちです。対象の処理はまだ送信していません。",False,recovery=True,action=action,provider="conversation")
+            if str(exc) in ("tumblr_budget_cooldown","tumblr_budget_exhausted") and type(exc.retry_after_seconds) is int and 1<=exc.retry_after_seconds<=86400:
+                response.update(preflight_retry=True,retry_after_seconds=exc.retry_after_seconds,error_code=str(exc))
             return response
         except ValueError as exc:
             code = str(exc)
@@ -2399,8 +2414,12 @@ class Assistant:
         if not self.dialog.get("paused"):
             return response
         self.dialog["paused"] = False
-        if self.dialog.get("active_step_id") and response.get("preflight_retry") is True:
+        if self.dialog.get("current") and response.get("preflight_retry") is True:
             dependent_plan.mark(self.dialog,response,wait="RATE_WAIT")
+            delay=response.get("retry_after_seconds")
+            if type(delay) is int and 1<=delay<=86400:
+                now=int(self.plan_checkpoint.clock()) if self.plan_checkpoint else int(time.time())
+                self.dialog["plan_wait_until"]=now+delay
             self._save_plan()
             response["state"]="guidance"
             response["recovery"]=True
@@ -2832,7 +2851,7 @@ class Assistant:
         if code in notices:
             response["error_code"]=code
         delay=result.detail.get("retry_after_seconds") if isinstance(result.detail,dict) else None
-        if code=="tumblr_budget_cooldown" and type(delay) is int and 1<=delay<=60:
+        if code in ("tumblr_budget_cooldown","tumblr_budget_exhausted") and type(delay) is int and 1<=delay<=86400:
             response.update(preflight_retry=True,retry_after_seconds=delay)
         return response
 
