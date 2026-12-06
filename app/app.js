@@ -1414,6 +1414,10 @@
         if(rows.length>pageSize)appendBatchButton(section,"今回取得した投稿をすべて保存",async()=>mediaTargets(await selectedMediaItems(ids)));
       }
     }
+    if(view.api_page===true&&/^tumblr_api\.[a-z_]+$/.test(view.operation_id||"")&&view.next_fields&&typeof view.next_fields==="object"){
+      const next=document.createElement("button");next.type="button";next.textContent="公式APIから次のページを取得";
+      next.addEventListener("click",()=>{next.disabled=true;post({catalog_action:view.operation_id,catalog_payload:view.next_fields},false,true).finally(()=>{next.disabled=false;});});section.appendChild(next);
+    }
     if(view.action==="engagement.06"){
       const history=document.createElement("button");
       history.type="button";history.textContent="交流履歴の全件・操作詳細";
@@ -2575,7 +2579,11 @@
       const card=adminCard("接続・運営設定",adminContent);
       adminActions(card,[["Tumblr設定を確認",()=>showOAuthSettings()],["Tumblr連携",()=>connect.click()],
         ["ライブラリ",()=>showLibrary()],["下書き一覧",()=>{setTools(true);refreshDrafts();}],
-        ["登録タグ一覧",()=>adminAsk("登録タグ一覧")],["登録タグを追加",()=>adminAsk("登録タグを追加")]]);
+        ["登録タグ一覧",()=>adminAsk("登録タグ一覧")],["登録タグを追加",()=>adminAsk("登録タグを追加")],
+        ["API利用上限",()=>adminAsk("TumblrのAPI利用上限を見る")],["Tumblrアカウント情報",()=>adminAsk("Tumblrのアカウント情報を見る")],
+        ["Tumblr本体の下書き",()=>adminAsk("Tumblr本体の下書き一覧を見る")],["Tumblr予約一覧",()=>adminAsk("Tumblr本体の予約投稿一覧を見る")],
+        ["ブロック一覧",()=>adminAsk("Tumblrのブロック一覧を見る")],["タグフィルター",()=>adminAsk("Tumblrのフィルター済みタグ一覧を見る")],
+        ["内容フィルター",()=>adminAsk("Tumblrのフィルター済み内容一覧を見る")],["参加コミュニティ",()=>adminAsk("参加中のTumblrコミュニティ一覧を見る")]]);
       const status=adminElement("p","AI接続設定を取得中…");card.append(status);
       libraryRequest("/ai/status").then(data=>{if(generation===adminRender)status.textContent=
         "AI設定："+(data.configured?"設定あり":"未設定")+"／実接続："+(data.provider_verified?"確認済み":"未確認");}).catch(()=>{if(generation===adminRender)status.textContent="AI設定を取得できません。";});
