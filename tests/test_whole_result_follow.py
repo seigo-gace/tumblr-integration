@@ -51,3 +51,16 @@ class WholeResultFollowTests(unittest.TestCase):
         result=assistant.turn("全部フォロしろよ",session_id="owner")
         self.assertNotEqual(result["state"],"confirmation_required")
         self.assertEqual(engagement.calls,[])
+
+    def test_current_snapshot_excludes_older_search_history_and_empty_is_not_all(self):
+        engagement=Engagement()
+        assistant=Assistant(bridge=Bridge({"engagement":engagement}),providers=[])
+        assistant.dialog["last_rows"]=[{"blog":"older","result_index":1},{"blog":"current","result_index":2}]
+        assistant.dialog["result_snapshot"]=[{"blog":"current","result_index":2}]
+        proposed=assistant._natural_bulk_follow("all",None)
+        self.assertEqual(proposed["state"],"confirmation_required",proposed)
+        self.assertEqual(assistant.pending[proposed["request_id"]]["names"],["current"])
+        assistant.dialog["result_snapshot"]=[]
+        empty=assistant._natural_bulk_follow("all",None)
+        self.assertNotEqual(empty["state"],"confirmation_required")
+        self.assertEqual(engagement.calls,[])
