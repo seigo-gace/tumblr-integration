@@ -857,6 +857,8 @@ class Assistant:
             if bulk is not None:
                 return self._natural_bulk_follow(*bulk)
             sequence=numbered_engagement_sequence(message)
+            if sequence and self.dialog.get("registered_active"):
+                return self._pack("guidance","未処理の巡回を保持しています。巡回完了後に対象番号と連続操作を指定してください。",False,recovery=True,provider="conversation")
             if sequence and not self.dialog.get("paused") and not self.dialog.get("current") and not self.dialog.get("queue"):
                 return self._numbered_engagement_plan(*sequence,goals)
             registration=tag_registration_request(message)

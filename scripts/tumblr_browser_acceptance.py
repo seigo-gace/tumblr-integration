@@ -621,6 +621,31 @@ def main():
                         expect(results.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
                         print("CHROMIUM_PATROL_FIFTY_AND_BULK_FOLLOW=PASS",flush=True)
                         print("CHROMIUM_CHAT_PATROL_FIFTY_BULK_FOLLOW=PASS",flush=True)
+                        # Filtered result selection must not import an unrelated
+                        # selection from the original patrol panel.
+                        results.locator('input[type="checkbox"]').first.check()
+                        page.locator("#instruction").fill("その中から先頭2件のフォロー候補を見せて")
+                        page.locator("#send").click()
+                        filtered=page.locator(".discovery-results").filter(has=page.get_by_role("heading",name="取得済み結果からの操作候補",exact=True)).last
+                        expect(filtered).to_be_visible()
+                        expect(filtered.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
+                        # Select a different blog from this panel; exact payload
+                        # must exclude the still-selected original first blog.
+                        filtered.locator('input[type="checkbox"]').nth(1).check()
+                        page.locator("#instruction").fill("選択したブログをまとめてフォローして")
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as scoped:
+                            page.locator("#send").click()
+                        proposal=scoped.value.json()
+                        assert proposal["state"]=="confirmation_required",proposal
+                        assert scoped.value.request.post_data_json["message"]=="一括フォロー\ncandidate-002"
+                        assert len(bulk.calls)==50
+                        page.locator("#confirm").click()
+                        expect(page.locator("#send")).to_be_enabled()
+                        assert bulk.calls[-1]==("engagement.follow","candidate-002",{}) and len(bulk.calls)==51,bulk.calls
+                        expect(filtered.locator(".follow-count")).to_have_text("0ブログ選択中（最大50件）")
+                        expect(results.locator(".follow-count")).to_have_text("1ブログ選択中（最大50件）")
+                        results.get_by_role("button",name="選択解除").click()
+                        print("CHROMIUM_FILTERED_FOLLOW_SELECTION_SCOPE=PASS",flush=True)
                     finally:
                         assistant.catalog_perform=prior_catalog
                         assistant.bridge.adapters["engagement"]=adapter
