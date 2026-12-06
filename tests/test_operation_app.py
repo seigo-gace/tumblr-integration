@@ -22,8 +22,14 @@ class OperationAppTests(unittest.TestCase):
         for name in ("account","discovery","library","media","engagement","publishing","campaigns","referrals","analytics"):
             self.assertIn(name,MODULES)
     def test_no_external_requests_or_local_credentials(self):
-        for operation in ("XMLHttpRequest", "localStorage", "sessionStorage", "document.cookie", "innerHTML", "eval(", "https://", "http://"):
+        for operation in ("XMLHttpRequest", "localStorage", "document.cookie", "innerHTML", "eval(", "https://", "http://"):
             self.assertNotIn(operation,self.js)
+    def test_snapshot_reference_only_in_session_storage(self):
+        self.assertEqual(self.js.count("sessionStorage."),3)
+        self.assertIn("sessionStorage.getItem(resumeKey)",self.js)
+        self.assertIn("sessionStorage.setItem(resumeKey,turn.resume_snapshot)",self.js)
+        self.assertIn("sessionStorage.removeItem(resumeKey)",self.js)
+        self.assertIn("post({resume_snapshot:token})",self.js)
     def test_safe_text_rendering(self):
         self.assertIn("item.textContent=text",self.js)
         self.assertIn('event.preventDefault()',self.js)
