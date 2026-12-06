@@ -2638,7 +2638,8 @@
         ["登録タグ一覧",()=>adminAsk("登録タグ一覧")],["登録タグを追加",()=>adminAsk("登録タグを追加")],
         ["API利用上限",()=>adminAsk("TumblrのAPI利用上限を見る")],["Tumblrアカウント情報",()=>adminAsk("Tumblrのアカウント情報を見る")],
         ["Tumblr本体の下書き",()=>adminAsk("Tumblr本体の下書き一覧を見る")],["Tumblr予約一覧",()=>adminAsk("Tumblr本体の予約投稿一覧を見る")],
-        ["ブロック一覧",()=>adminAsk("Tumblrのブロック一覧を見る")],["タグフィルター",()=>adminAsk("Tumblrのフィルター済みタグ一覧を見る")],
+        ["ブロック一覧",()=>adminAsk("Tumblrのブロック一覧を見る")],
+        ["ブログをブロック",()=>adminAsk("指定ブログをブロックする")],["ブロック解除",()=>adminAsk("指定ブログのブロックを解除する")],["タグフィルター",()=>adminAsk("Tumblrのフィルター済みタグ一覧を見る")],
         ["内容フィルター",()=>adminAsk("Tumblrのフィルター済み内容一覧を見る")],["参加コミュニティ",()=>adminAsk("参加中のTumblrコミュニティ一覧を見る")]]);
       const filters=adminCard("Tumblr表示フィルター",adminContent);
       adminActions(filters,[["タグを隠す",()=>adminAsk("Tumblrのタグフィルターを追加する")],

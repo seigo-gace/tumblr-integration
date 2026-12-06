@@ -7,9 +7,9 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T01 | GET | `/v2/blog/{blog-identifier}/info` | R blog_info | [L624](https://github.com/tumblr/docs/blob/master/api.md#L624) |
 | T02 | GET | `/v2/blog/{blog-identifier}/avatar[/size]` | R avatar (public PNG, validated size; live unverified) | [L772](https://github.com/tumblr/docs/blob/master/api.md#L772) |
 | T03 | GET | `/v2/blog/{blog-identifier}/blocks` | R blocks | [L799](https://github.com/tumblr/docs/blob/master/api.md#L799) |
-| T04 | POST | `/v2/blog/{blog-identifier}/blocks` | M block add | [L870](https://github.com/tumblr/docs/blob/master/api.md#L870) |
+| T04 | POST | `/v2/blog/{blog-identifier}/blocks` | W block_add (named blog only; bounded readback) | [L870](https://github.com/tumblr/docs/blob/master/api.md#L870) |
 | T05 | POST | `/v2/blog/{blog-identifier}/blocks/bulk` | M bulk block; distinct explicit targets | [L897](https://github.com/tumblr/docs/blob/master/api.md#L897) |
-| T06 | DELETE | `/v2/blog/{blog-identifier}/blocks` | M block remove | [L924](https://github.com/tumblr/docs/blob/master/api.md#L924) |
+| T06 | DELETE | `/v2/blog/{blog-identifier}/blocks` | W block_remove (named blog only; partial-page absence is unknown) | [L924](https://github.com/tumblr/docs/blob/master/api.md#L924) |
 | T07 | GET | `/v2/blog/{blog-identifier}/likes` | R blog_likes | [L956](https://github.com/tumblr/docs/blob/master/api.md#L956) |
 | T08 | GET | `/v2/blog/{blog-identifier}/following` | R blog_following | [L994](https://github.com/tumblr/docs/blob/master/api.md#L994) |
 | T09 | GET | `/v2/blog/{blog-identifier}/followers` | E discovery.02 | [L1022](https://github.com/tumblr/docs/blob/master/api.md#L1022) |
@@ -71,3 +71,5 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 - W: `tumblrkit/official_controls.py`, write-confirmation gate in `conversation.py` and `assistant.py`.
 - E discovery: `tumblrkit/discovery.py`; engagement: `tumblrkit/engagement_runtime.py`; publishing: `tumblrkit/publisher_runtime.py`, `post_scheduler.py`.
 - Fixture results do not establish real OAuth scopes or API availability. Verify live reads within existing quota; do not mutate live data as a test without explicit owner intent.
+
+Block controls reuse the existing owner-confirmed writer and durable receipt table (historical name). Anonymous IP blocking/clearing and bulk blocking are not covered by these two additions. Readback does not claim absence from an incomplete page. Live owner permission and provider effects remain unverified.

@@ -365,7 +365,7 @@ def step(dialog):
         details.append(label + ": " + datetime.fromtimestamp(stamp, _JST).strftime("%Y-%m-%d %H:%M:%S JST"))
     if action in CONTROLS:
         try:
-            target=target_value(fields)
+            target=target_value(fields,action)
         except ValueError:
             dialog["fields"].pop("target",None)
             return {"kind":"ask","action":action,"text":"対象の文字列を確認してください。実行していません。"}

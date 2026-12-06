@@ -48,6 +48,7 @@ class OfficialControlTests(unittest.TestCase):
         t=FilterFixture()
         with app(adapters={"tumblr":adapter(t)}) as (server,root,oauth):
             for ident,(name,key,add) in CONTROLS.items():
+                if not ident.startswith("tumblr_api.filter_"):continue
                 with self.subTest(ident=ident):
                     before=len(t.calls)
                     proposal=request(server,message=name+"\n対象: fixture filter")
@@ -164,3 +165,94 @@ class OfficialControlTests(unittest.TestCase):
         self.assertTrue(calls[1].full_url.endswith("/filtered_tags/a%2Fb%20c"))
         self.assertEqual(json.loads(calls[2].data),{"filtered_content":["a/b c"]})
         self.assertTrue(calls[3].full_url.endswith("/filtered_content?filtered_content=a%2Fb+c"))
+
+
+class BlockFixture(FilterFixture):
+    def __init__(self,owner="owner"):
+        super().__init__(owner)
+        self.blocked=[]
+        self.partial=False
+
+    def get(self,path,bearer):
+        if path=="/v2/user/info":return super().get(path,bearer)
+        self.calls.append(("GET",path))
+        if path!="/v2/blog/owner.tumblr.com/blocks?offset=0&limit=20":
+            raise AssertionError(path)
+        return {"meta":{"status":200},"response":{"blocked_tumblelogs":[{"name":x} for x in self.blocked],
+                 "_links":{"next":{"href":"/v2/blog/owner.tumblr.com/blocks?offset=20"}} if self.partial else {}}}
+
+    def change(self,key,value,add,bearer,budget):
+        self.calls.append(("change",key,value,add))
+        if self.uncertain:raise ValueError("fixture_uncertain")
+        if add:self.blocked.append(value)
+        else:self.blocked.remove(value)
+
+
+class BlockControlTests(unittest.TestCase):
+    def test_block_and_unblock_use_confirmed_normalized_target(self):
+        t=BlockFixture()
+        with app(adapters={"tumblr":adapter(t)}) as (server,root,oauth):
+            for ident,desired in (("tumblr_api.block_add",True),("tumblr_api.block_remove",False)):
+                before=len(t.calls)
+                proposal=request(server,message=CONTROLS[ident][0]+"\n対象: EXAMPLE.tumblr.com")
+                self.assertEqual(proposal["state"],"confirmation_required",proposal)
+                self.assertIn("example",proposal["text"])
+                self.assertEqual(t.calls[before:],[])
+                result=request(server,confirm=True,request_id=proposal["request_id"])
+                self.assertEqual(result["state"],"completed",result)
+                self.assertEqual(t.calls[before:],[("reserve",3),("GET","/v2/user/info"),
+                    ("change","blocked_tumblelogs","example",desired),("GET","/v2/blog/owner.tumblr.com/blocks?offset=0&limit=20")])
+                self.assertEqual("example" in t.blocked,desired)
+
+    def test_partial_absence_is_unknown_and_never_replays(self):
+        t=BlockFixture()
+        t.blocked=["example"]
+        t.partial=True
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            action="tumblr_api.block_remove"
+            with self.assertRaisesRegex(ValueError,"tumblr_mutation_uncertain"):
+                perform(adapter(t),action,{"target":"example"},drafts)
+            with self.assertRaisesRegex(ValueError,"tumblr_mutation_uncertain"):
+                perform(adapter(t),action,{"target":"example"},DraftStore(drafts.path))
+            self.assertEqual(len([c for c in t.calls if c[0]=="change"]),1)
+            t.partial=False
+            result=perform(adapter(t),action,{"target":"example"},DraftStore(drafts.path))
+            self.assertTrue(result["verified"])
+            self.assertEqual(len([c for c in t.calls if c[0]=="change"]),1)
+
+    def test_self_invalid_target_and_no_oauth_no_write(self):
+        t=BlockFixture()
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            for target in ("owner","https://example.com","one,two"):
+                with self.assertRaises(ValueError):
+                    perform(adapter(t),"tumblr_api.block_add",{"target":target},drafts)
+            self.assertEqual(t.calls,[])
+            a=adapter(t)
+            del a.publisher
+            with self.assertRaisesRegex(ValueError,"tumblr_write_not_connected"):
+                perform(a,"tumblr_api.block_add",{"target":"example"},drafts)
+            self.assertEqual(t.calls,[])
+
+    def test_documented_block_wire_format(self):
+        import json
+        from urllib.parse import parse_qs,urlsplit
+        calls=[]
+        class Response:
+            def __init__(self,status):self.status=status
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def read(self,*args):return json.dumps({"meta":{"status":self.status},"response":{}}).encode()
+        class Opener:
+            def open(self,req,timeout):
+                calls.append(req)
+                return Response(201 if req.method=="POST" else 200)
+        with patch("tumblrkit.official_controls.build_opener",return_value=Opener()):
+            writer=FilterWriter("owner")
+            writer.change("blocked_tumblelogs","example",True,"fixture-token",None)
+            writer.change("blocked_tumblelogs","example",False,"fixture-token",None)
+        self.assertEqual([r.method for r in calls],["POST","DELETE"])
+        self.assertTrue(all(urlsplit(r.full_url).path=="/v2/blog/owner.tumblr.com/blocks" for r in calls))
+        self.assertEqual(parse_qs(calls[0].data.decode()),{"blocked_tumblelog":["example.tumblr.com"]})
+        self.assertEqual(parse_qs(urlsplit(calls[1].full_url).query),{"blocked_tumblelog":["example.tumblr.com"]})
