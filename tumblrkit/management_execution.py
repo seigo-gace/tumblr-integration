@@ -16,7 +16,7 @@ def _db(drafts):
     return db
 
 
-def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type):
+def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type,ack_result=None):
     path,method,body,status,scope=route
     token=getattr(getattr(adapter,"publisher",None),"token_provider",None)
     if not callable(token):raise ValueError("tumblr_write_not_connected")
@@ -38,8 +38,11 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
             db.execute("UPDATE tumblr_management_receipts SET state=?,updated=? WHERE owner=? AND scope=? AND digest=?",
                        (state,int(time.time()),*key,digest))
     if recovery:
-        if observer(adapter,owner,action,fields,bearer) is not True:
-            raise ValueError("management_readback_unresolved")
+        try:actual=observer(adapter,owner,action,fields,bearer)
+        except (ValueError,OSError,TimeoutError):
+            mark("unknown");raise ValueError("management_readback_unavailable") from None
+        if actual is not True:
+            mark("unknown");raise ValueError("management_readback_unresolved")
         mark("verified")
         return {"verified":True,"external":True,"summary":"前回の操作結果を照合しました。再送していません。"}
     with closing(_db(drafts)) as db,db:
@@ -50,7 +53,7 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
                    "ON CONFLICT(owner,scope) DO UPDATE SET digest=excluded.digest,state=excluded.state,updated=excluded.updated",
                    (*key,digest,"reserved",int(time.time())))
     try:
-        writer.send(path,method,body,status,bearer,budget)
+        written=writer.send(path,method,body,status,bearer,budget)
     except rejected_type:
         mark("rejected");raise
     except (ValueError,OSError,TimeoutError):
@@ -63,8 +66,13 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
             mark("unknown");raise ValueError("management_readback_unresolved")
         mark("verified")
         return {"verified":True,"external":True,"summary":desc+"公式APIの状態を照合しました。"}
-    mark("acknowledged")
-    return {"verified":True,"external":True,"effect_verification":"acknowledged",
+    result={"verified":True,"external":True,"effect_verification":"acknowledged",
             "summary":desc+"公式APIの成功応答を確認しました。独立した状態読戻しは未確認です。"}
+    if ack_result is not None:
+        try:result.update(ack_result(written))
+        except (ValueError,TypeError,KeyError):
+            mark("unknown");raise ValueError("management_readback_unavailable") from None
+    mark("acknowledged")
+    return result
 
 

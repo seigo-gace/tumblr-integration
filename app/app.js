@@ -2654,6 +2654,12 @@
       const community=adminCard("Tumblrコミュニティ操作",adminContent);
       adminActions(community,[["リアクション追加",()=>adminAsk("コミュニティ投稿にリアクションする")],["リアクション解除",()=>adminAsk("コミュニティ投稿のリアクションを解除する")],
         ["ミュート",()=>adminAsk("コミュニティをミュートする")],["ミュート解除",()=>adminAsk("コミュニティのミュートを解除する")]]);
+      const communityAdmin=adminCard("Tumblrコミュニティ管理",adminContent);
+      adminActions(communityAdmin,[["設定変更",()=>adminAsk("コミュニティの設定を変更する")],["参加",()=>adminAsk("コミュニティに参加する")],
+        ["退出",()=>adminAsk("コミュニティから退出する")],["メンバー除外",()=>adminAsk("コミュニティのメンバーを除外する")],
+        ["役割変更",()=>adminAsk("コミュニティのメンバー役割を変更する")],["招待",()=>adminAsk("コミュニティにメンバーを招待する")],
+        ["招待取消",()=>adminAsk("コミュニティの招待を取り消す")],["自分への招待辞退",()=>adminAsk("コミュニティへの招待を辞退する")],
+        ["招待リンク再発行",()=>adminAsk("コミュニティの招待リンクを再発行する")]]);
       const official=adminCard("Tumblr公式情報",adminContent);
       adminActions(official,[["ブログ詳細",()=>adminAsk("ブログの詳細情報を見る")],
         ["アバター",()=>adminAsk("ブログのアバターを見る")],
