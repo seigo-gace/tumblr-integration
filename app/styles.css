@@ -388,3 +388,8 @@ html,body{height:100%;overflow:hidden}
 @media(min-width:1500px){.admin-mode .admin-stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
 
 @container (max-width:760px){.discovery-results .result-table,.discovery-results .result-table tbody,.discovery-results .result-table tr,.discovery-results .result-table td{display:block;width:100%}.discovery-results .result-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.discovery-results .result-table tr{padding:10px 0;border-bottom:1px solid var(--border)}.discovery-results .result-table td{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 0;border:0}.discovery-results .result-table td::before{content:attr(data-label);min-width:56px;color:var(--sub);font-size:12px}.discovery-results .result-table td[data-label="リンク"]{gap:8px}.discovery-results .result-table td[data-label="リンク"] a,.discovery-results .result-table td[data-label="リンク"] button{min-height:30px;padding:5px 7px}.discovery-results .result-thumbnail{width:108px;height:90px}}
+
+/* Private owner input is a bounded chat card, never a separate screen. */
+[data-secure-invite] label{display:flex;flex-direction:column;gap:4px;margin:8px 0;min-width:0}
+[data-secure-invite] input{box-sizing:border-box;width:100%;min-width:0;max-width:100%;font:inherit;padding:8px}
+[data-secure-invite] button{margin:4px 8px 4px 0;max-width:100%;white-space:normal}

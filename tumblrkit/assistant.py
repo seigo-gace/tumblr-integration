@@ -122,7 +122,13 @@ def redact(text):
     cleaned = TELEGRAM.sub("[redacted]", cleaned)
     # One-time campaign claim/reverse-link capabilities and OAuth secrets
     # are credentials too, even when pasted as a URL rather than a header.
-    cleaned = re.sub(r"(?i)([?&](?:ticket|reverse|code|state|access_token|refresh_token|client_secret|api_key|token)=)[^&#\s<>]+",
+    cleaned = re.sub(r"(?i)([?&](?:ticket|reverse|code|state|access_token|refresh_token|client_secret|api_key|token|invite_hash)=)[^&#\s<>]+",
+                     r"\1[redacted]", cleaned)
+    # Invitation links are bearer capabilities. Strip the secret even when
+    # the user pastes a complete URL, or a labelled invite_hash in chat.
+    cleaned = re.sub(r"(?i)(https?://(?:www\.)?tumblr\.com/join/)[^/?#\s<>]+",
+                     r"\1[redacted]", cleaned)
+    cleaned = re.sub(r"(?i)((?:invite_hash|招待コード|招待ハッシュ)[ \t]*[:：=][ \t]*)[^\s<>]+",
                      r"\1[redacted]", cleaned)
     return cleaned
 
@@ -759,6 +765,18 @@ class Assistant:
             return self._pack("guidance","進行中の計画を保持しました。別の作業として開始してください。",False,recovery=True)
         if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
             return self._conversation(redact((message or "").strip()),goals)
+        if catalog_action=="tumblr_api.community_join" and isinstance(catalog_payload,dict) and "invite_hash" in catalog_payload:
+            # The authenticated owner-only form is the sole route for this secret.
+            # It is not registered as a model field or written into a plan checkpoint.
+            if self.dialog.get("current") or self.dialog.get("queue") or self.dialog.get("paused"):
+                return self._pack("guidance","進行中の操作を終了してから招待コードを指定してください。",False,recovery=True)
+            from tumblrkit.community_admin import prepare
+            try:
+                fields,desc=prepare(catalog_action,catalog_payload)
+            except ValueError:
+                return self._pack("invalid_response","コミュニティ名または招待コードが不正です。実行していません。",False,recovery=True)
+            self.dialog=blank_dialog()
+            return self._hold({"action":catalog_action,"fields":fields,"text":desc+"確認を押すまで実行しません。"})
         if catalog_action in CONTROLS:
             if not isinstance(catalog_payload,dict) or set(catalog_payload)-set(CONTROL_FIELDS[catalog_action]):
                 return self._pack("invalid_response","変更操作の入力が不正です。実行していません。",False,recovery=True)
@@ -786,6 +804,14 @@ class Assistant:
             return self._turn(message="",goals=goals,
                              selected_action=action,selected_target=target)
         uttered = redact((message or "").strip())
+        if (selected_action is None and catalog_action is None and not self.dialog.get("current")
+                and not self.dialog.get("queue") and not self.dialog.get("paused")
+                and not self.dialog.get("registered_active") and not consultation_request(uttered)
+                and re.search(r"招待(?:リンク|コード|ハッシュ)|invite_hash",uttered,re.IGNORECASE)
+                and re.search(r"参加|加入|入会",uttered)):
+            result=self._pack("guidance","招待コードはAIへ送らず、下の専用入力欄で指定してください。参加はまだ実行していません。",False,provider="conversation")
+            result["secure_invite_input"]=True
+            return result
         if selected_action is None:
             _, instruction=_extract_fields(uttered)
             denied=[op[0] for op in CONTROLS.values() if

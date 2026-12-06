@@ -101,7 +101,7 @@ class CommunityAdminTests(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):prepare("tumblr_api.community_settings",payload)
         with self.assertRaises(ValueError):
-            prepare("tumblr_api.community_join",{"target":"example","invite_hash":"private-code"})
+            prepare("tumblr_api.community_join",{"target":"example","invite_hash":"invalid/code"})
         with self.assertRaises(ValueError):
             prepare("tumblr_api.community_member_remove",{"target":"example","member_blog":"source","removal_reason":"other"})
 
@@ -160,3 +160,54 @@ class CommunityAdminTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"management_unknown_write_no_replay"):
                 perform(reader(f),"tumblr_api.community_invite_regenerate",{"target":"example"},DraftStore(drafts.path))
             self.assertEqual(len([x for x in f.calls if x[0]=="write"]),1)
+
+
+    def test_invite_code_owner_route_confirmation_and_recovery_no_secret_persistence(self):
+        import hashlib
+        from contextlib import closing
+        from tumblrkit.assistant import ScriptedProvider
+        from tumblrkit.conversation import ALL_FIELDS
+        f=CommunityFixture()
+        code="OwnerOnlyFixture123"
+        model=ScriptedProvider("openrouter",{"action":"tumblr_api.community_join","fields":{"target":"example","invite_hash":code}},paid=False)
+        self.assertNotIn("invite_hash",ALL_FIELDS["tumblr_api.community_join"])
+        with app(adapters={"tumblr":reader(f)},providers=[model]) as (server,root,oauth):
+            guidance=request(server,message="招待コードでコミュニティに参加したい")
+            self.assertTrue(guidance["secure_invite_input"])
+            self.assertFalse(guidance["executed"])
+            self.assertEqual(model.prompts,[])
+            self.assertEqual(f.calls,[])
+            p=request(server,catalog_action="tumblr_api.community_join",catalog_payload={"target":"example","invite_hash":code})
+            self.assertEqual(p["state"],"confirmation_required")
+            self.assertNotIn(code,str(p))
+            self.assertNotIn("resume_plan",p)
+            self.assertEqual(f.calls,[])
+            f.unknown=True
+            result=request(server,confirm=True,request_id=p["request_id"])
+            self.assertEqual(result["state"],"failed")
+            self.assertNotIn(code,str(result))
+            self.assertEqual([x for x in f.calls if x[0]=="write"],[("write","/v2/communities/example/members","PUT",{"invite_hash":code})])
+            f.unknown=False
+            # A different code refers to the same desired effect, not another write.
+            p=request(server,catalog_action="tumblr_api.community_join",catalog_payload={"target":"example","invite_hash":"OtherFixture"})
+            result=request(server,confirm=True,request_id=p["request_id"])
+            self.assertEqual(result["state"],"completed",result)
+            self.assertIn("再送していません",result["text"])
+            self.assertEqual(len([x for x in f.calls if x[0]=="write"]),1)
+            self.assertEqual(model.prompts,[])
+            with closing(server.httpd.draft_store._connect()) as db:
+                receipt=db.execute("SELECT digest,state FROM tumblr_management_receipts").fetchone()
+                expected=hashlib.sha256(json.dumps(["tumblr_api.community_join",{"target":"example"}],sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+                self.assertEqual(receipt,(expected,"verified"))
+            self.assertNotIn(code.encode(),server.httpd.draft_store.path.read_bytes())
+
+    def test_invite_code_from_model_cannot_enter_wire(self):
+        from tumblrkit.assistant import ScriptedProvider
+        f=CommunityFixture()
+        model=ScriptedProvider("openrouter",{"action":"tumblr_api.community_join","fields":{"target":"example","invite_hash":"ModelInventedSecret"}},paid=False)
+        with app(adapters={"tumblr":reader(f)},providers=[model]) as (server,root,oauth):
+            p=request(server,message="この処理を進めたい")
+            self.assertEqual(p["state"],"confirmation_required")
+            result=request(server,confirm=True,request_id=p["request_id"])
+            self.assertEqual(result["state"],"completed",result)
+            self.assertEqual([x for x in f.calls if x[0]=="write"],[("write","/v2/communities/example/members","PUT",{})])

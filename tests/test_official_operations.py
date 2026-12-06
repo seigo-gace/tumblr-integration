@@ -187,3 +187,30 @@ class CommunityReadParameterTests(unittest.TestCase):
         self.assertIn("private",str(result))
         self.assertNotIn("privatefixture",str(result))
         with self.assertRaises(ValueError):perform(a,"tumblr_api.community_info",{"target":"sample","community_context":"arbitrary"})
+
+
+    def test_uuid_read_uses_exact_case_and_checks_returned_identity(self):
+        t=Transport()
+        original=t.get
+        uuid="t:AbCd_123-x"
+        def get(path,bearer):
+            if path=="/v2/user/info":return original(path,bearer)
+            t.calls.append(path)
+            if path=="/v2/communities/t%3AAbCd_123-x":
+                return {"meta":{"status":200},"response":{"name":"sample","uuid":uuid,"title":"test"}}
+            if path.startswith("/v2/communities/t%3AAbCd_123-x/members?"):
+                return {"meta":{"status":200},"response":{"members":[{"name":"member"}]}}
+            raise AssertionError(path)
+        t.get=get
+        a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        result=perform(a,"tumblr_api.community_info",{"target":uuid})
+        self.assertEqual(result["view"]["rows"][0]["uuid"],uuid)
+        result=perform(a,"tumblr_api.community_members",{"target":uuid,"member_filter":"admin"})
+        self.assertEqual(result["view"]["next_fields"],{"target":uuid,"page":"2","member_filter":"admin"})
+        before=list(t.calls)
+        for bad in ("t:","t:../x","t:a%2fb","t:a/b","https://tumblr.com","@@sample"):
+            with self.assertRaises(ValueError):perform(a,"tumblr_api.community_info",{"target":bad})
+        self.assertEqual(t.calls,before)
+        t.get=lambda path,bearer: original(path,bearer) if path=="/v2/user/info" else {"meta":{"status":200},"response":{"name":"sample","uuid":"t:wrong"}}
+        with self.assertRaisesRegex(ValueError,"response_unverified"):
+            perform(a,"tumblr_api.community_info",{"target":uuid})

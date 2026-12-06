@@ -52,7 +52,7 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T46 | PUT | `/v2/communities/{community-handle}` | W community_settings (typed single setting; handle rename acknowledgement only) | [L3272](https://github.com/tumblr/docs/blob/master/api.md#L3272) |
 | T47 | GET | `/v2/communities/{community-handle}/timeline` | R community_timeline (beta envelope fixture; live schema and pagination unverified) | [L3316](https://github.com/tumblr/docs/blob/master/api.md#L3316) |
 | T48 | GET | `/v2/communities/{community-handle}/members` | R community_members (official member filters retained through pagination) | [L3350](https://github.com/tumblr/docs/blob/master/api.md#L3350) |
-| T49 | PUT | `/v2/communities/{community-handle}/members` | W community_join (free/pending invitation; invite-hash secure input pending) | [L3398](https://github.com/tumblr/docs/blob/master/api.md#L3398) |
+| T49 | PUT | `/v2/communities/{community-handle}/members` | W community_join (free/pending invitation; owner-only invite-hash form) | [L3398](https://github.com/tumblr/docs/blob/master/api.md#L3398) |
 | T50 | DELETE | `/v2/communities/{community-handle}/members/{blog-identifier}` | W community_leave / community_member_remove (other-member removal acknowledgement only) | [L3437](https://github.com/tumblr/docs/blob/master/api.md#L3437) |
 | T51 | PUT | `/v2/communities/{community-handle}/members/{blog-identifier}` | W community_member_role (positive bounded readback) | [L3478](https://github.com/tumblr/docs/blob/master/api.md#L3478) |
 | T52 | PUT | `/v2/communities/{community-handle}/invitations` | W community_invite (positive bounded readback) | [L3508](https://github.com/tumblr/docs/blob/master/api.md#L3508) |
@@ -74,4 +74,8 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 
 Community interaction controls use the existing shared management receipt table and fixed-path write authority. Beta API acknowledgement is not independent effect verification. Community UUID aliases are not yet accepted by these controls; live scopes and beta availability remain unverified.
 
-Community administration uses typed allowlisted settings and owner confirmation, with no live write during tests. Named-handle forms are implemented; UUID aliases and secure invite-hash input remain explicit parameter gaps. No provider acknowledgement alone satisfies a dependency. Member removal, role changes, link invalidation and privacy changes require the existing explicit confirmation.
+Community administration uses typed allowlisted settings and owner confirmation, with no live write during tests. Named-handle forms are implemented; UUID write aliases remain an explicit parameter gap. No provider acknowledgement alone satisfies a dependency. Member removal, role changes, link invalidation and privacy changes require the existing explicit confirmation.
+
+Community read operations accept both documented named handles and opaque `t:` UUIDs (case preserved, exact identity readback for details). Community list and detail return validated UUIDs. Invitation capabilities in pasted URLs or labelled hashes are redacted before external AI use. UUID writes remain a separate unimplemented parameter path; no write receipt alias bypass is introduced.
+
+Invite-code join uses the existing community_join ID via the authenticated owner-only form, a volatile one-shot confirmation, and the same membership receipt. No secret is passed to the model, conversation checkpoint or receipt digest. Model-generated invite hashes are not executable.
