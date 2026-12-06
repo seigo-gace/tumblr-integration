@@ -208,7 +208,7 @@ def perform(adapter, action, payload, discovery_store=None):
     elif action=="tumblr_api.blog_posts":
         from tumblrkit.official_posts import result
         view=result(data,target,args,params,discovery_store)
-    elif action in ("tumblr_api.blog_followers","tumblr_api.user_following","tumblr_api.tagged"):
+    elif action in ("tumblr_api.blog_followers","tumblr_api.user_following","tumblr_api.blog_following","tumblr_api.tagged"):
         from tumblrkit.official_relationships import result
         view=result(action,spec.name,data,args,params,discovery_store)
     elif action=="tumblr_api.followed_by":
@@ -296,7 +296,15 @@ def perform(adapter, action, payload, discovery_store=None):
         for item in values:
             if action in ("tumblr_api.blocks","tumblr_api.blog_following","tumblr_api.community_members"):
                 if not isinstance(item.get("name"),str):raise ValueError("tumblr_api_response_unverified")
-                result.append({"name":_field(item["name"]),"title":_field(item.get("title"))})
+                row={"name":_field(item["name"]),"title":_field(item.get("title"))}
+                if action=="tumblr_api.community_members":
+                    for key in ("is_admin","is_moderator","is_following_you","followed","is_mutual"):
+                        if key in item and type(item[key]) is not bool:raise ValueError("tumblr_api_response_unverified")
+                        row[key]="はい" if item.get(key) is True else "いいえ" if item.get(key) is False else "未確認"
+                    if "joined_ts" in item and (type(item["joined_ts"]) is not int or item["joined_ts"]<0):
+                        raise ValueError("tumblr_api_response_unverified")
+                    row["date"]=str(item["joined_ts"]) if "joined_ts" in item else ""
+                result.append(row)
                 continue
             if action in ("tumblr_api.notifications","tumblr_api.notes"):
                 timestamp=item.get("timestamp")
@@ -353,8 +361,21 @@ def perform(adapter, action, payload, discovery_store=None):
                 if type(candidate) is int and candidate>0 and ("before" not in args or candidate<_number(args["before"],10**12)):
                     stamp=candidate
             if stamp is not None:next_fields={**args,"before":str(stamp)}
-        if action=="tumblr_api.community_members" and values and page<10**6:
-            next_fields={**args,"target":target,"page":str(page+1)}
+        if action=="tumblr_api.community_members":
+            columns=["name","title","date","is_admin","is_moderator","is_following_you","followed","is_mutual"]
+            # The documented response has no total or end marker. A nonempty
+            # page cannot prove exhaustion; the empty page terminates scanning.
+            if values:
+                partial=True
+                if page<10**6:next_fields={**args,"target":target,"page":str(page+1)}
+        if action in LIKES and offset is not None and "liked_count" in data:
+            total=data["liked_count"]
+            if type(total) is not int or total<0:raise ValueError("tumblr_api_response_unverified")
+            following=offset+len(values)
+            if not values and offset<total:raise ValueError("tumblr_api_response_unverified")
+            partial=has_next or following<total
+            next_fields={**args,"offset":str(following)} if partial and values and following<=1000 else None
+        if next_fields is not None:partial=True
         if action==NOTES and args.get("notes_mode")=="reblogs_with_tags":
             columns=["name","type","date","title"]
         if action==NOTES and args.get("notes_mode")=="conversation":
@@ -366,5 +387,8 @@ def perform(adapter, action, payload, discovery_store=None):
                 result.append({"name":_field(item.get("blog_name")),"type":"集約："+_field(item["type"]),"date":str(item["timestamp"]) if type(item.get("timestamp")) is int else ""})
         view=_view(spec.name,columns,result,api_page=True,partial=partial,
                    next_fields=next_fields,operation_id=action)
+        if action in LIKES or action=="tumblr_api.dashboard":
+            from tumblrkit.official_feed import connect_candidates
+            connect_candidates(action,values,view,params,discovery_store)
     return {"verified":True,"summary":spec.name+"：取得した表示項目 "+str(view["total"])+"件。公式APIの取得結果です。",
             "view":view,"external":True}

@@ -1110,10 +1110,10 @@
       const merged=[...items.values()];
       view={...view,rows:merged,total:merged.length,truncated:false};
     }
-    const allowed=new Set(["title","type","date","url","label","value","period","name","status","thumbnail_url","rank","cohort","quantity","account_names","result_checked","uuid"]);
+    const allowed=new Set(["title","type","date","url","label","value","period","name","status","thumbnail_url","rank","cohort","quantity","account_names","result_checked","uuid","is_admin","is_moderator","is_following_you","followed","is_mutual"]);
     const columns=Array.from(new Set(view.columns.filter(function(key){return typeof key==="string"&&allowed.has(key);})));
     if(!columns.length)return;
-    const labels={title:"タイトル",type:"種類",date:"日付",url:"リンク",label:"項目",value:"値",period:"期間",name:"名前",status:"状態",thumbnail_url:"画像",rank:"抽選順位（0始まり）",account_names:"アカウント名（応募時）",cohort:"応募区分",quantity:"賞品個数",result_checked:"結果確認",uuid:"UUID"};
+    const labels={title:"タイトル",type:"種類",date:"日付",url:"リンク",label:"項目",value:"値",period:"期間",name:"名前",status:"状態",thumbnail_url:"画像",rank:"抽選順位（0始まり）",account_names:"アカウント名（応募時）",cohort:"応募区分",quantity:"賞品個数",result_checked:"結果確認",uuid:"UUID",is_admin:"管理者",is_moderator:"モデレーター",is_following_you:"自分へのフォロー",followed:"フォロー済み",is_mutual:"相互フォロー"};
     const section=document.createElement("section");
     section.className=view.action==="tumblr.discover"?"result-view discovery-results":"result-view";
     const heading=document.createElement("h3");

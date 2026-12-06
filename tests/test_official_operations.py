@@ -48,7 +48,7 @@ class Transport:
         elif path.startswith("/v2/tagged?"):
             result=[{"id_string":"123","blog_name":"source","summary":"fixture","type":"text","state":"published","timestamp":100}]
         elif path.startswith("/v2/blog/source.tumblr.com/following?"):
-            result={"blogs":[{"name":"other","title":"other blog"}]}
+            result={"total_blogs":1,"blogs":[{"name":"other","title":"other blog"}]}
         elif path=="/v2/blog/owner.tumblr.com/followed_by?query=source":
             result={"followed_by":True}
         elif path.startswith("/v2/user/dashboard?"):
@@ -442,3 +442,89 @@ class FullDetailProjectionTests(unittest.TestCase):
         edit=perform(a,"tumblr_api.community_info",{"target":"sample","community_context":"edit"})["view"]
         self.assertIn("1800000000",str(edit))
         self.assertNotIn("private-invite",str(edit))
+
+
+class OfficialPageCompletenessTests(unittest.TestCase):
+    def test_member_roles_and_nonempty_page_are_not_reported_complete(self):
+        class Pages(Transport):
+            def get(self,path,bearer):
+                if path.startswith("/v2/communities/sample/members?"):
+                    self.calls.append(path)
+                    return {"meta":{"status":200},"response":{"members":[
+                        {"name":"member","joined_ts":100,"is_admin":True,"is_moderator":False,
+                         "is_following_you":True,"followed":False,"is_mutual":False}
+                    ] if "page=1" in path else []}}
+                return super().get(path,bearer)
+        t=Pages()
+        a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture")
+        first=perform(a,"tumblr_api.community_members",{"target":"sample","member_filter":"admin"})["view"]
+        self.assertTrue(first["partial"])
+        self.assertEqual(first["rows"][0]["is_admin"],"はい")
+        self.assertEqual(first["rows"][0]["is_moderator"],"いいえ")
+        self.assertEqual(first["rows"][0]["date"],"100")
+        self.assertEqual(first["next_fields"],{"target":"sample","member_filter":"admin","page":"2"})
+        last=perform(a,"tumblr_api.community_members",first["next_fields"])["view"]
+        self.assertFalse(last["partial"])
+        self.assertIsNone(last["next_fields"])
+
+    def test_blog_following_and_likes_respect_documented_totals_on_short_page(self):
+        class Pages(Transport):
+            def get(self,path,bearer):
+                if "/following?" in path or "/likes?" in path:
+                    self.calls.append(path)
+                    payload={"total_blogs":5,"blogs":[{"name":"other"}]} if "/following?" in path else {"liked_count":5,"liked_posts":[{"id_string":"123"}]}
+                    return {"meta":{"status":200},"response":payload}
+                return super().get(path,bearer)
+        t=Pages();a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture")
+        for action in ("tumblr_api.blog_following","tumblr_api.blog_likes"):
+            fields={"target":"source","limit":"3","offset":"1"}
+            view=perform(a,action,fields)["view"]
+            self.assertTrue(view["partial"])
+            self.assertEqual(view["next_fields"],{**fields,"offset":"2"})
+    def test_draft_continuation_is_partial_until_cursor_exhausted(self):
+        t=Transport();a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture")
+        v=perform(a,"tumblr_api.drafts",{})["view"]
+        self.assertTrue(v["partial"])
+        self.assertEqual(v["next_fields"],{"before_id":"123"})
+
+
+class OfficialFeedCompositionTests(unittest.TestCase):
+    def test_feed_candidates_exact_scope_and_no_private_reuse(self):
+        class Feed(Transport):
+            def get(self,path,bearer):
+                if "/likes?" in path or "/dashboard?" in path:
+                    self.calls.append(path)
+                    items=[{"id_string":"123","blog_name":"source","state":"published","type":"video","summary":"new","reblog_key":"secret"},
+                           {"id_string":"124","blog_name":"source","state":"private","type":"video","summary":"private"},
+                           {"id_string":"125","type":"video","summary":"unknown"}]
+                    return {"meta":{"status":200},"response":{"liked_posts":items,"posts":items,"liked_count":3}}
+                return super().get(path,bearer)
+        t=Feed();a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture")
+        with app(adapters={"tumblr":a}) as (server,root,oauth):
+            from tests.assistant_acceptance_support import candidate
+            candidate(server.httpd.discovery_store,blog="source",post="124")
+            for action in ("tumblr_api.dashboard","tumblr_api.user_likes","tumblr_api.blog_likes"):
+                fields={"target":"source"} if action=="tumblr_api.blog_likes" else {}
+                view=perform(a,action,fields,server.httpd.discovery_store)["view"]
+                self.assertEqual(view["rows"][0]["candidate_id"],"source:123")
+                self.assertNotIn("candidate_id",view["rows"][1])
+                self.assertNotIn("candidate_id",view["rows"][2])
+                self.assertNotIn("secret",str(view))
+            self.assertEqual(server.httpd.discovery_store.candidate("source:124")["state"],"unavailable")
+            first=request(server,message="Tumblrダッシュボードの投稿を見る")
+            self.assertEqual(first["state"],"completed",first)
+            result=request(server,message="その中からリブログ候補を見せて",request_id=first["context_id"])
+            self.assertEqual([r["candidate_id"] for r in result["views"][-1]["rows"]],["source:123"])
+            self.assertFalse(result["executed"])
+
+    def test_blog_posts_short_page_keeps_explicit_total_continuation(self):
+        class Posts(Transport):
+            def get(self,path,bearer):
+                if "/posts?" in path:
+                    self.calls.append(path)
+                    return {"meta":{"status":200},"response":{"blog":{"name":"source"},"total_posts":5,"posts":[{"id_string":"123","state":"published"}]}}
+                return super().get(path,bearer)
+        a=TumblrReadAdapter("owner","unused",transport=Posts(),token_provider=lambda:"fixture")
+        view=perform(a,"tumblr_api.blog_posts",{"target":"source","limit":"3","offset":"1"})["view"]
+        self.assertTrue(view["partial"])
+        self.assertEqual(view["next_fields"],{"target":"source","limit":"3","offset":"2"})
