@@ -38,7 +38,7 @@ def validate_steps(steps):
 
 
 def compose(rows, steps):
-    """Return bounded candidates with original verified identities, never writes."""
+    """Return every selected verified identity; the UI paginates display, never scope."""
     validate_steps(steps)
     if not isinstance(rows, list):
         raise ValueError("result_snapshot_invalid")
@@ -74,6 +74,6 @@ def compose(rows, steps):
                 selected = [r for r in selected if r.get("candidate_id")]
     return {"kind": "records", "status": "connected", "action": "tumblr.discover",
             "title": "取得済み結果からの操作候補", "columns": ["title", "type", "date", "url"],
-            "rows": selected[:100], "total": len(selected), "truncated": len(selected) > 100,
+            "rows": selected, "total": len(selected), "truncated": False,
             "source_count": source_count, "candidate_selection": True,
             "candidate_actions": list(steps[-1]["actions"])}
