@@ -33,7 +33,7 @@ OPERATIONS = {
     "tumblr_api.blocks": Operation("Tumblrのブロック一覧を見る", "/v2/blog/{owner}/blocks", ("offset",), ("offset",), "blocked_tumblelogs"),
     "tumblr_api.submissions": Operation("Tumblr本体の投稿募集一覧を見る", "/v2/blog/{owner}/posts/submission", ("offset",), ("offset",), "posts"),
     "tumblr_api.communities": Operation("参加中のTumblrコミュニティ一覧を見る", "/v2/communities"),
-    "tumblr_api.community_info": Operation("Tumblrコミュニティの詳細を見る", "/v2/communities/{community}", ("target",)),
+    "tumblr_api.community_info": Operation("Tumblrコミュニティの詳細を見る", "/v2/communities/{community}", ("target","community_context"), ("community_context",)),
     "tumblr_api.blog_likes": Operation("指定ブログのいいね投稿を見る", "/v2/blog/{blog}/likes", ("target","offset"), ("offset",), "liked_posts"),
     "tumblr_api.blog_following": Operation("指定ブログのフォロー先を見る", "/v2/blog/{blog}/following", ("target","offset"), ("offset",), "blogs"),
     "tumblr_api.followed_by": Operation("指定ブログからのフォロー状態を見る", "/v2/blog/{owner}/followed_by", ("target",)),
@@ -42,7 +42,7 @@ OPERATIONS = {
     "tumblr_api.notifications": Operation("Tumblrの通知履歴を見る", "/v2/blog/{owner}/notifications", ("before",), ("before",), "notifications"),
     "tumblr_api.notes": Operation("指定投稿のノートを見る", "/v2/blog/{blog}/notes", ("target","before"), ("before",), "notes"),
     "tumblr_api.post": Operation("指定投稿の詳細情報を見る", "/v2/blog/{blog}/posts/{post}", ("target",)),
-    "tumblr_api.community_members": Operation("コミュニティのメンバー一覧を見る", "/v2/communities/{community}/members", ("target","page"), ("page",), "members"),
+    "tumblr_api.community_members": Operation("コミュニティのメンバー一覧を見る", "/v2/communities/{community}/members", ("target","page","member_filter"), ("page","member_filter"), "members"),
     "tumblr_api.community_invites": Operation("コミュニティの保留中の招待を見る", "/v2/communities/{community}/invitations", ("target","before"), ("before",), "invitations"),
     "tumblr_api.community_invite_status": Operation("自分へのコミュニティ招待を確認する", "/v2/communities/{community}/invitations/{owner}", ("target",)),
 }
@@ -120,10 +120,18 @@ def perform(adapter, action, payload):
         target=args["target"]
         if not isinstance(target,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}",target):
             raise ValueError("tumblr_api_community_invalid")
+        target=target.lower()
         path=path.replace("{community}",quote(target,safe=""))
     offset=_number(args.get("offset",0)) if "offset" in spec.fields else None
     before=_number(args.get("before_id",0),10**25-1) if "before_id" in spec.fields else None
     params={}
+    if action=="tumblr_api.community_info" and "community_context" in args:
+        if args["community_context"]!="edit":raise ValueError("tumblr_api_context_invalid")
+        params["context"]="edit"
+    if action=="tumblr_api.community_members" and "member_filter" in args:
+        if args["member_filter"] not in ("all","admin","moderator","following","mutual"):
+            raise ValueError("tumblr_api_member_filter_invalid")
+        params["filter"]=args["member_filter"]
     if action=="tumblr_api.community_timeline":
         kind=args.get("timeline_type","recent")
         if not isinstance(kind,str) or kind not in ("recent","polls","discover"):
@@ -222,6 +230,14 @@ def perform(adapter, action, payload):
         if target is not None and (len(values)!=1 or values[0]["name"]!=target):raise ValueError("tumblr_api_response_unverified")
         view=_view(spec.name,["name","title","value"],[{"name":_field(x["name"]),"title":_field(x.get("title")),
             "value":str(x["member_count"]) if type(x.get("member_count")) is int else "未確認"} for x in values])
+        if action=="tumblr_api.community_info" and args.get("community_context")=="edit":
+            item=values[0]
+            settings=item.get("settings")
+            if not isinstance(settings,dict):raise ValueError("tumblr_api_response_unverified")
+            rows=[_metric("名称",item["name"]),_metric("タイトル",item.get("title"))]
+            for label,key in (("説明","description"),("公開範囲","visibility"),("参加方式","join_type"),("ハンドル変更可否","handle_can_change"),("招待リンク有効","invite_links_enabled")):
+                rows.append(_metric(label,(settings if key=="invite_links_enabled" else item).get(key)))
+            view=_view(spec.name,["label","value"],rows)
     else:
         values=data.get(spec.response_key) if isinstance(data,dict) else None
         if not isinstance(values,list) or any(not isinstance(x,dict) for x in values):
@@ -270,6 +286,7 @@ def perform(adapter, action, payload):
                 if target is not None:next_fields["target"]=args["target"]
         if action=="tumblr_api.community_members" and values and page<10**6:
             next_fields={"target":target,"page":str(page+1)}
+            if "member_filter" in args:next_fields["member_filter"]=args["member_filter"]
         view=_view(spec.name,columns,result,api_page=True,
                    next_fields=next_fields,operation_id=action)
     return {"verified":True,"summary":spec.name+"：取得した表示項目 "+str(view["total"])+"件。公式APIの取得結果です。",

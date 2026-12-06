@@ -241,7 +241,7 @@ class HttpProvider:
         if failure:
             raise ProviderError(failure)
         try:
-            plan = json.loads(_provider_text(self.name, payload))
+            plan = _decode_model_object(_provider_text(self.name, payload), allow_fence=self.name=="openrouter")
             if not isinstance(plan, dict):
                 raise ProviderError("invalid_response", "non_object")
             return plan
@@ -261,8 +261,13 @@ class HttpProvider:
             }
         model = self.model or (GROQ_MODEL if self.name == "groq" else "openrouter/free")
         body = {"model": model, "messages": [{"role": "user", "content": prompt}]}
-        if self.name == "groq":
+        if self.name in ("groq","openrouter"):
             body["response_format"] = {"type": "json_object"}
+            body["stream"] = False
+        if self.name == "openrouter":
+            # Route only to a backend that accepts the requested JSON contract.
+            body["provider"] = {"require_parameters": True}
+        if self.name == "groq":
             # GPT-OSS uses include_reasoning, not the older reasoning_format.
             body["include_reasoning"] = False
             body["stream"] = False
@@ -328,6 +333,26 @@ def ai_runtime_status(env):
     return result
 
 
+def _decode_model_object(raw, *, allow_fence=False):
+    """Parse exactly one complete JSON object; never salvage partial output."""
+    if not isinstance(raw,str):
+        raise ProviderError("invalid_response","non_text_content")
+    if not raw.strip():
+        raise ProviderError("invalid_response","empty_visible_text")
+    if allow_fence:
+        fenced=re.fullmatch(r"\s*```(?:json)?[ \t]*\r?\n(.*?)\r?\n```\s*",raw,re.DOTALL|re.IGNORECASE)
+        if fenced:raw=fenced.group(1)
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ProviderError("invalid_response","duplicate_json_key")
+            result[key]=value
+        return result
+    def reject_constant(value):
+        raise ProviderError("invalid_response","invalid_json_constant")
+    return json.loads(raw,object_pairs_hook=unique,parse_constant=reject_constant)
+
+
 def _http_failure(status, payload):
     error = payload.get("error") if isinstance(payload, dict) else None
     if isinstance(error, dict) and error.get("type") == "permissions_error":
@@ -369,9 +394,16 @@ def _provider_text(name, payload):
             raise ProviderError("invalid_response", "empty_visible_text")
         return "".join(visible)
     choice = payload["choices"][0]
-    if choice.get("finish_reason", "stop") != "stop":
-        raise ProviderError("invalid_response")
-    return choice["message"]["content"]
+    reason=choice.get("finish_reason","stop")
+    if reason!="stop":
+        detail={"length":"output_truncated","content_filter":"provider_safety","tool_calls":"unexpected_tool_call","error":"provider_incomplete"}.get(reason if isinstance(reason,str) else "","provider_incomplete")
+        raise ProviderError("invalid_response",detail)
+    message=choice["message"]
+    if message.get("refusal"):
+        raise ProviderError("invalid_response","provider_safety")
+    if message.get("tool_calls") or message.get("function_call"):
+        raise ProviderError("invalid_response","unexpected_tool_call")
+    return message["content"]
 
 
 class UrllibTransport:
@@ -392,11 +424,11 @@ class UrllibTransport:
             with urlopen(request, timeout=timeout) as response:
                 raw = response.read(self.MAX_RESPONSE_BYTES + 1)
                 if len(raw) > self.MAX_RESPONSE_BYTES:
-                    raise ProviderError("invalid_response")
+                    raise ProviderError("invalid_response","response_too_large")
                 try:
                     return response.status, json.loads(raw.decode("utf-8"))
                 except (UnicodeError, ValueError):
-                    raise ProviderError("invalid_response") from None
+                    raise ProviderError("invalid_response","invalid_http_json") from None
         except HTTPError as error:
             try:
                 raw = error.read(self.MAX_RESPONSE_BYTES + 1)
@@ -856,7 +888,7 @@ class Assistant:
         try:
             plan, provider_name = self._ask(cleaned,goals,consultation=consultation)
         except ProviderError as exc:
-            response = self._pack(exc.code, self._failure_text(exc.code) + omitted, False, recovery=True)
+            response = self._pack(exc.code, self._failure_text(exc.code) + omitted, False, recovery=True,provider=exc.provider if hasattr(exc,"provider") else "none")
             if exc.detail:
                 response["diagnostic"] = exc.detail
             return response
@@ -916,6 +948,7 @@ class Assistant:
                 return self._pack("invalid_response","AIの複合操作の形式が不正です。実行していません。",
                                   False,recovery=True,provider=provider_name)
             commands=[]
+            explicit=extract(cleaned)
             for item in operations:
                 if (not isinstance(item,dict) or set(item)!={"action","fields"}
                         or not isinstance(item["action"],str) or item["action"] not in OPERATION_FIELDS
@@ -928,6 +961,8 @@ class Assistant:
                        or len(str(value))>2000 for key,value in fields.items()):
                     return self._pack("invalid_response","AIの複合操作の入力が不正です。実行していません。",
                                       False,recovery=True,provider=provider_name)
+                if any(k in explicit and str(v)!=explicit[k] for k,v in fields.items() if k!="rights"):
+                    return self._pack("invalid_response","明示された入力とAI計画が一致しません。実行していません。",False,recovery=True,provider=provider_name)
                 fields=dict(fields)
                 # Never reuse one rights assertion across independent saves.
                 if ident in ("media.02","media.03","media.05"):
@@ -1033,7 +1068,7 @@ class Assistant:
             return self._complete_once(providers, prompt, response_schema=schema)
         prompt = (
             "Tumblr運用のAIアシスタントとして日本語で要望を理解し誘導する。"
-            "JSONオブジェクトのみ返す。説明・Markdown・思考過程をJSONの外に出さない。キーはaction,target,reply,question,fields。 "
+            "JSONオブジェクトのみ返す。説明・Markdown・思考過程をJSONの外に出さない。action,target,reply,questionは文字列（不要なら空文字）、fieldsはオブジェクト。nullは禁止。 "
             "操作しない相談・企画・説明はactionを空にしてreplyで案内する。"
             "不足情報はquestionで一つずつ確認する。接続・公開済みと推測で主張しない。"
             "実操作の提案は登録済アクションのみ。許可された操作: "
@@ -1044,8 +1079,8 @@ class Assistant:
             + "。入力値は利用者が明示したもののみ。未知のID・日時・権利承諾は作らず省略して質問。"
             "questionが必要な場合は実行を指示しない。権利承諾は利用者本人だけが入力する。"
             + ("" if compose else "。複数の独立した依頼を一緒に実行する場合はactionを空にし、operationsに実行順で最大8件の"
-               "オブジェクト（各actionは79操作のID、fieldsは対応する入力）を入れる。単一操作と混在させない。"
-               "単一操作の場合はoperationsキーを出さない。前の操作で初めて判明するIDは推測しない。"
+               "オブジェクト（各actionは上に列挙した登録済み操作ID、fieldsは対応する入力）を入れる。単一操作と混在させない。"
+               "単一操作の場合はoperationsキーを出さない。依存計画ではaction,target,questionは空文字、fieldsは空オブジェクト、operationsは省略。前の操作で初めて判明するIDは推測しない。"
                "依存する計画はoperationsの代わりにdependent_operationsを返す。各段はid,action,fields,depends_onだけ。"
                "idは一意、depends_onは先行段IDの配列。先行段の実行結果のdraft_id、campaign_id、schedule_idを使う場合は"
                "同じ名前の入力に {\\\"from\\\":\\\"先行段ID\\\",\\\"key\\\":\\\"draft_id\\\"} のような参照を設定する。"
@@ -1079,13 +1114,18 @@ class Assistant:
                     and self._provider_outage_until.get(primary.name, 0) > now):
                 # This is a new owner request, not a replay of the failed one.
                 # The same persistent quota/cooldown is enforced by complete().
-                return fallback.complete(prompt), fallback.name
+                try:
+                    return fallback.complete(prompt), fallback.name
+                except ProviderError as exc:
+                    exc.provider=fallback.name
+                    raise
             self._provider_outage_until.pop(primary.name, None)
             try:
                 if response_schema is not None and isinstance(primary, HttpProvider) and primary.name == "gemini":
                     return primary.complete(prompt, response_schema=response_schema), primary.name
                 return primary.complete(prompt), primary.name
             except ProviderError as exc:
+                exc.provider=primary.name
                 if (fallback is not None and primary.name in ("groq", "gemini")
                         and exc.code in ("network_unavailable", "provider_unavailable")):
                     self._provider_outage_until[primary.name] = time.monotonic() + 300

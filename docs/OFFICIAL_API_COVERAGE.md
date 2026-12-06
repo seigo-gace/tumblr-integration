@@ -48,10 +48,10 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T42 | DELETE | `/v2/user/filtered_content` | W filter_content_remove | [L2983](https://github.com/tumblr/docs/blob/master/api.md#L2983) |
 | T43 | GET | `/v2/tagged` | E discovery.05 | [L3059](https://github.com/tumblr/docs/blob/master/api.md#L3059) |
 | T44 | GET | `/v2/communities` | R communities | [L3085](https://github.com/tumblr/docs/blob/master/api.md#L3085) |
-| T45 | GET | `/v2/communities/{community-handle}` | R community_info | [L3110](https://github.com/tumblr/docs/blob/master/api.md#L3110) |
+| T45 | GET | `/v2/communities/{community-handle}` | R community_info (optional edit context; sanitized settings) | [L3110](https://github.com/tumblr/docs/blob/master/api.md#L3110) |
 | T46 | PUT | `/v2/communities/{community-handle}` | W community_settings (typed single setting; handle rename acknowledgement only) | [L3272](https://github.com/tumblr/docs/blob/master/api.md#L3272) |
 | T47 | GET | `/v2/communities/{community-handle}/timeline` | R community_timeline (beta envelope fixture; live schema and pagination unverified) | [L3316](https://github.com/tumblr/docs/blob/master/api.md#L3316) |
-| T48 | GET | `/v2/communities/{community-handle}/members` | R community_members | [L3350](https://github.com/tumblr/docs/blob/master/api.md#L3350) |
+| T48 | GET | `/v2/communities/{community-handle}/members` | R community_members (official member filters retained through pagination) | [L3350](https://github.com/tumblr/docs/blob/master/api.md#L3350) |
 | T49 | PUT | `/v2/communities/{community-handle}/members` | W community_join (free/pending invitation; invite-hash secure input pending) | [L3398](https://github.com/tumblr/docs/blob/master/api.md#L3398) |
 | T50 | DELETE | `/v2/communities/{community-handle}/members/{blog-identifier}` | W community_leave / community_member_remove (other-member removal acknowledgement only) | [L3437](https://github.com/tumblr/docs/blob/master/api.md#L3437) |
 | T51 | PUT | `/v2/communities/{community-handle}/members/{blog-identifier}` | W community_member_role (positive bounded readback) | [L3478](https://github.com/tumblr/docs/blob/master/api.md#L3478) |
