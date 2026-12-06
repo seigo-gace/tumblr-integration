@@ -23,6 +23,8 @@ class Transport:
             result={"user":{"follows":{"limit":200,"remaining":7,"reset_at":1800000000}}}
         elif path=="/v2/blog/source.tumblr.com/info":
             result={"blog":{"name":"source","title":"fixture","posts":3,"followed":False}}
+        elif path.startswith("/v2/blog/source.tumblr.com/posts?"):
+            result={"blog":{"name":"source"},"total_posts":1,"posts":[{"blog_name":"source","id_string":"123","title":"fixture","type":"text","state":"published","tags":["art"],"reblog_key":"secret"}]}
         elif path=="/v2/user/filtered_tags":
             result={"filtered_tags":["foo","bar"]}
         elif path=="/v2/user/filtered_content":
@@ -79,7 +81,7 @@ class OfficialOperationTests(unittest.TestCase):
                     self.assertTrue(response["view"]["rows"])
                     self.assertNotIn("private@example.com",str(response))
                     self.assertNotIn("reblog_key",str(response))
-            self.assertEqual(len(OPERATIONS),24)
+            self.assertEqual(len(OPERATIONS),25)
             self.assertEqual(len(transport.calls),2*(len(OPERATIONS)-1)-1)
             self.assertEqual(transport.reservations,[1])
 
@@ -214,3 +216,49 @@ class CommunityReadParameterTests(unittest.TestCase):
         t.get=lambda path,bearer: original(path,bearer) if path=="/v2/user/info" else {"meta":{"status":200},"response":{"name":"sample","uuid":"t:wrong"}}
         with self.assertRaisesRegex(ValueError,"response_unverified"):
             perform(a,"tumblr_api.community_info",{"target":uuid})
+
+
+class BlogPostQueryTests(unittest.TestCase):
+    def test_filtered_query_and_exact_continuation(self):
+        from urllib.parse import urlsplit,parse_qs
+        t=Transport();original=t.get
+        def get(path,bearer):
+            if path=="/v2/user/info":return original(path,bearer)
+            t.calls.append(path)
+            return {"meta":{"status":200},"response":{"blog":{"name":"source"},"total_posts":2,"posts":[{"id_string":"123","blog_name":"source","state":"published","type":"photo","summary":"fixture","reblog_key":"never-expose"}]}}
+        t.get=get
+        a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        fields={"target":"source","post_type":"photo","post_tags":'["art","night"]',"limit":"1","after":"100","sort":"asc","post_format":"npf","notes_info":"true"}
+        r=perform(a,"tumblr_api.blog_posts",fields)
+        q=parse_qs(urlsplit(t.calls[-1]).query)
+        self.assertEqual(q,{"type":["photo"],"tag[0]":["art"],"tag[1]":["night"],"limit":["1"],"after":["100"],"sort":["asc"],"npf":["true"],"notes_info":["true"],"offset":["0"]})
+        self.assertEqual(r["view"]["next_fields"],{**fields,"offset":"1"})
+        self.assertNotIn("never-expose",str(r))
+        before=list(t.calls)
+        for invalid in ({"before":"10","offset":"0"},{"post_id":"1","post_type":"photo"},{"limit":"21"},{"post_tags":'["a","b","c","d","e"]'},{"sort":"bad"},{"post_format":"raw"}):
+            with self.assertRaises(ValueError):perform(a,"tumblr_api.blog_posts",{"target":"source",**invalid})
+        self.assertEqual(t.calls,before)
+
+    def test_public_candidates_only_and_next_conversation_uses_current_page(self):
+        from urllib.parse import urlsplit
+        t=Transport();original=t.get
+        def get(path,bearer):
+            if path=="/v2/user/info":return original(path,bearer)
+            t.calls.append(path)
+            if urlsplit(path).path!="/v2/blog/source.tumblr.com/posts":raise AssertionError(path)
+            return {"meta":{"status":200},"response":{"blog":{"name":"source"},"total_posts":2,"posts":[
+                {"id_string":"123","blog_name":"source","state":"published","type":"text","summary":"公開原稿"},
+                {"id_string":"124","blog_name":"source","state":"private","type":"text","summary":"非公開原稿","reblog_key":"secret"}]}}
+        t.get=get
+        a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        with app(adapters={"tumblr":a}) as (server,root,oauth):
+            r=request(server,message="指定ブログの投稿を条件指定して取得する\n対象: source")
+            self.assertEqual(r["state"],"completed",r)
+            self.assertEqual(r["view"]["rows"][0]["candidate_id"],"source:123")
+            self.assertNotIn("candidate_id",r["view"]["rows"][1])
+            self.assertEqual(server.httpd.discovery_store.candidate("source:123")["state"],"visible")
+            with self.assertRaises(ValueError):server.httpd.discovery_store.candidate("source:124")
+            follow=request(server,message="その中からリブログ候補を見せて",request_id=r["context_id"])
+            views=follow.get("views",[])
+            self.assertEqual([x["candidate_id"] for x in views[-1]["rows"]],["source:123"])
+            self.assertNotIn("secret",str(r))

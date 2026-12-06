@@ -26,6 +26,7 @@ OPERATIONS = {
     "tumblr_api.user_info": Operation("Tumblrのアカウント情報を見る", "/v2/user/info"),
     "tumblr_api.limits": Operation("TumblrのAPI利用上限を見る", "/v2/user/limits"),
     "tumblr_api.blog_info": Operation("ブログの詳細情報を見る", "/v2/blog/{blog}/info", ("target",)),
+    "tumblr_api.blog_posts": Operation("指定ブログの投稿を条件指定して取得する", "/v2/blog/{blog}/posts", ("target","post_type","post_id","post_tags","limit","offset","before","after","sort","post_format","post_filter","reblog_info","notes_info"), ("post_type","post_id","post_tags","limit","offset","before","after","sort","post_format","post_filter","reblog_info","notes_info"), "posts"),
     "tumblr_api.filtered_tags": Operation("Tumblrのフィルター済みタグ一覧を見る", "/v2/user/filtered_tags", response_key="filtered_tags"),
     "tumblr_api.filtered_content": Operation("Tumblrのフィルター済み内容一覧を見る", "/v2/user/filtered_content", response_key="filtered_content"),
     "tumblr_api.queue": Operation("Tumblr本体の予約投稿一覧を見る", "/v2/blog/{owner}/posts/queue", ("offset",), ("offset",), "posts"),
@@ -101,7 +102,7 @@ def _owner_identity(adapter, bearer):
     return user
 
 
-def perform(adapter, action, payload):
+def perform(adapter, action, payload, discovery_store=None):
     spec=OPERATIONS.get(action)
     if spec is None or not isinstance(payload,dict) or set(payload)-set(spec.fields) or any(
             k not in payload for k in spec.fields if k not in spec.optional):
@@ -122,7 +123,7 @@ def perform(adapter, action, payload):
             raise ValueError("tumblr_api_post_target_invalid")
         target,post_id=value.split(":")
         path=path.replace("{blog}",quote(target+".tumblr.com",safe="")).replace("{post}",post_id)
-    elif action in ("tumblr_api.blog_info","tumblr_api.blog_likes","tumblr_api.blog_following","tumblr_api.followed_by"):
+    elif action in ("tumblr_api.blog_info","tumblr_api.blog_likes","tumblr_api.blog_following","tumblr_api.followed_by","tumblr_api.blog_posts"):
         target=normalize_blog(args["target"])
         path=path.replace("{blog}",quote(target+".tumblr.com",safe=""))
     if action.startswith("tumblr_api.community_"):
@@ -154,10 +155,13 @@ def perform(adapter, action, payload):
     if action=="tumblr_api.followed_by":params["query"]=target
     if action=="tumblr_api.notes":params.update(id=post_id,mode="all")
     if action=="tumblr_api.post":params["post_format"]="npf"
-    if offset is not None:
+    if offset is not None and action!="tumblr_api.blog_posts":
         params["offset"]=offset
         if action in ("tumblr_api.queue","tumblr_api.blocks","tumblr_api.blog_likes","tumblr_api.blog_following","tumblr_api.dashboard","tumblr_api.user_likes"):params["limit"]=20
     if before is not None:params["before_id"]=before
+    if action=="tumblr_api.blog_posts":
+        from tumblrkit.official_posts import query
+        params=query(args)
     if params:path+="?"+urlencode(params)
     if isinstance(adapter.transport,OfficialTransport):
         adapter.transport.budget.reserve(1 if action=="tumblr_api.user_info" else 2)
@@ -186,6 +190,9 @@ def perform(adapter, action, payload):
         if not isinstance(blog,dict) or blog.get("name")!=target:raise ValueError("tumblr_api_response_unverified")
         view=_view(spec.name,["label","value"],[_metric("ブログ",target),_metric("タイトル",blog.get("title")),
             _metric("投稿数",blog.get("posts")),_metric("フォロー済み",blog.get("followed"))])
+    elif action=="tumblr_api.blog_posts":
+        from tumblrkit.official_posts import result
+        view=result(data,target,args,params,discovery_store)
     elif action=="tumblr_api.followed_by":
         followed=data.get("followed_by") if isinstance(data,dict) else None
         if type(followed) is not bool:raise ValueError("tumblr_api_response_unverified")
@@ -244,7 +251,7 @@ def perform(adapter, action, payload):
             item=values[0]
             settings=item.get("settings")
             if not isinstance(settings,dict):raise ValueError("tumblr_api_response_unverified")
-            rows=[_metric("名称",item["name"]),_metric("タイトル",item.get("title"))]
+            rows=[_metric("名称",item["name"]),_metric("タイトル",item.get("title")),_metric("UUID",item.get("uuid"))]
             for label,key in (("説明","description"),("公開範囲","visibility"),("参加方式","join_type"),("ハンドル変更可否","handle_can_change"),("招待リンク有効","invite_links_enabled")):
                 rows.append(_metric(label,(settings if key=="invite_links_enabled" else item).get(key)))
             view=_view(spec.name,["label","value"],rows)
