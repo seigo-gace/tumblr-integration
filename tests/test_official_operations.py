@@ -1,0 +1,129 @@
+import unittest
+
+from tumblrkit.official_operations import OPERATIONS, perform
+from tumblrkit.tumblr_read import TumblrReadAdapter
+from tumblrkit.assistant import Assistant, ScriptedProvider
+from tumblrkit.bridge import Bridge
+from tests.assistant_acceptance_support import app, request
+
+
+class Transport:
+    def __init__(self,owner="owner"):
+        self.owner=owner
+        self.calls=[]
+    def get(self,path,bearer):
+        self.calls.append(path)
+        if path=="/v2/user/info":
+            result={"user":{"blogs":[{"name":self.owner}],"following":12,"likes":9,"default_post_format":"html"}}
+        elif path=="/v2/user/limits":
+            result={"user":{"follows":{"limit":200,"remaining":7,"reset_at":1800000000}}}
+        elif path=="/v2/blog/source.tumblr.com/info":
+            result={"blog":{"name":"source","title":"fixture","posts":3,"followed":False}}
+        elif path=="/v2/user/filtered_tags":
+            result={"filtered_tags":["foo","bar"]}
+        elif path=="/v2/user/filtered_content":
+            result={"filtered_content":["foo"]}
+        elif path.startswith("/v2/blog/owner.tumblr.com/posts/"):
+            result={"posts":[{"id_string":"123","title":"fixture","type":"text","anonymous_email":"private@example.com","reblog_key":"secret"}]}
+        elif path.startswith("/v2/blog/owner.tumblr.com/blocks?"):
+            result={"blocked_tumblelogs":[{"name":"source","title":"fixture"}]}
+        elif path=="/v2/communities":
+            result=[{"name":"sample","title":"test","member_count":4}]
+        elif path=="/v2/communities/sample":
+            result={"name":"sample","title":"test","member_count":4}
+        else:raise AssertionError(path)
+        return {"meta":{"status":200},"response":result}
+
+
+class OfficialOperationTests(unittest.TestCase):
+    def test_all_eleven_extended_actions_authenticated_http_and_existing_owners(self):
+        transport=Transport()
+        reader=TumblrReadAdapter("owner","unused",transport=transport,token_provider=lambda:"fixture-token")
+        with app(adapters={"tumblr":reader}) as (server,root,oauth):
+            for ident,op in OPERATIONS.items():
+                fields={"target":"sample" if ident=="tumblr_api.community_info" else "source"} if "target" in op.fields else {}
+                msg=op.name+("\n対象: "+fields["target"] if fields else "")
+                with self.subTest(ident=ident):
+                    response=request(server,message=msg)
+                    self.assertEqual(response["state"],"completed",response)
+                    self.assertEqual(response["action"],ident)
+                    self.assertTrue(response["view"]["rows"])
+                    self.assertNotIn("private@example.com",str(response))
+                    self.assertNotIn("reblog_key",str(response))
+            self.assertEqual(len(transport.calls),21)
+
+    def test_owner_mismatch_and_unknown_fields_stop_before_requested_read(self):
+        t=Transport("different")
+        adapter=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        with self.assertRaisesRegex(ValueError,"oauth_owner_not_verified"):
+            perform(adapter,"tumblr_api.limits",{})
+        self.assertEqual(t.calls,["/v2/user/info"])
+        with self.assertRaises(ValueError):
+            perform(adapter,"tumblr_api.blog_info",{"target":"../other"})
+        with self.assertRaises(ValueError):
+            perform(adapter,"tumblr_api.queue",{"offset":True})
+        with self.assertRaises(ValueError):
+            perform(adapter,"tumblr_api.limits",{"url":"https://example.com"})
+        self.assertEqual(t.calls,["/v2/user/info"])
+
+    def test_api_pagination_explicit_not_inferred(self):
+        t=Transport()
+        adapter=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        result=perform(adapter,"tumblr_api.drafts",{})
+        self.assertEqual(result["view"]["next_fields"],{"before_id":"123"})
+        perform(adapter,"tumblr_api.drafts",{"before_id":"123"})
+        self.assertTrue(t.calls[-1].endswith("before_id=123"))
+
+    def test_model_can_use_extended_action_through_same_operation_parser(self):
+        t=Transport()
+        reader=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        model=ScriptedProvider("openrouter",{"action":"tumblr_api.limits","fields":{}},paid=False)
+        with app(adapters={"tumblr":reader},providers=[model]) as (server,root,oauth):
+            result=request(server,message="今日はあと何回利用可能かな")
+            self.assertEqual(result["state"],"completed",result)
+            self.assertEqual(result["action"],"tumblr_api.limits")
+            self.assertIn("tumblr_api.limits()",model.prompts[-1])
+            self.assertEqual(t.calls,["/v2/user/info","/v2/user/limits"])
+
+
+class ContinuationTests(unittest.TestCase):
+    def test_model_question_and_reply_context(self):
+        model=ScriptedProvider("openrouter",{"action":"","question":"どの期間ですか？"},paid=False)
+        assistant=Assistant(providers=[model],catalog_perform=lambda a,p:{"verified":True,"summary":"集計済み"})
+        first=assistant.turn("活動状況を調べたい",session_id="owner")
+        self.assertEqual(first["state"],"guidance")
+        self.assertIn("context_id",first)
+        model.payload={"action":"","reply":"期間の回答を受け取りました"}
+        second=assistant.turn("先週",session_id="owner",request_id=first["context_id"])
+        self.assertEqual(second["state"],"guidance",second)
+        self.assertIn("活動状況を調べたい",model.prompts[-1])
+        self.assertIn("どの期間ですか？",model.prompts[-1])
+        self.assertIn("先週",model.prompts[-1])
+        self.assertFalse(second["executed"])
+
+    def test_failed_independent_step_does_not_discard_remaining(self):
+        seen=[]
+        def owner(action,payload):
+            seen.append(action)
+            if action=="library.01":raise ValueError("fixture_failure")
+            return {"verified":True,"summary":"完了"}
+        model=ScriptedProvider("openrouter",{"operations":[{"action":"library.01","fields":{}},
+            {"action":"media.07","fields":{}}]},paid=False)
+        assistant=Assistant(providers=[model],catalog_perform=owner)
+        first=assistant.turn("二つの管理項目を順番に処理して",session_id="owner")
+        self.assertEqual(first["state"],"input_required",first)
+        self.assertEqual(first["operation_state"],"failed")
+        self.assertEqual(first["remaining_operations"],1)
+        self.assertEqual(seen,["library.01"])
+        second=assistant.turn("続ける",request_id=first["request_id"],session_id="owner")
+        self.assertEqual(second["state"],"completed",second)
+        self.assertEqual(seen,["library.01","media.07"])
+
+    def test_every_shortcut_requests_a_choice_without_executing(self):
+        for goal in ("巡回","投稿","キャンペーン","集計","メディア"):
+            assistant=Assistant(providers=[])
+            with self.subTest(goal=goal):
+                out=assistant.turn(goal,goals=[goal],session_id="owner")
+                self.assertEqual(out["state"],"input_required",out)
+                self.assertGreaterEqual(len(out["choices"]),3)
+                self.assertFalse(out["executed"])
