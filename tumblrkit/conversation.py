@@ -71,7 +71,7 @@ BRIDGE_TARGET_FIELD = {
 LOCAL_CONFIRM = frozenset(
     action.action_id for action in CATALOG
     if action.confirmation and action.action_id not in BRIDGE_ROUTES
-) | frozenset({"engagement.07"})
+) | frozenset({"engagement.07"}) | frozenset(key for key,op in OFFICIAL_OPERATIONS.items() if op.confirmation)
 QUESTIONS = {
     "text": "本文を書いてください。",
     "expected_text": "現在の本文を書いてください。",
@@ -358,6 +358,13 @@ def step(dialog):
         label = "締切" if field == "deadline" else "予約日時"
         details.append(label + ": " + datetime.fromtimestamp(stamp, _JST).strftime("%Y-%m-%d %H:%M:%S JST"))
     if action in LOCAL_CONFIRM:
+        if action in OFFICIAL_OPERATIONS and OFFICIAL_OPERATIONS[action].confirmation:
+            from tumblrkit.filter_mutations import validate_target
+            try:
+                details.append("対象: "+validate_target(fields.get("target")))
+            except ValueError:
+                dialog["fields"].pop("target",None)
+                return {"kind":"ask","action":action,"text":"フィルター対象の文字列を確認してください。実行していません。"}
         note = ("\n" + "\n".join(details)) if details else ""
         return {"kind": "confirm", "action": action, "fields": fields,
                 "text": "「" + name + "」を実行します。" + note + "\n確認を押すまで実行しません。"}
