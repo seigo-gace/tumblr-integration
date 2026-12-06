@@ -88,7 +88,7 @@ class PlanCheckpoint:
                     dialog.pop("active_step_id",None)
                     dialog["current"]=None
                     dialog["fields"]={}
-                elif step["state"] in ("READY","NEEDS_USER_ACTION"):
+                elif step["state"] in ("READY","NEEDS_USER_ACTION","RATE_WAIT"):
                     step["state"]="READY"
             else:
                 dialog["current"]=None
