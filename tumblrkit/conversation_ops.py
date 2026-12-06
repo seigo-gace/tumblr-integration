@@ -880,7 +880,7 @@ def _registered_tags(services, payload):
 
 def perform(action, payload, services):
     if action in CONTROLS:
-        return perform_control(services.get("tumblr"),action,payload)
+        return perform_control(services.get("tumblr"),action,payload,services.get("drafts"))
     if action in OFFICIAL_OPERATIONS:
         return perform_official(services.get("tumblr"),action,payload)
     if action=="publisher.schedule_preview":
