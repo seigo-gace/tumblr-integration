@@ -908,7 +908,7 @@ class _Handler(BaseHTTPRequestHandler):
         from tumblrkit.campaign_participant import handle_post
         if handle_post(self,parts,_same_origin):
             return
-        if parts.query:
+        if parts.query and parts.path!="/attachments/media":
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
         if parts.path == "/analytics/followers":
