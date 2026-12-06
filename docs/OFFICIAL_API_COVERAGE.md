@@ -49,17 +49,17 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T43 | GET | `/v2/tagged` | E discovery.05 | [L3059](https://github.com/tumblr/docs/blob/master/api.md#L3059) |
 | T44 | GET | `/v2/communities` | R communities | [L3085](https://github.com/tumblr/docs/blob/master/api.md#L3085) |
 | T45 | GET | `/v2/communities/{community-handle}` | R community_info | [L3110](https://github.com/tumblr/docs/blob/master/api.md#L3110) |
-| T46 | PUT | `/v2/communities/{community-handle}` | M community settings | [L3272](https://github.com/tumblr/docs/blob/master/api.md#L3272) |
+| T46 | PUT | `/v2/communities/{community-handle}` | W community_settings (typed single setting; handle rename acknowledgement only) | [L3272](https://github.com/tumblr/docs/blob/master/api.md#L3272) |
 | T47 | GET | `/v2/communities/{community-handle}/timeline` | R community_timeline (beta envelope fixture; live schema and pagination unverified) | [L3316](https://github.com/tumblr/docs/blob/master/api.md#L3316) |
 | T48 | GET | `/v2/communities/{community-handle}/members` | R community_members | [L3350](https://github.com/tumblr/docs/blob/master/api.md#L3350) |
-| T49 | PUT | `/v2/communities/{community-handle}/members` | M join | [L3398](https://github.com/tumblr/docs/blob/master/api.md#L3398) |
-| T50 | DELETE | `/v2/communities/{community-handle}/members/{blog-identifier}` | M leave/remove | [L3437](https://github.com/tumblr/docs/blob/master/api.md#L3437) |
-| T51 | PUT | `/v2/communities/{community-handle}/members/{blog-identifier}` | M member role change | [L3478](https://github.com/tumblr/docs/blob/master/api.md#L3478) |
-| T52 | PUT | `/v2/communities/{community-handle}/invitations` | M invite | [L3508](https://github.com/tumblr/docs/blob/master/api.md#L3508) |
+| T49 | PUT | `/v2/communities/{community-handle}/members` | W community_join (free/pending invitation; invite-hash secure input pending) | [L3398](https://github.com/tumblr/docs/blob/master/api.md#L3398) |
+| T50 | DELETE | `/v2/communities/{community-handle}/members/{blog-identifier}` | W community_leave / community_member_remove (other-member removal acknowledgement only) | [L3437](https://github.com/tumblr/docs/blob/master/api.md#L3437) |
+| T51 | PUT | `/v2/communities/{community-handle}/members/{blog-identifier}` | W community_member_role (positive bounded readback) | [L3478](https://github.com/tumblr/docs/blob/master/api.md#L3478) |
+| T52 | PUT | `/v2/communities/{community-handle}/invitations` | W community_invite (positive bounded readback) | [L3508](https://github.com/tumblr/docs/blob/master/api.md#L3508) |
 | T53 | GET | `/v2/communities/{community-handle}/invitations` | R community_invites | [L3548](https://github.com/tumblr/docs/blob/master/api.md#L3548) |
 | T54 | GET | `/v2/communities/{community-handle}/invitations/{blog-identiifer}` | R community_invite_status; owner only | [L3582](https://github.com/tumblr/docs/blob/master/api.md#L3582) |
-| T55 | DELETE | `/v2/communities/{community-handle}/invitations/{blog-identiifer}` | M cancel/decline invite | [L3607](https://github.com/tumblr/docs/blob/master/api.md#L3607) |
-| T56 | POST | `/v2/communities/{community-handle}/invite_hash` | M regenerate invite link | [L3634](https://github.com/tumblr/docs/blob/master/api.md#L3634) |
+| T55 | DELETE | `/v2/communities/{community-handle}/invitations/{blog-identiifer}` | W community_invite_cancel / community_invite_decline (acknowledgement only) | [L3607](https://github.com/tumblr/docs/blob/master/api.md#L3607) |
+| T56 | POST | `/v2/communities/{community-handle}/invite_hash` | W community_invite_regenerate (acknowledgement and returned owner-only link) | [L3634](https://github.com/tumblr/docs/blob/master/api.md#L3634) |
 | T57 | PUT | `/v2/communities/{community-handle}/posts/{post-id}/reactions` | W community_reaction_add (named handle; acknowledgement only) | [L3659](https://github.com/tumblr/docs/blob/master/api.md#L3659) |
 | T58 | DELETE | `/v2/communities/{community-handle}/posts/{post-id}/reactions/{reaction-id}` | W community_reaction_remove (named handle; acknowledgement only) | [L3697](https://github.com/tumblr/docs/blob/master/api.md#L3697) |
 | T59 | PUT | `/v2/communities/{community-handle}/mute` | W community_mute (named handle; acknowledgement only) | [L3719](https://github.com/tumblr/docs/blob/master/api.md#L3719) |
@@ -73,3 +73,5 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 - Fixture results do not establish real OAuth scopes or API availability. Verify live reads within existing quota; do not mutate live data as a test without explicit owner intent.
 
 Community interaction controls use the existing shared management receipt table and fixed-path write authority. Beta API acknowledgement is not independent effect verification. Community UUID aliases are not yet accepted by these controls; live scopes and beta availability remain unverified.
+
+Community administration uses typed allowlisted settings and owner confirmation, with no live write during tests. Named-handle forms are implemented; UUID aliases and secure invite-hash input remain explicit parameter gaps. No provider acknowledgement alone satisfies a dependency. Member removal, role changes, link invalidation and privacy changes require the existing explicit confirmation.

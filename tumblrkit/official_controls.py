@@ -14,8 +14,8 @@ from urllib.parse import quote,urlencode
 from urllib.request import Request,build_opener,HTTPRedirectHandler
 from tumblrkit.tumblr_read import API,MAX_REPLY,OfficialTransport
 from tumblrkit.official_operations import _owner_identity,_response
-from tumblrkit import blog_management,community_management
-MANAGEMENT_ACTIONS={**blog_management.ACTIONS,**community_management.ACTIONS}
+from tumblrkit import blog_management,community_management,community_admin
+MANAGEMENT_ACTIONS={**blog_management.ACTIONS,**community_management.ACTIONS,**community_admin.ACTIONS}
 
 FILTER_CONTROLS={
     "tumblr_api.filter_tag_add":("Tumblrのタグフィルターを追加する","filtered_tags",True),
@@ -31,6 +31,7 @@ def required_fields(action):
 def confirmation(action,fields):
     if action in blog_management.ACTIONS:return blog_management.prepare(action,fields)
     if action in community_management.ACTIONS:return community_management.prepare(action,fields)
+    if action in community_admin.ACTIONS:return community_admin.prepare(action,fields)
     target=target_value(fields)
     return {"target":target},CONTROLS[action][0]+"： "+target+"。この対象の設定を変更します。"
 
@@ -73,8 +74,11 @@ class FilterWriter:
         if not path.startswith("/v2/") or "//" in path or method not in ("POST","PUT","DELETE"):
             raise ValueError("management_wire_invalid")
         if isinstance(data,dict):
-            if method=="DELETE":
-                if data:path+="?"+urlencode(data)
+            # The community member-removal contract explicitly uses a DELETE JSON body.
+            # Other DELETE contracts retain their existing query-parameter encoding.
+            member_delete=method=="DELETE" and re.fullmatch(r"/v2/communities/[a-z0-9][a-z0-9_-]{0,99}/members/[a-z0-9][a-z0-9-]{0,62}(?:\.tumblr\.com)?",path)
+            if method=="DELETE" and not member_delete:
+                if data:path+="?"+urlencode({k:str(value).lower() if type(value) is bool else value for k,value in data.items()})
                 data=None
             else:data=json.dumps(data,ensure_ascii=False).encode("utf-8")
         request=Request(API+path,data=data,method=method,
@@ -117,6 +121,8 @@ def _read_state(adapter,kind,value,bearer):
 
 
 def perform(adapter,action,payload,drafts):
+    if action in community_admin.ACTIONS:
+        return community_admin.perform(adapter,action,payload,drafts,getattr(adapter,"management_writer",None) or FilterWriter(),Rejected)
     if action in community_management.ACTIONS:
         return community_management.perform(adapter,action,payload,drafts,getattr(adapter,"management_writer",None) or FilterWriter(),Rejected)
     if action in blog_management.ACTIONS:
