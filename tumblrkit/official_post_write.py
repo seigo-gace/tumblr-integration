@@ -35,10 +35,10 @@ LEGACY_TYPES={
 }
 BLOCKS={
     "text":{"type","text","subtype","indent_level","formatting"},
-    "image":{"type","media","alt_text","caption","attribution","poster"},
+    "image":{"type","media","alt_text","caption","attribution","poster","colors"},
     "link":{"type","url","title","description","author","site_name","poster","attribution"},
-    "audio":{"type","url","media","provider","title","artist","album","poster","embed_url","embed_html","attribution"},
-    "video":{"type","url","media","provider","poster","embed_url","embed_html","embed_iframe","duration","can_autoplay_on_cellular","attribution"},
+    "audio":{"type","url","media","provider","title","artist","album","poster","embed_url","embed_html","attribution","metadata"},
+    "video":{"type","url","media","provider","poster","embed_url","embed_html","embed_iframe","duration","can_autoplay_on_cellular","attribution","metadata"},
 }
 def invalid():
     raise ValueError("official_post_spec_invalid")
@@ -58,7 +58,11 @@ def integer(value,low,high):
 
 def media(obj,upload=False):
     from tumblrkit.official_post_media import reference
-    if not isinstance(obj,dict) or set(obj)-({"url","type","width","height","attachment_id","media_job_id"} if upload else {"url","type","width","height"}):invalid()
+    allowed={"url","type","width","height","cropped","has_original_dimensions"}
+    if upload:allowed|={"attachment_id","media_job_id"}
+    if not isinstance(obj,dict) or set(obj)-allowed:invalid()
+    for k in ("cropped","has_original_dimensions"):
+        if k in obj and type(obj[k]) is not bool:invalid()
     ref=reference(obj)
     if ref:
         if not upload or "url" in obj:invalid()
@@ -117,6 +121,24 @@ def formatting(items,value):
             blog_info(item["blog"])
         elif set(item)!={"start","end","type"}:invalid()
 
+def provider_metadata(value,depth=0):
+    # Provider-specific JSON object, not an executable adapter or arbitrary request.
+    # Retain exact JSON types while bounding depth and rejecting non-finite values.
+    import math
+    if depth>8:invalid()
+    if isinstance(value,dict):
+        if len(value)>100:invalid()
+        for k,v in value.items():
+            text(k,128)
+            provider_metadata(v,depth+1)
+    elif isinstance(value,list):
+        if len(value)>100:invalid()
+        for v in value:provider_metadata(v,depth+1)
+    elif isinstance(value,str):text(value,4096)
+    elif type(value) is float:
+        if not math.isfinite(value):invalid()
+    elif value is not None and type(value) not in (int,bool):invalid()
+
 def content(items):
     if not isinstance(items,list) or len(items)>1000:invalid()
     counts={};mentions=links=native_videos=0
@@ -158,6 +180,14 @@ def content(items):
             integer(frame["width"],1,100000);integer(frame["height"],1,100000)
         for key in ("alt_text","caption","title","description","author","site_name","provider","artist","album"):
             if key in block:text(block[key],4096)
+        if "metadata" in block:
+            if not isinstance(block["metadata"],dict):invalid()
+            provider_metadata(block["metadata"])
+        if "colors" in block:
+            colors=block["colors"]
+            if not isinstance(colors,dict) or len(colors)>100:invalid()
+            for key,value in colors.items():
+                if not re.fullmatch(r"c[0-9]+",key) or not re.fullmatch(r"(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})",text(value,6)):invalid()
         if "duration" in block:integer(block["duration"],0,2**31-1)
         if "can_autoplay_on_cellular" in block and type(block["can_autoplay_on_cellular"]) is not bool:invalid()
 
