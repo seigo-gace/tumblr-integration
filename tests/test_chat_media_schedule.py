@@ -32,3 +32,7 @@ class ChatMediaScheduleTests(unittest.TestCase):
         self.assertIsNone(proposal(self.records,"この動画を投稿しないで",None,False))
         result=proposal(self.records,"この動画を下書きに保存して",None,False)
         self.assertEqual(json.loads(result["post_spec"])["state"],"draft")
+
+    def test_original_particle_optional_remains_supported(self):
+        for message in ("この動画投稿して","この動画を投稿して","投稿して"):
+            self.assertEqual(json.loads(proposal(self.records,message,None,False)["post_spec"])["state"],"published")

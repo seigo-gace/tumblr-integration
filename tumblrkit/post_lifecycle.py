@@ -425,7 +425,7 @@ class PublishedPostLifecycle:
                                  for item in entries]
                         content.append({"type":block["type"],
                                         "media":cleaned if block["type"]=="image" else cleaned[0]})
-                        if block["type"]=="video":
+                        if block["type"] in ("video","audio"):
                             content[-1]["provider"]="tumblr"
                 body={"state":"published","content":content,"send_to_twitter":False}
                 if tags:

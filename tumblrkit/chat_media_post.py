@@ -3,7 +3,7 @@ import json
 import re
 from datetime import datetime
 
-COMMAND=re.compile(r"(?:(?:この|その|添付(?:した|の)?|さっきの)?(?:画像|写真|動画|音声|メディア|ファイル|添付)(?:を|で)\s*)?(?:Tumblr(?:に|へ)\s*)?(?:(下書き|非公開|キュー|予約)(?:で|として|に)?\s*)?(投稿|公開|保存)(?:して(?:ください|くれ|ほしい)?|しろ|したい|する|をお願い(?:します)?)[。！!]*",re.IGNORECASE)
+COMMAND=re.compile(r"(?:(?:この|その|添付(?:した|の)?|さっきの)?(?:画像|写真|動画|音声|メディア|ファイル|添付)(?:を|で)?\s*)?(?:Tumblr(?:に|へ)\s*)?(?:(下書き|非公開|キュー|予約)(?:で|として|に)?\s*)?(投稿|公開|保存)(?:して(?:ください|くれ|ほしい)?|しろ|したい|する|をお願い(?:します)?)[。！!]*",re.IGNORECASE)
 
 def proposal(records,message,options,explicit):
     if not explicit:
