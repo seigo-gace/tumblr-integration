@@ -113,3 +113,16 @@ class BudgetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_known_hourly_exhaustion_exposes_wait_without_consuming_calls(self):
+        from tumblrkit.api_safety import TumblrBudgetWait
+        for _ in range(6):
+            self.clock[0]+=61
+            self.budget().reserve(2)
+        self.clock[0]+=61
+        with self.assertRaises(TumblrBudgetWait) as error:
+            self.budget().reserve(2)
+        self.assertEqual(error.exception.retry_after_seconds,3600-self.clock[0]%3600)
+        self.clock[0]+=error.exception.retry_after_seconds
+        self.budget().reserve(2)

@@ -1725,15 +1725,21 @@
     card.appendChild(button);messages.appendChild(card);
   }
   const planResumeKey="tgtumbler-plan-checkpoint-v1";
+  const patrolResumeKey="tgtumbler-patrol-checkpoint-v1";
   function rememberPlan(turn){
     try{
+      if(turn.durable_patrol){
+        if(["completed","aborted"].includes(turn.state)||turn.state==="failed"&&!turn.request_id)localStorage.removeItem(patrolResumeKey);
+        else if(typeof turn.resume_plan==="string"&&/^[0-9a-f]{32}$/.test(turn.resume_plan))localStorage.setItem(patrolResumeKey,turn.resume_plan);
+        return;
+      }
       if(turn.state==="aborted"&&turn.resume_plan)sessionStorage.removeItem(planResumeKey);
       else if(typeof turn.resume_plan==="string"&&/^[0-9a-f]{32}$/.test(turn.resume_plan))sessionStorage.setItem(planResumeKey,turn.resume_plan);
     }catch(error){/* Optional opaque reference only. */}
   }
   function offerPlanRestore(){
     let token;
-    try{token=sessionStorage.getItem(planResumeKey);}catch(error){return;}
+    try{token=localStorage.getItem(patrolResumeKey)||sessionStorage.getItem(planResumeKey);}catch(error){return;}
     if(!/^[0-9a-f]{32}$/.test(token||""))return;
     const card=document.createElement("div");card.className="assistant-card";
     const button=document.createElement("button");button.type="button";button.textContent="前回の実行計画を復元";
@@ -1881,14 +1887,14 @@
         apply(turn);
       }
       const followDelay=turn.follow_resume_after_seconds;
-      if((turn.state==="input_required"||turn.state==="confirmation_required")&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(followDelay)&&followDelay>=1&&followDelay<=60){
+      if((turn.state==="input_required"||turn.state==="confirmation_required")&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(followDelay)&&followDelay>=1&&followDelay<=86400){
         const id=turn.request_id,kind=turn.state;
         document.getElementById("operation-status").textContent="フォロー実行まで："+followDelay+"秒";
         queueContinuation(id,kind,followDelay);
         break;
       }
       const delay=turn.patrol_resume_after_seconds;
-      if(turn.state==="input_required"&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(delay)&&delay>=1&&delay<=60){
+      if(turn.state==="input_required"&&typeof turn.request_id==="string"&&turn.request_id&&Number.isInteger(delay)&&delay>=1&&delay<=86400){
         const id=turn.request_id;
         document.getElementById("operation-status").textContent="巡回再開まで："+delay+"秒";
         queueContinuation(id,"input_required",delay);

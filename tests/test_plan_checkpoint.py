@@ -130,3 +130,51 @@ class PlanCheckpointTests(unittest.TestCase):
             self.assertEqual(restored["state"],"aborted",restored)
             self.assertEqual([x["state"] for x in restored["execution_steps"]],["SUCCEEDED","CANCELLED","CANCELLED"])
             self.assertEqual(seen,["publisher.01","tumblr_api.limits"])
+
+
+    def test_registered_all_patrol_restart_and_single_batch_confirmation(self):
+        from tumblrkit.bridge import Bridge
+        from tumblrkit.api_safety import TumblrBudgetWait
+        from tests.test_conversation import Probe
+        with tempfile.TemporaryDirectory() as root:
+            store=PlanCheckpoint(DraftStore(Path(root)/"owner.sqlite3"),"owner")
+            tags=["tag"+str(i) for i in range(7)]
+            seen=[];writes=[]
+            probe=Probe()
+            probe.preview=lambda action,target:{"blog":target}
+            def perform(action,target,payload):
+                if action=="tumblr.discover":
+                    if target=="refresh:tag:tag2" and target not in seen:
+                        seen.append(target)
+                        raise TumblrBudgetWait("tumblr_budget_exhausted",1800)
+                    seen.append(target)
+                    blog=target.rsplit(":",1)[1]
+                    return {"verified":True,"rows":[],"page_blogs":[blog,"shared"]}
+                writes.append(target)
+                return {"verified":True,"rows":[]}
+            probe.perform=perform
+            model=ScriptedProvider("openrouter",error="unexpected_model_call",paid=False)
+            def engine():
+                bot=Assistant(bridge=Bridge({"tumblr":probe,"engagement":probe}),providers=[model],
+                    catalog_perform=lambda *_:{"verified":True,"tags":tags})
+                bot.plan_checkpoint=store
+                return bot
+            first=engine().turn("登録タグを巡回してフォローできるものは全部フォローして",session_id="owner")
+            self.assertEqual(first["patrol_resume_after_seconds"],1800)
+            self.assertEqual(writes,[])
+            bot=engine()
+            restored=bot.restore_plan("owner",first["resume_plan"])
+            self.assertFalse(restored["executed"])
+            result=bot.turn("続ける",request_id=restored["request_id"],session_id="owner")
+            while result["state"]=="input_required":
+                result=bot.turn("続ける",request_id=result["request_id"],session_id="owner")
+            self.assertEqual(result["state"],"confirmation_required",result)
+            self.assertIn("8件",result["text"])
+            self.assertEqual(writes,[])
+            result=bot.turn(confirm=True,request_id=result["request_id"],session_id="owner")
+            while result["state"]=="input_required":
+                result=bot.turn("続ける",request_id=result["request_id"],session_id="owner")
+            self.assertEqual(result["state"],"completed",result)
+            self.assertEqual(set(writes),set(tags+["shared"]))
+            self.assertEqual(len(writes),8)
+            self.assertEqual(model.prompts,[])

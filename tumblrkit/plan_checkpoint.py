@@ -14,6 +14,17 @@ from tumblrkit.conversation import blank_dialog
 
 KEYS=("dependent_plan","queue","current","fields","active_step_id")
 TTL=12*60*60
+PATROL_TTL=30*24*60*60
+PATROL_KEYS=("registered_job","registered_active","registered_all","registered_total","registered_ok",
+             "registered_failed","registered_group","registered_page_counts","registered_page_ids",
+             "tag_queue","follow_after","follow_blogs","patrol_seen_ids","last_rows","result_snapshot",
+             "result_selection","result_steps","patrol_read_inflight","bulk_follow_queue","bulk_follow_total",
+             "bulk_follow_done","bulk_follow_failed","bulk_follow_inflight","patrol_cancelled","patrol_partial")
+
+
+def _invalid_json(value):
+    raise TypeError("checkpoint_value_invalid")
+
 
 class CheckpointError(Exception):
     """Persistence failure: execution must stop, not retry."""
@@ -40,9 +51,11 @@ class PlanCheckpoint:
 
     @staticmethod
     def _payload(dialog):
-        data={key:dialog[key] for key in KEYS if key in dialog}
-        raw=json.dumps(data,ensure_ascii=False,separators=(",",":"))
-        if len(raw.encode())>128*1024:
+        keys=KEYS+PATROL_KEYS if dialog.get("registered_job") else KEYS
+        data={key:dialog[key] for key in keys if key in dialog}
+        raw=json.dumps(data,ensure_ascii=False,separators=(",",":"),
+                       default=lambda value: sorted(value) if isinstance(value,set) else _invalid_json(value))
+        if not dialog.get("registered_job") and len(raw.encode())>128*1024:
             raise ValueError("plan_checkpoint_too_large")
         return raw
 
@@ -54,15 +67,16 @@ class PlanCheckpoint:
         digest=self._digest(token)
         now=int(self.clock())
         raw=self._payload(dialog)
+        expiry=now+(PATROL_TTL if dialog.get("registered_job") else TTL)
         with closing(self._db()) as db, db:
             db.execute("DELETE FROM assistant_plan_checkpoints WHERE expires<=?",(now,))
             if new:
                 db.execute("INSERT INTO assistant_plan_checkpoints VALUES(?,?,?,?,?)",
-                           (self.scope,digest,1,now+TTL,raw))
+                           (self.scope,digest,1,expiry,raw))
             else:
                 cursor=db.execute("UPDATE assistant_plan_checkpoints SET revision=?,expires=?,payload=? "
                                   "WHERE scope=? AND token_hash=? AND revision=?",
-                                  (revision+1,now+TTL,raw,self.scope,digest,revision))
+                                  (revision+1,expiry,raw,self.scope,digest,revision))
                 if cursor.rowcount!=1:raise ValueError("stale_plan_checkpoint")
         dialog["plan_resume"]=token
         dialog["plan_revision"]=revision+1
@@ -78,7 +92,24 @@ class PlanCheckpoint:
                            "WHERE scope=? AND token_hash=?",(self.scope,digest)).fetchone()
             if row is None:raise ValueError("plan_checkpoint_not_found")
             state=json.loads(row[1])
-            dialog={**blank_dialog(),**{k:state[k] for k in KEYS if k in state}}
+            keys=KEYS+PATROL_KEYS if state.get("registered_job") else KEYS
+            dialog={**blank_dialog(),**{k:state[k] for k in keys if k in state}}
+            if dialog.get("registered_job"):
+                dialog["patrol_seen_ids"]=set(dialog.get("patrol_seen_ids",[]))
+                dialog["registered_page_ids"]={k:set(v) for k,v in dialog.get("registered_page_ids",{}).items()}
+                tag=dialog.pop("patrol_read_inflight",None)
+                if tag and tag in dialog.get("tag_queue",[]):
+                    # The remote GET may have advanced the discovery cursor.
+                    # Restart this tag, deduplicating already collected identities.
+                    dialog["registered_page_counts"].pop(tag,None)
+                    dialog["registered_page_ids"].pop(tag,None)
+                blog=dialog.pop("bulk_follow_inflight",None)
+                if blog and blog in dialog.get("bulk_follow_queue",[]):
+                    dialog["bulk_follow_queue"].remove(blog)
+                    dialog["bulk_follow_failed"].append(blog)
+                # No persisted write authorization. Remaining exact targets
+                # can be approved together again; an interrupted write is UNKNOWN.
+                dialog["bulk_follow_authorized"]=False
             active=dialog.get("active_step_id")
             if active:
                 step=dialog["dependent_plan"][active]
@@ -97,7 +128,7 @@ class PlanCheckpoint:
             raw=self._payload(dialog)
             db.execute("UPDATE assistant_plan_checkpoints SET revision=?,expires=?,payload=? "
                        "WHERE scope=? AND token_hash=?",
-                       (row[0]+1,now+TTL,raw,self.scope,digest))
+                       (row[0]+1,now+(PATROL_TTL if dialog.get("registered_job") else TTL),raw,self.scope,digest))
         dialog["plan_resume"]=token
         dialog["plan_revision"]=row[0]+1
         return dialog

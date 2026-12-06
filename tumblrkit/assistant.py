@@ -522,7 +522,7 @@ class Assistant:
             return self._scoped_turn(session_id, args)
 
     def _save_plan(self):
-        if self.plan_checkpoint and self.dialog.get("dependent_plan"):
+        if self.plan_checkpoint and (self.dialog.get("dependent_plan") or self.dialog.get("registered_job")):
             try:
                 self.plan_checkpoint.save(self.dialog)
             except (ValueError,OSError,sqlite3.Error) as exc:
@@ -535,7 +535,7 @@ class Assistant:
                 dialog=self.plan_checkpoint.restore(token)
             except (ValueError,OSError,sqlite3.Error):
                 return self._pack("failed","保存済み計画を復元できません。操作は実行していません。",False)
-            active=bool(dialog.get("current") or dialog.get("queue"))
+            active=bool(dialog.get("current") or dialog.get("queue") or dialog.get("tag_queue") or dialog.get("bulk_follow_queue"))
             response=self._pack("input_required" if active else "completed",
                 "保存済み計画の状態を復元しました。実行済み・結果不明の操作は再送しません。承認は復元していません。"+(" 続行するには「続ける」と指示してください。" if active else ""),
                 False,recovery=active)
@@ -543,7 +543,14 @@ class Assistant:
                 ident=uuid.uuid4().hex
                 response["request_id"]=ident
                 self._scoped_turns[(session_id,ident)]={"kind":"input","dialog":dialog,"pending":{},
-                    "goals":[],"expires":time.monotonic()+12*60*60}
+                    "goals":[],"expires":time.monotonic()+(30*24*60*60 if dialog.get("registered_job") else 12*60*60)}
+            if dialog.get("registered_job"):
+                response.update(resume_plan=token,durable_patrol=True)
+                if dialog.get("patrol_cancelled"):response["state"]="aborted"
+                elif not active and (dialog.get("registered_failed") or dialog.get("bulk_follow_failed") or dialog.get("patrol_partial")):
+                    response["state"]="failed"
+                if dialog.get("bulk_follow_total"):
+                    response["text"]+="\n確認済み "+str(len(dialog["bulk_follow_done"]))+"件、未確認・失敗 "+str(len(dialog["bulk_follow_failed"]))+"件、未処理 "+str(len(dialog["bulk_follow_queue"]))+"件。"
             return dependent_plan.report(dialog,response)
 
     def restore_snapshot(self, session_id, token):
@@ -580,6 +587,17 @@ class Assistant:
             return self._pack("failed", "この会話の操作を確認できません。実行していません。",
                               False, recovery=True)
         if args["abort"]:
+            if record and record["dialog"].get("registered_job"):
+                dialog=record["dialog"]
+                dialog.update(patrol_cancelled=True,registered_active=False,tag_queue=[],bulk_follow_queue=[],follow_after=False)
+                try:
+                    if self.plan_checkpoint:self.plan_checkpoint.save(dialog)
+                except (ValueError,OSError,sqlite3.Error):
+                    return self._pack("failed","保存済み巡回の状態が変化したため中断できません。",False)
+                self._scoped_turns.pop(key,None)
+                response=self._pack("aborted","未処理の巡回・フォローを中断しました。実行済みの操作は取り消していません。",False)
+                response.update(resume_plan=dialog.get("plan_resume"),durable_patrol=True)
+                return response
             if record and record["dialog"].get("dependent_plan"):
                 dialog=record["dialog"]
                 for item in dialog["dependent_plan"].values():
@@ -616,7 +634,7 @@ class Assistant:
             if (re.fullmatch(r"(?:はい|実行して|実行|承認|確認しました|お願いします)[。！!]*",message)
                     or (isinstance(item,tuple) and item[0]=="engagement.follow" and direct==("follow",""))):
                 args["confirm"]=True
-            elif record["dialog"].get("dependent_plan") or (isinstance(item,dict) and item.get("kind")=="bulk_follow") or not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
+            elif record["dialog"].get("dependent_plan") or (isinstance(item,dict) and item.get("kind") in ("bulk_follow","registered_bulk_follow")) or not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
                 return self._pack("confirmation_required", "表示した対象を実行する場合は「実行して」と返信するか、別の対象を指定してください。",
                                   False, recovery=True, request_id=request_id)
         # Serialize the existing stateful engine and restore direct-call state.
@@ -685,6 +703,8 @@ class Assistant:
                 response=self._append_result_candidates(response, steps)
             self._save_plan()
             response=dependent_plan.report(self.dialog,response)
+            if self.dialog.get("registered_job") and self.dialog.get("plan_resume"):
+                response.update(resume_plan=self.dialog["plan_resume"],durable_patrol=True)
             confirmation = response.get("state") == "confirmation_required"
             waiting = (not confirmation and response.get("state") == "guidance"
                        and bool(self.dialog.get("current") or self.dialog.get("queue")
@@ -701,7 +721,7 @@ class Assistant:
                 self._scoped_turns[(session_id, next_id)] = {
                     "kind": "confirm" if confirmation else "input",
                     "dialog": self.dialog, "pending": self.pending,
-                    "goals": list(args["goals"] or []), "expires": now + 12 * 60 * 60,
+                    "goals": list(args["goals"] or []), "expires": now + (30*24*60*60 if self.dialog.get("registered_job") else 12*60*60),
                 }
             elif self.dialog.get("last_rows") or self.dialog.get("result_snapshot") or self.dialog.get("model_question"):
                 # Reuse the scoped continuation record for completed read context.
@@ -1289,7 +1309,8 @@ class Assistant:
         patrol = registered_patrol(text)
         if patrol and not self.dialog.get("paused"):
             steps=self.dialog.get("result_steps")
-            response=self._start_registered_patrol(False if steps else patrol["follow"], goals)
+            all_follow=patrol["follow"] and bool(re.search(r"全部|すべて|全て|一括",text))
+            response=self._start_registered_patrol(False if steps else patrol["follow"], goals, all_follow=all_follow and not steps)
             if steps:self.dialog["result_steps"]=steps
             return response
         named = find_actions(text)
@@ -1933,7 +1954,31 @@ class Assistant:
             "\n確認後は順次実行し、既存の利用間隔・上限を守ります。結果未確認の操作は自動再送しません。画面を開いたままにしてください。",
             False,recovery=True,request_id=request_id,action="engagement.follow",provider="conversation")
 
+    def _propose_registered_bulk(self):
+        queue=self.dialog["bulk_follow_queue"]
+        preview=getattr(self.bridge.adapters.get("engagement"),"preview",None)
+        if not callable(preview):
+            return self._pack("guidance","フォロー接続が未確認です。対象を保持しました。",False,recovery=True,provider="conversation")
+        eligible=[]
+        for blog in queue:
+            try:
+                candidate=preview("engagement.follow",blog)
+                if not isinstance(candidate,dict) or candidate.get("blog")!=blog:
+                    raise ValueError("engagement_target_missing")
+            except ValueError:
+                self.dialog["bulk_follow_failed"].append(blog)
+            else:
+                eligible.append(blog)
+        self.dialog["bulk_follow_queue"]=eligible
+        if not eligible:return self._pack("failed","実行可能と確認できたフォロー対象がありません。",False,recovery=True,provider="conversation")
+        self.pending.clear()
+        ident=uuid.uuid4().hex
+        self.pending[ident]={"kind":"registered_bulk_follow","names":list(eligible)}
+        return self._pack("confirmation_required","今回の全登録タグ巡回で取得した対象 "+str(len(eligible))+"件を一括フォローします。\n"+"\n".join(eligible)+"\n承認はこの対象一覧だけに適用します。AIは再呼出しせず、Tumblrの利用制限に従って順次継続します。",False,recovery=True,request_id=ident,action="engagement.follow",provider="conversation")
+
     def _run_bulk_follow(self):
+        if self.dialog.get("registered_job") and not self.dialog.get("bulk_follow_authorized"):
+            return self._propose_registered_bulk()
         queue=self.dialog["bulk_follow_queue"]
         total=self.dialog["bulk_follow_total"]
         done=self.dialog["bulk_follow_done"]
@@ -1942,7 +1987,10 @@ class Assistant:
             return self._pack("failed" if failed else "completed",
                 "一括フォロー結果：確認済み "+str(len(done))+"/"+str(total)+"件、未確認・失敗 "+str(len(failed))+"件。",bool(done),recovery=bool(failed),provider="conversation")
         blog=queue[0]
+        self.dialog["bulk_follow_inflight"]=blog
+        self._save_plan()
         result=self.bridge.dispatch(ActionRequest(uuid.uuid4().hex,"engagement.follow",blog,confirmed=True))
+        self.dialog.pop("bulk_follow_inflight",None)
         code=result.detail.get("error_code")
         delay=result.detail.get("retry_after_seconds")
         if result.state=="completed":
@@ -1953,7 +2001,7 @@ class Assistant:
         elif code in ("tumblr_budget_cooldown","tumblr_budget_exhausted","tumblr_budget_unavailable","tumblr_budget_directory_unsafe","tumblr_budget_file_unsafe","tumblr_budget_symlink") or result.state=="not_connected":
             response=self._from_bridge(result,"confirmed",confirmed=True,target=blog)
             response["text"]=blog+"：未実行。"+response["text"]
-            if code=="tumblr_budget_cooldown" and type(delay) is int and 1<=delay<=60:
+            if code in ("tumblr_budget_cooldown","tumblr_budget_exhausted") and type(delay) is int and 1<=delay<=86400:
                 response["follow_resume_after_seconds"]=delay
             else:
                 response["text"]+="\n利用制限・接続の解消後に「続ける」で再開できます。"
@@ -1966,11 +2014,11 @@ class Assistant:
         response["text"]+="\n一括フォロー：確認済み "+str(len(done))+"/"+str(total)+"件、未確認・失敗 "+str(len(failed))+"件、未処理 "+str(len(queue))+"件。"
         if queue:
             response["state"]="guidance";response["recovery"]=True
-            if result.state=="completed":
+            if result.state=="completed" or (self.dialog.get("registered_job") and blog in failed and code not in ("tumblr_rate_limited","tumblr_auth_expired","tumblr_permission_denied")):
                 response["continue_follow_batch"]=True
             elif "follow_resume_after_seconds" not in response:
                 response["text"]+="\n残りは「続ける」で再開できます。"
-        elif failed:
+        elif failed or self.dialog.get("registered_failed"):
             response["state"]="failed";response["recovery"]=True
         return response
 
@@ -2004,12 +2052,14 @@ class Assistant:
         response["tag_import_pending"]=True
         return response
 
-    def _start_registered_patrol(self, follow, goals):
+    def _start_registered_patrol(self, follow, goals, all_follow=False):
         self.dialog = blank_dialog()
         self.dialog["last_rows"] = []
         self.dialog["result_snapshot"] = []
         self.dialog["result_selection"] = None
         self.dialog["follow_after"] = bool(follow)
+        self.dialog["registered_all"] = bool(all_follow)
+        self.dialog["registered_job"] = bool(all_follow or not follow)
         self.dialog["follow_blogs"] = []
         self.dialog["tag_queue"] = []
         self.dialog["follow_queue"] = []
@@ -2061,10 +2111,14 @@ class Assistant:
         for _ in range(5):
             if not queue:
                 break
-            tag = queue.pop(0)
+            tag = queue[0]
+            self.dialog["patrol_read_inflight"]=tag
+            self._save_plan()
+            queue.pop(0)
             pages=self.dialog["registered_page_counts"].get(tag,0)
             target=("refresh:tag:" if not pages else "tag:")+tag
             result = self.bridge.dispatch(ActionRequest(uuid.uuid4().hex, "tumblr.discover", target))
+            self.dialog.pop("patrol_read_inflight",None)
             if result.state == "completed" and result.detail.get("from_cache") is not True:
                 detail=result.detail
                 fresh=detail.get("page_rows")
@@ -2082,6 +2136,8 @@ class Assistant:
                     queue.insert(0,tag)
                 else:
                     self.dialog["registered_ok"]+=1
+                    if detail.get("complete") is False:
+                        self.dialog.setdefault("patrol_partial",[]).append(tag)
                 if self.dialog.get("follow_after"):
                     # Use this verified page, not old cache and not only newly
                     # saved records. Previously observed does not mean followed.
@@ -2102,7 +2158,7 @@ class Assistant:
                 blocked = True
                 blocked_code=code
                 delay=result.detail.get("retry_after_seconds")
-                if code=="tumblr_budget_cooldown" and type(delay) is int and 1<=delay<=60:
+                if code in ("tumblr_budget_cooldown","tumblr_budget_exhausted") and type(delay) is int and 1<=delay<=86400:
                     resume_delay=delay
                 break
             self.dialog["registered_failed"].append(tag)
@@ -2135,7 +2191,15 @@ class Assistant:
             follow = self.dialog.get("follow_after")
             self.dialog["follow_after"] = False
             blogs = self.dialog.get("follow_blogs", [])
-            if follow and blogs:
+            if follow and blogs and self.dialog.get("registered_all"):
+                self.dialog["bulk_follow_queue"]=list(blogs)
+                self.dialog["bulk_follow_total"]=len(blogs)
+                self.dialog["bulk_follow_done"]=[]
+                self.dialog["bulk_follow_failed"]=[]
+                self.dialog["bulk_follow_authorized"]=False
+                response=self._propose_registered_bulk()
+                response["text"]=summary+"\n"+response["text"]
+            elif follow and blogs:
                 self.dialog["follow_queue"] = list(blogs)
                 self.dialog["registered_follow_active"] = True
                 response = self._next_registered_follow(goals)
@@ -2146,6 +2210,8 @@ class Assistant:
                     summary += "\n今回取得した投稿にフォロー候補はありません。"
                 response = self._pack("failed" if failed else "completed",summary,
                                       bool(ok) and not failed,recovery=bool(failed),provider="conversation")
+        if self.dialog.get("patrol_partial"):
+            response["text"]+="\n設定された各タグ50件の取得範囲を超える可能性があるタグ："+str(len(set(self.dialog["patrol_partial"])))+"件。全履歴の取得ではありません。"
         if views:
             self.dialog["append_patrol_rows"] = True
             response["views"] = views + response.get("views", [])
@@ -2457,6 +2523,11 @@ class Assistant:
 
     def _confirm(self, request_id):
         item = self.pending.pop(request_id or "", None)
+        if isinstance(item,dict) and item.get("kind")=="registered_bulk_follow":
+            if item["names"]!=self.dialog.get("bulk_follow_queue"):
+                return self._pack("failed","確認対象が変更されました。実行していません。",False,recovery=True)
+            self.dialog["bulk_follow_authorized"]=True
+            return self._run_bulk_follow()
         if isinstance(item,dict) and item.get("kind")=="bulk_follow":
             self.dialog["bulk_follow_queue"]=list(item["names"])
             self.dialog["bulk_follow_total"]=len(item["names"])

@@ -17,6 +17,13 @@ class TumblrBudgetCooldown(ValueError):
         self.retry_after_seconds=seconds
 
 
+class TumblrBudgetWait(ValueError):
+    """Known next local reservation time; no provider request was sent."""
+    def __init__(self,code,seconds):
+        super().__init__(code)
+        self.retry_after_seconds=seconds
+
+
 class TumblrReadBudget:
     # One intentional read fetches owner identity plus posts (2 API calls).
     MAX_HOURLY_CALLS = 12
@@ -68,18 +75,21 @@ class TumblrReadBudget:
                            "blocked_until INTEGER NOT NULL)")
                 last = db.execute("SELECT last_attempt,blocked_until FROM tumblr_api_read_control WHERE id=1").fetchone()
                 if last and now < last[1]:
-                    raise ValueError("tumblr_budget_cooldown")
+                    raise TumblrBudgetWait("tumblr_budget_cooldown",last[1]-now)
                 if last and now-last[0] < self.MIN_OPERATION_GAP:
                     delay=last[0]+self.MIN_OPERATION_GAP-now
                     if 1<=delay<=self.MIN_OPERATION_GAP:
                         raise TumblrBudgetCooldown(delay)
                     raise ValueError("tumblr_budget_cooldown")
+                wait_until=0
                 for period,bucket,max_calls in (("hour",hour,self.MAX_HOURLY_CALLS),
                                                 ("day",day,self.MAX_DAILY_CALLS)):
                     row = db.execute("SELECT calls FROM tumblr_api_read_budget WHERE period=? AND bucket=?",
                                      (period,bucket)).fetchone()
                     if (row[0] if row else 0)+calls > max_calls:
-                        raise ValueError("tumblr_budget_exhausted")
+                        wait_until=max(wait_until,(bucket+1)*(3600 if period=="hour" else 86400))
+                if wait_until:
+                    raise TumblrBudgetWait("tumblr_budget_exhausted",wait_until-now)
                 for period,bucket in (("hour",hour),("day",day)):
                     db.execute("INSERT INTO tumblr_api_read_budget(period,bucket,calls) VALUES(?,?,?) "
                                "ON CONFLICT(period,bucket) DO UPDATE SET calls=calls+excluded.calls",
