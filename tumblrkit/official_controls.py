@@ -14,7 +14,8 @@ from urllib.parse import quote,urlencode
 from urllib.request import Request,build_opener,HTTPRedirectHandler
 from tumblrkit.tumblr_read import API,MAX_REPLY,OfficialTransport
 from tumblrkit.official_operations import _owner_identity,_response
-from tumblrkit import blog_management
+from tumblrkit import blog_management,community_management
+MANAGEMENT_ACTIONS={**blog_management.ACTIONS,**community_management.ACTIONS}
 
 FILTER_CONTROLS={
     "tumblr_api.filter_tag_add":("Tumblrのタグフィルターを追加する","filtered_tags",True),
@@ -22,13 +23,14 @@ FILTER_CONTROLS={
     "tumblr_api.filter_content_add":("Tumblrの内容フィルターを追加する","filtered_content",True),
     "tumblr_api.filter_content_remove":("Tumblrの内容フィルターを解除する","filtered_content",False),
 }
-CONTROLS={**FILTER_CONTROLS,**{key:(spec[0],"management",None) for key,spec in blog_management.ACTIONS.items()}}
-FIELDS={**{key:("target",) for key in FILTER_CONTROLS},**{key:spec[1] for key,spec in blog_management.ACTIONS.items()}}
+CONTROLS={**FILTER_CONTROLS,**{key:(spec[0],"management",None) for key,spec in MANAGEMENT_ACTIONS.items()}}
+FIELDS={**{key:("target",) for key in FILTER_CONTROLS},**{key:spec[1] for key,spec in MANAGEMENT_ACTIONS.items()}}
 def required_fields(action):
-    return tuple(k for k in FIELDS[action] if k not in (blog_management.ACTIONS[action][2] if action in blog_management.ACTIONS else ()))
+    return tuple(k for k in FIELDS[action] if k not in (MANAGEMENT_ACTIONS[action][2] if action in MANAGEMENT_ACTIONS else ()))
 
 def confirmation(action,fields):
     if action in blog_management.ACTIONS:return blog_management.prepare(action,fields)
+    if action in community_management.ACTIONS:return community_management.prepare(action,fields)
     target=target_value(fields)
     return {"target":target},CONTROLS[action][0]+"： "+target+"。この対象の設定を変更します。"
 
@@ -115,6 +117,8 @@ def _read_state(adapter,kind,value,bearer):
 
 
 def perform(adapter,action,payload,drafts):
+    if action in community_management.ACTIONS:
+        return community_management.perform(adapter,action,payload,drafts,getattr(adapter,"management_writer",None) or FilterWriter(),Rejected)
     if action in blog_management.ACTIONS:
         return blog_management.perform(adapter,action,payload,drafts,getattr(adapter,"management_writer",None) or FilterWriter(),Rejected)
     try:
