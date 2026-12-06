@@ -38,8 +38,11 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
             db.execute("UPDATE tumblr_management_receipts SET state=?,updated=? WHERE owner=? AND scope=? AND digest=?",
                        (state,int(time.time()),*key,digest))
     if recovery:
-        if observer(adapter,owner,action,fields,bearer) is not True:
-            raise ValueError("management_readback_unresolved")
+        try:actual=observer(adapter,owner,action,fields,bearer)
+        except (ValueError,OSError,TimeoutError):
+            mark("unknown");raise ValueError("management_readback_unavailable") from None
+        if actual is not True:
+            mark("unknown");raise ValueError("management_readback_unresolved")
         mark("verified")
         return {"verified":True,"external":True,"summary":"前回の操作結果を照合しました。再送していません。"}
     with closing(_db(drafts)) as db,db:

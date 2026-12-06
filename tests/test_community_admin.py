@@ -113,6 +113,14 @@ class CommunityAdminTests(unittest.TestCase):
                 perform(reader(f),"tumblr_api.community_join",{"target":"example"},drafts)
             with self.assertRaisesRegex(ValueError,"management_unknown_write_no_replay"):
                 perform(reader(f),"tumblr_api.community_leave",{"target":"example"},drafts)
+            get=f.get
+            def unavailable(path,bearer):
+                if path=="/v2/communities/example":raise OSError("fixture readback unavailable")
+                return get(path,bearer)
+            f.get=unavailable
+            with self.assertRaisesRegex(ValueError,"management_readback_unavailable"):
+                perform(reader(f),"tumblr_api.community_join",{"target":"example"},DraftStore(drafts.path))
+            f.get=get
             result=perform(reader(f),"tumblr_api.community_join",{"target":"example"},DraftStore(drafts.path))
             self.assertIn("再送していません",result["summary"])
             self.assertEqual(len([x for x in f.calls if x[0]=="write"]),1)
