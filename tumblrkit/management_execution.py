@@ -43,7 +43,7 @@ def _assert_aliases(db,owner,scope,community_uuid,canonicalizer):
     if not canonicalizer:return
     for old,known in _uncertain_aliases(db,owner,scope):
         if old==scope:
-            if community_uuid and known and community_uuid!=known:
+            if known and community_uuid!=known:
                 raise ValueError("management_unknown_write_no_replay")
         elif community_uuid:
             # A legacy unknown handle may have been renamed. Without a stable

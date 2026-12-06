@@ -1725,8 +1725,8 @@
     if(existing)existing.remove();
     const panel=document.createElement("section");panel.className="assistant-card";panel.dataset.secureInvite="true";
     const heading=document.createElement("strong");heading.textContent="招待コードでコミュニティに参加";panel.appendChild(heading);
-    const targetLabel=document.createElement("label");targetLabel.textContent="コミュニティ名";
-    const target=document.createElement("input");target.type="text";target.maxLength=100;target.required=true;target.autocomplete="off";target.setAttribute("aria-label","招待先コミュニティ名");targetLabel.appendChild(target);
+    const targetLabel=document.createElement("label");targetLabel.textContent="コミュニティ名またはUUID";
+    const target=document.createElement("input");target.type="text";target.maxLength=102;target.required=true;target.autocomplete="off";target.setAttribute("aria-label","招待先コミュニティ名");targetLabel.appendChild(target);
     const secretLabel=document.createElement("label");secretLabel.textContent="招待コード";
     const secret=document.createElement("input");secret.type="password";secret.maxLength=200;secret.required=true;secret.autocomplete="off";secret.setAttribute("aria-label","招待コード");secretLabel.appendChild(secret);
     panel.append(targetLabel,secretLabel);
@@ -1735,7 +1735,7 @@
     submit.addEventListener("click",async()=>{
       if(assistantBusy||sending||pending){display("進行中の操作を終了してから指定してください。","system");return;}
       const name=target.value.trim();const code=secret.value.trim();
-      if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(name)||!/^[A-Za-z0-9_-]{1,200}$/.test(code)){
+      if(!/^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,99}|t:[A-Za-z0-9_-]{1,100})$/.test(name)||!/^[A-Za-z0-9_-]{1,200}$/.test(code)){
         display("コミュニティ名または招待コードを確認してください。","system");return;
       }
       secret.value="";panel.remove();

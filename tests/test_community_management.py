@@ -113,3 +113,16 @@ class CommunityManagementTests(unittest.TestCase):
             r=perform(reader(f),"tumblr_api.community_unmute",{"target":"unrelated"},drafts)
             self.assertEqual(r["effect_verification"],"acknowledged")
             self.assertEqual(len([x for x in f.calls if x[0]=="write"]),2)
+
+
+    def test_unresolved_same_scope_uuid_cannot_skip_identity_check(self):
+        from tumblrkit.management_execution import _db,_assert_aliases
+        from contextlib import closing
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/'state.db')
+            with closing(_db(drafts)) as db,db:
+                db.execute("INSERT INTO tumblr_management_receipts(owner,scope,digest,state,updated,community_uuid) VALUES(?,?,?,?,?,?)",('owner','community:example:mute','fixture','unknown',1,'t:AbC123'))
+                for identity in (None,'t:Different'):
+                    with self.assertRaisesRegex(ValueError,'management_unknown_write_no_replay'):
+                        _assert_aliases(db,'owner','community:example:mute',identity,True)
+                _assert_aliases(db,'owner','community:example:mute','t:AbC123',True)
