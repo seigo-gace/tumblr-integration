@@ -46,6 +46,19 @@ class PublicReadsTests(unittest.TestCase):
         self.assertEqual(t.reservations,[1])
         self.assertEqual(t.calls,[])
 
+    def test_avatar_rate_limit_pauses_shared_budget(self):
+        from urllib.error import HTTPError
+        t=Transport()
+        pauses=[]
+        t.pause_after_limit=lambda:pauses.append(True)
+        reader=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:self.fail("OAuth not needed"))
+        opener=SimpleNamespace(open=lambda *a,**kw: (_ for _ in ()).throw(HTTPError("https://api.tumblr.com",429,"limited",{},None)))
+        with patch("tumblrkit.public_avatar.build_opener",return_value=opener):
+            with self.assertRaisesRegex(ValueError,"tumblr_rate_limited"):
+                perform(reader,{"target":"source"})
+        self.assertEqual(t.reservations,[1])
+        self.assertEqual(pauses,[True])
+
     def test_timeline_parameters_and_unrecognized_schema(self):
         t=Transport()
         reader=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
