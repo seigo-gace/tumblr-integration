@@ -3,8 +3,12 @@
 The access token is obtained through the existing write-consent boundary.
 No user-provided HTTP method, host, authorization or arbitrary JSON.
 """
+from contextlib import closing
+import hashlib
 import json
 import re
+import sqlite3
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote,urlencode
 from urllib.request import Request,build_opener,HTTPRedirectHandler
@@ -24,9 +28,15 @@ def target_value(payload):
     if not isinstance(payload,dict) or set(payload)!={"target"}:
         raise ValueError("filter_input_invalid")
     value=payload["target"]
-    if not isinstance(value,str) or not value.strip() or len(value)>250 or re.search(r"[\x00-\x1f\x7f]",value) or value in (".",".."):
+    if not isinstance(value,str) or not value.strip() or len(value)>250 or re.search(r"[\x00-\x1f\x7f]",value) or value.strip() in (".",".."):
         raise ValueError("filter_input_invalid")
     return value.strip()
+
+
+class Rejected(ValueError):
+    def __init__(self,code):
+        self.code=code
+        super().__init__("tumblr_filter_http_"+str(code))
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -54,11 +64,8 @@ class FilterWriter:
                 status=response.status
                 raw=response.read(MAX_REPLY+1)
         except HTTPError as exc:
-            if exc.code==429:
-                budget.pause_after_limit()
-                raise ValueError("tumblr_rate_limited") from None
-            if exc.code in (400,401,403,404,409):
-                raise ValueError("filter_provider_refused") from None
+            if exc.code==429:budget.pause_after_limit()
+            if 400<=exc.code<500:raise Rejected(exc.code) from None
             raise ValueError("filter_write_uncertain") from None
         except (URLError,OSError,TimeoutError):
             raise ValueError("filter_write_uncertain") from None
@@ -70,26 +77,95 @@ class FilterWriter:
             raise ValueError("filter_write_uncertain")
 
 
-def perform(adapter,action,payload):
+def _db(drafts):
+    db=drafts._connect()
+    db.execute("CREATE TABLE IF NOT EXISTS tumblr_filter_receipts("
+               "owner TEXT NOT NULL,kind TEXT NOT NULL,target_hash TEXT NOT NULL,"
+               "desired INTEGER NOT NULL,state TEXT NOT NULL,updated INTEGER NOT NULL,"
+               "PRIMARY KEY(owner,kind,target_hash))")
+    return db
+
+
+def _read_state(adapter,kind,value,bearer):
+    data=_response(adapter,"/v2/user/"+kind,bearer)
+    values=data.get(kind) if isinstance(data,dict) else None
+    if not isinstance(values,list) or any(not isinstance(x,str) for x in values):
+        raise ValueError("tumblr_filter_readback_invalid")
+    return value in values
+
+
+def perform(adapter,action,payload,drafts):
+    try:
+        return _perform_filter(adapter,action,payload,drafts)
+    except (sqlite3.Error,OSError):
+        raise ValueError("tumblr_filter_receipt_unavailable") from None
+
+
+def _perform_filter(adapter,action,payload,drafts):
     if action not in CONTROLS:raise ValueError("filter_action_invalid")
-    name,key,add=CONTROLS[action]
+    name,kind,desired=CONTROLS[action]
     value=target_value(payload)
+    if adapter is None or drafts is None:
+        raise ValueError("operation_not_connected")
     publisher=getattr(adapter,"publisher",None)
     token_provider=getattr(publisher,"token_provider",None)
-    if not callable(token_provider):raise ValueError("tumblr_write_not_connected")
+    if not callable(token_provider):
+        raise ValueError("tumblr_write_not_connected")
     reader=adapter.transport
-    budget=reader.budget
-    # Identity + change + readback, atomically reserved by shared budget.
-    budget.reserve(3)
+    budget=getattr(reader,"budget",None)
+    if not callable(getattr(budget,"reserve",None)):
+        raise ValueError("tumblr_budget_unavailable")
+    writer=getattr(adapter,"filter_writer",None) or FilterWriter()
+    key=(adapter.blog,kind,hashlib.sha256(value.casefold().encode()).hexdigest())
+    # Read the outstanding receipt and reserve a bounded operation before network use.
+    with closing(_db(drafts)) as db:
+        previous=db.execute("SELECT desired,state FROM tumblr_filter_receipts WHERE owner=? AND kind=? AND target_hash=?",key).fetchone()
+    recovery=previous is not None and previous[1] in ("reserved","unknown")
+    budget.reserve(2 if recovery else 3)
     bearer=token_provider()
     _owner_identity(adapter,bearer)
-    writer=getattr(adapter,"filter_writer",None) or FilterWriter()
-    writer.change(key,value,add,bearer,budget)
-    data=_response(adapter,"/v2/user/"+key,bearer)
-    values=data.get(key) if isinstance(data,dict) else None
-    if not isinstance(values,list) or any(not isinstance(v,str) for v in values):
-        raise ValueError("filter_write_uncertain")
-    contains=any(v.casefold()==value.casefold() for v in values)
-    if contains!=add:raise ValueError("filter_readback_mismatch")
-    return {"verified":True,"external":True,"summary":name+"："+value+"。公式APIの状態を照合しました。",
-        "view":{"kind":"records","status":"connected","title":name,"columns":["name"],"rows":[{"name":v} for v in values],"total":len(values)}}
+    if recovery:
+        state=_read_state(adapter,kind,value,bearer)
+        if state!=bool(previous[0]):raise ValueError("tumblr_filter_reconcile_required")
+        with closing(_db(drafts)) as db,db:
+            db.execute("UPDATE tumblr_filter_receipts SET state='verified',updated=? WHERE owner=? AND kind=? AND target_hash=? AND state IN ('reserved','unknown') AND desired=?",
+                       (int(time.time()),*key,previous[0]))
+        if state!=desired:raise ValueError("tumblr_filter_previous_resolved_request_again")
+        return {"verified":True,"external":True,"summary":"前回の変更結果を照合しました。再送していません。"}
+    # Atomic reservation prevents a different process sending the same target.
+    with closing(_db(drafts)) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        current=db.execute("SELECT state FROM tumblr_filter_receipts WHERE owner=? AND kind=? AND target_hash=?",key).fetchone()
+        if current and current[0] in ("reserved","unknown"):
+            raise ValueError("tumblr_filter_reconcile_required")
+        db.execute("INSERT INTO tumblr_filter_receipts VALUES(?,?,?,?,?,?) "
+                   "ON CONFLICT(owner,kind,target_hash) DO UPDATE SET desired=excluded.desired,state=excluded.state,updated=excluded.updated",
+                   (*key,int(desired),"reserved",int(time.time())))
+    def mark(state):
+        with closing(_db(drafts)) as db,db:
+            db.execute("UPDATE tumblr_filter_receipts SET state=?,updated=? WHERE owner=? AND kind=? AND target_hash=? AND desired=?",
+                       (state,int(time.time()),*key,int(desired)))
+    rejected=None
+    try:
+        writer.change(kind,value,desired,bearer,budget)
+    except Rejected as exc:
+        rejected=exc.code
+        if rejected!=400:
+            mark("rejected")
+            raise
+    except (ValueError,OSError,TimeoutError):
+        mark("unknown")
+        raise ValueError("tumblr_filter_effect_unknown") from None
+    try:
+        actual=_read_state(adapter,kind,value,bearer)
+    except (ValueError,OSError,TimeoutError):
+        mark("unknown" if rejected is None else "rejected")
+        raise ValueError("tumblr_filter_readback_unavailable") from None
+    if actual!=desired:
+        mark("unknown" if rejected is None else "rejected")
+        raise ValueError("tumblr_filter_readback_mismatch")
+    mark("verified")
+    return {"verified":True,"external":True,
+            "summary":"Tumblrのフィルター状態を公式APIで確認しました。"+("既に希望状態です。" if rejected else "変更後の状態を照合済みです。"),
+            "view":{"kind":"records","status":"connected","title":"フィルター確認結果",
+                    "columns":["name","value"],"rows":[{"name":value,"value":"登録済み" if desired else "解除済み"}],"total":1}}
