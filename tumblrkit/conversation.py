@@ -359,9 +359,9 @@ def step(dialog):
         details.append(label + ": " + datetime.fromtimestamp(stamp, _JST).strftime("%Y-%m-%d %H:%M:%S JST"))
     if action in LOCAL_CONFIRM:
         if action in OFFICIAL_OPERATIONS and OFFICIAL_OPERATIONS[action].confirmation:
-            from tumblrkit.filter_mutations import validate_target
+            from tumblrkit.filter_mutations import validate_target, FILTER_CHANGES
             try:
-                details.append("対象: "+validate_target(fields.get("target")))
+                details.append("対象: "+validate_target(fields.get("target"),FILTER_CHANGES[action][0]))
             except ValueError:
                 dialog["fields"].pop("target",None)
                 return {"kind":"ask","action":action,"text":"フィルター対象の文字列を確認してください。実行していません。"}
