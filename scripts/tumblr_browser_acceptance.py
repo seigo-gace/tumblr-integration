@@ -164,6 +164,7 @@ def main():
                     print("CHROMIUM_UNIFIED_DASHBOARD_ENTRY_AND_CONTINUATION=PASS",flush=True)
                     # An API acknowledgement does not establish its actual effect.
                     def acknowledge(route):
+                        import json
                         route.fulfill(status=200,content_type="application/json",body=json.dumps({
                             "state":"completed","text":"公式API応答のみ確認","executed":True,
                             "effect_verification":"acknowledged","provider":"conversation"}))
