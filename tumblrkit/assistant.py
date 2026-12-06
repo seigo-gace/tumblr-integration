@@ -544,7 +544,7 @@ class Assistant:
 
     # These read owners return the same verified discovery view contract.
     # A fresh result plan cannot mix a write or an arbitrary provider request.
-    RESULT_SOURCES=frozenset(("discovery.01","discovery.02","discovery.03","discovery.04","discovery.05","tumblr_api.blog_posts"))
+    RESULT_SOURCES=frozenset(("discovery.01","discovery.02","discovery.03","discovery.04","discovery.05","tumblr_api.blog_posts","tumblr_api.tagged"))
 
     def _available(self):
         if self.providers is not None:
