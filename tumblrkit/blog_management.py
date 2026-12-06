@@ -103,13 +103,14 @@ def _observe(adapter,owner,action,fields,bearer):
     if key in ("block_add","block_remove","block_bulk"):
         data=_response(adapter,base+"/blocks?offset=0&limit=20",bearer)
         values=data.get("blocked_tumblelogs") if isinstance(data,dict) else None
-        if not isinstance(values,list) or any(not isinstance(x,dict) or not isinstance(x.get("name"),str) for x in values):
+        if not isinstance(values,list) or len(values)>20 or any(not isinstance(x,dict) or not isinstance(x.get("name"),str) for x in values):
             raise ValueError("management_readback_invalid")
         names={normalize_blog(x["name"]) for x in values}
         targets=set(fields["target"].split(","))
         if key!="block_remove" and targets<=names:return True
         if key=="block_remove" and targets & names:return False
-        if len(values)>=20 or isinstance(data.get("_links"),dict) and data["_links"].get("next"):
+        links=data.get("_links")
+        if len(values)>=20 or not isinstance(links,dict) or ("next" in links and links["next"] is not None):
             return None
         return key=="block_remove"
     if key=="queue_reorder":
@@ -179,7 +180,8 @@ def _perform(adapter,action,payload,drafts,writer,rejected_type):
         mark("verified")
         return {"verified":True,"external":True,"summary":desc+"公式APIの状態を照合しました。"}
     mark("acknowledged")
-    return {"verified":True,"external":True,"summary":desc+"公式APIの成功応答を確認しました。独立した状態読戻しは未確認です。"}
+    return {"verified":True,"external":True,"effect_verification":"acknowledged",
+            "summary":desc+"公式APIの成功応答を確認しました。独立した状態読戻しは未確認です。"}
 
 
 def perform(adapter,action,payload,drafts,writer,rejected_type):

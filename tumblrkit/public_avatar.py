@@ -53,7 +53,10 @@ class AvatarTransport:
                 final=response.geturl()
                 data=response.read(MAX_REPLY+1)
                 content_type=response.headers.get_content_type()
-        except (HTTPError,URLError,OSError,TimeoutError):
+        except HTTPError as exc:
+            if exc.code==429:raise ValueError("tumblr_rate_limited") from None
+            raise ValueError("tumblr_avatar_unavailable") from None
+        except (URLError,OSError,TimeoutError):
             raise ValueError("tumblr_avatar_unavailable") from None
         if (not safe_image_url(final,allow_api=True) or content_type!="image/png"
                 or not 33<=len(data)<=MAX_REPLY or data[:8]!=PNG or data[12:16]!=b"IHDR"):
@@ -75,7 +78,12 @@ def perform(adapter,payload):
         raise ValueError("tumblr_budget_unavailable")
     budget.reserve(1)
     transport=getattr(adapter,"avatar_transport",None) or AvatarTransport()
-    final=transport.get(target,size)
+    try:
+        final=transport.get(target,size)
+    except ValueError as exc:
+        if str(exc)=="tumblr_rate_limited":
+            budget.pause_after_limit()
+        raise
     if not safe_image_url(final,allow_api=True):
         raise ValueError("tumblr_avatar_response_invalid")
     row={"name":target,"value":str(size)+"×"+str(size),"url":final}

@@ -19,6 +19,7 @@ class Fixture:
         self.queue=["10","20","30"]
         self.unknown=False
         self.partial=False
+        self.missing_links=False
 
     def reserve(self,n):self.calls.append(("reserve",n))
     def get(self,path,bearer):
@@ -26,6 +27,7 @@ class Fixture:
         if path=="/v2/user/info":result={"user":{"blogs":[{"name":"owner"}]}}
         elif "/blocks?" in path:
             result={"blocked_tumblelogs":[{"name":x} for x in sorted(self.blocks)]}
+            if not self.missing_links:result["_links"]={}
             if self.partial:result["_links"]={"next":{"href":"/unsafe"}}
         elif "/posts/queue?" in path:result={"posts":[{"id_string":x} for x in self.queue]}
         else:raise AssertionError(path)
@@ -146,3 +148,38 @@ class BlogManagementTests(unittest.TestCase):
             FilterWriter().send(path,method,body,status,"token",Fixture())
             req=build.return_value.open.call_args.args[0]
             self.assertEqual(json.loads(req.data),{"blocked_tumblelogs":"one,two","force":False})
+
+    def test_missing_pagination_is_not_proof_of_block_removal(self):
+        f=Fixture();f.missing_links=True;f.blocks={"source"}
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            with self.assertRaisesRegex(ValueError,"management_readback_unresolved"):
+                perform(reader(f),"tumblr_api.block_remove",{"target":"source"},drafts)
+            f.missing_links=False
+            result=perform(reader(f),"tumblr_api.block_remove",{"target":"source"},drafts)
+            self.assertIn("再送していません",result["summary"])
+            self.assertEqual(len([x for x in f.calls if x[0]=="write"]),1)
+
+    def test_acknowledged_write_is_not_verified_dependency(self):
+        from tumblrkit.assistant import Assistant,ScriptedProvider
+        from tests.test_dependent_plan import plan_step
+        f=Fixture()
+        seen=[]
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            def owner(action,fields):
+                seen.append(action)
+                return perform(reader(f),action,fields,drafts) if action=="tumblr_api.queue_shuffle" else {"verified":True,"summary":"完了"}
+            model=ScriptedProvider("openrouter",{"dependent_operations":[
+                plan_step("shuffle","tumblr_api.queue_shuffle"),
+                plan_step("dependent","tumblr_api.limits",{},["shuffle"]),
+                plan_step("independent","media.07")]},paid=False)
+            assistant=Assistant(providers=[model],catalog_perform=owner)
+            first=assistant.turn("投稿管理の処理と利用上限を順に進めたい",session_id="owner")
+            self.assertEqual(first["state"],"confirmation_required",first)
+            final=assistant.turn(confirm=True,session_id="owner",request_id=first["request_id"])
+            if final["state"]=="input_required":
+                final=assistant.turn("続ける",session_id="owner",request_id=final["request_id"])
+            self.assertEqual([x["state"] for x in final["execution_steps"]],["UNKNOWN","SKIPPED","SUCCEEDED"])
+            self.assertEqual(seen,["tumblr_api.queue_shuffle","media.07"])
+            self.assertNotEqual(final["state"],"completed")
