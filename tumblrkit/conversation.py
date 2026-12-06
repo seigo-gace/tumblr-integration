@@ -238,6 +238,10 @@ def _commands(text, spans):
 
 
 def advance_dialog(dialog):
+    if dialog.get("dependent_plan"):
+        from tumblrkit.dependent_plan import advance
+        advance(dialog)
+        return
     item = dialog["queue"].pop(0)
     if isinstance(item, str):
         dialog["current"], dialog["fields"] = item, {}
