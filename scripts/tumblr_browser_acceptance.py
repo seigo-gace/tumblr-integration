@@ -212,7 +212,15 @@ def main():
                     with page.expect_response(lambda res:res.url==base+"/assistant"):
                         page.locator("#send").click()
                     expect(page.locator("#messages")).to_contain_text("t:AbCd123")
-                    expect(page.locator("#messages").get_by_role("columnheader",name="UUID",exact=True)).to_be_visible()
+                    # Responsive record cards intentionally hide table headers.
+                    # Verify the actual UUID-labelled cell in both layouts.
+                    uuid_cell=page.locator('#messages td[data-label="UUID"]').filter(has_text="t:AbCd123")
+                    expect(uuid_cell).to_be_visible()
+                    expect(uuid_cell).to_have_text("t:AbCd123")
+                    page.set_viewport_size({"width":390,"height":844})
+                    expect(uuid_cell).to_be_visible()
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+                    page.set_viewport_size({"width":1280,"height":900})
                     with page.expect_response(lambda res:res.url==base+"/assistant"):
                         page.get_by_role("button",name="公式APIから次のページを取得").last.click()
                     expect(page.locator("#messages")).to_contain_text("次の投稿")
