@@ -238,6 +238,10 @@ def _commands(text, spans):
 
 
 def advance_dialog(dialog):
+    if dialog.get("dependent_plan"):
+        from tumblrkit.dependent_plan import advance
+        advance(dialog)
+        return
     item = dialog["queue"].pop(0)
     if isinstance(item, str):
         dialog["current"], dialog["fields"] = item, {}
@@ -459,8 +463,12 @@ def _option(choices, text):
 def _plain(text):
     if not text:
         return None
+    # A loose substring must not silently discard the rest of a compound
+    # request. Only an isolated alias with a simple read verb is local.
+    compact=re.sub(r"\s+","",text).strip("。！!？?")
     for phrase, action in _PLAIN:
-        if phrase in text:
+        if re.fullmatch(r"(?:今の|現在の|自分の|残りの|Tumblrの)?"+re.escape(phrase)
+                        +r"(?:一覧|状態|状況|数|を|が|は|の)*(?:確認(?:して|しろ|する|したい)?|見(?:る|て|せて|たい)|教えて|表示(?:して|する)?|取得(?:して|する)?)?(?:ください)?",compact):
             return action
     return None
 

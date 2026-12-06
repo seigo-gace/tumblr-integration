@@ -26,6 +26,7 @@ from tumblrkit.conversation import (
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
 from tumblrkit.result_operations import compose as compose_results, validate_steps
+from tumblrkit import dependent_plan
 from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS
 
 MODULES = (
@@ -526,7 +527,7 @@ class Assistant:
             if (re.fullmatch(r"(?:はい|実行して|実行|承認|確認しました|お願いします)[。！!]*",message)
                     or (isinstance(item,tuple) and item[0]=="engagement.follow" and direct==("follow",""))):
                 args["confirm"]=True
-            elif (isinstance(item,dict) and item.get("kind")=="bulk_follow") or not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
+            elif record["dialog"].get("dependent_plan") or (isinstance(item,dict) and item.get("kind")=="bulk_follow") or not (direct or tag_registration_request(message) or find_actions(redact(message)) or registered_patrol(message)):
                 return self._pack("confirmation_required", "表示した対象を実行する場合は「実行して」と返信するか、別の対象を指定してください。",
                                   False, recovery=True, request_id=request_id)
         # Serialize the existing stateful engine and restore direct-call state.
@@ -589,6 +590,7 @@ class Assistant:
             if response.get("state") == "completed" and self.dialog.get("result_steps") and (remembered or self.dialog.get("result_snapshot") and self.dialog.get("registered_active") is False):
                 steps=self.dialog.pop("result_steps")
                 response=self._append_result_candidates(response, steps)
+            response=dependent_plan.report(self.dialog,response)
             confirmation = response.get("state") == "confirmation_required"
             waiting = (not confirmation and response.get("state") == "guidance"
                        and bool(self.dialog.get("current") or self.dialog.get("queue")
@@ -664,6 +666,10 @@ class Assistant:
                 and not self.dialog.get("queue") and not self.dialog.get("registered_active")):
             self.dialog["choices"]=goals[0]
             return self._drain(goals)
+        if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")) and (selected_action is not None or catalog_action is not None):
+            return self._pack("guidance","進行中の計画を保持しました。別の作業として開始してください。",False,recovery=True)
+        if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
+            return self._conversation(redact((message or "").strip()),goals)
         if catalog_action in OFFICIAL_OPERATIONS:
             return self._execute_owner(catalog_action, catalog_payload if isinstance(catalog_payload,dict) else {})
         if catalog_action in CATALOG_FIELDS:
@@ -814,13 +820,24 @@ class Assistant:
             return self._pack("guidance",redact("\n".join(x for x in (reply,question) if x) or "説明を生成できませんでした。")+"\n操作は実行していません。"+omitted,
                               False,recovery=True,provider=provider_name)
         if "result_steps" in plan:
-            if action or target or question or plan.get("fields") or "operations" in plan or not self.dialog.get("result_snapshot"):
+            if action or target or question or plan.get("fields") or "operations" in plan or "dependent_operations" in plan or not self.dialog.get("result_snapshot"):
                 return self._pack("invalid_response","取得済み結果の操作計画を確認できません。実行していません。",False,recovery=True,provider=provider_name)
             try:
                 validate_steps(plan["result_steps"])
             except ValueError:
                 return self._pack("invalid_response","結果の絞り込み計画が不正です。実行していません。",False,recovery=True,provider=provider_name)
             return self._append_result_candidates(self._pack("completed","取得済みの結果を使用します。",False,provider=provider_name),plan["result_steps"])
+        if "dependent_operations" in plan:
+            if action or target or question or plan.get("fields") or "operations" in plan or "result_steps" in plan:
+                return self._pack("invalid_response","依存計画と別の命令を混在させられません。実行していません。",False,recovery=True,provider=provider_name)
+            try:
+                commands=dependent_plan.normalize(plan["dependent_operations"],OPERATION_FIELDS,extract(cleaned))
+            except ValueError:
+                return self._pack("invalid_response","依存計画の操作・参照・入力が不正です。実行していません。",False,recovery=True,provider=provider_name)
+            self.dialog=blank_dialog()
+            dependent_plan.initialize(self.dialog,commands)
+            self.dialog["ai_provider"]=provider_name
+            return self._drain(goals)
         if "operations" in plan:
             # Multi-step plans reuse the existing ordered conversation queue.
             # Validate the complete plan before any operation can execute.
@@ -959,7 +976,11 @@ class Assistant:
             "questionが必要な場合は実行を指示しない。権利承諾は利用者本人だけが入力する。"
             + ("" if compose else "。複数の独立した依頼を一緒に実行する場合はactionを空にし、operationsに実行順で最大8件の"
                "オブジェクト（各actionは79操作のID、fieldsは対応する入力）を入れる。単一操作と混在させない。"
-               "単一操作の場合はoperationsキーを出さない。前の操作で初めて判明するIDは推測せず、その項目を省略する。"
+               "単一操作の場合はoperationsキーを出さない。前の操作で初めて判明するIDは推測しない。"
+               "依存する計画はoperationsの代わりにdependent_operationsを返す。各段はid,action,fields,depends_onだけ。"
+               "idは一意、depends_onは先行段IDの配列。先行段の実行結果のdraft_id、campaign_id、schedule_idを使う場合は"
+               "同じ名前の入力に {\\\"from\\\":\\\"先行段ID\\\",\\\"key\\\":\\\"draft_id\\\"} のような参照を設定する。"
+               "不明な対象や権利承諾を作らない。依存段の成功と出力確認がない場合は後続段は実行されない。"
                "複合応答の例: {\\\"operations\\\":[{\\\"action\\\":\\\"library.03\\\",\\\"fields\\\":{\\\"candidate_id\\\":\\\"example:1\\\"}},{\\\"action\\\":\\\"library.01\\\",\\\"fields\\\":{}}]}。例のIDは使わない。")
             + "。選択目的: " + "・".join(goals or [])
             + "。複数の目的は必ず考慮するが、未接続操作は実行済みと主張しない。"
@@ -1056,6 +1077,15 @@ class Assistant:
                     False, recovery=True, request_id=request_id)
             self.pending.clear()
             self.dialog = blank_dialog()
+        if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
+            if text.strip() in ("続ける","続けて","続行") and not self.dialog.get("current"):
+                return self._drain(goals)
+            if find_actions(text):
+                return self._pack("guidance","実行中の依存計画とは別の操作です。未処理の計画を保持しています。新しい操作は別の作業として開始してください。",False,recovery=True)
+            if self.dialog.get("current"):
+                ingest(self.dialog,text)
+                return self._drain(goals)
+            return self._pack("guidance","残りの計画を続ける場合は「続ける」と指示してください。",False,recovery=True)
         if self.dialog.get("registered_active") and not self.dialog.get("paused"):
             if text.strip() in ("続ける", "続けて", "続きを取得", "続行", "はい"):
                 return self._registered_batch(goals)
@@ -1190,19 +1220,26 @@ class Assistant:
             if decision["kind"] == "done":
                 break
             if decision["kind"] == "ask":
+                dependent_plan.mark(self.dialog,{},wait="NEEDS_INPUT")
                 response = self._pack("guidance", "\n".join(texts + [decision["text"]]), False,
                                       recovery=True, action=decision["action"], provider="conversation")
                 break
             if decision["kind"] == "confirm":
                 response = self._hold(decision)
+                if response.get("state")=="confirmation_required":
+                    dependent_plan.mark(self.dialog,response,wait="NEEDS_USER_ACTION")
+                else:
+                    dependent_plan.mark(self.dialog,response)
                 if texts:
                     response["text"] = "\n".join(texts) + "\n" + response["text"]
                 break
             response = self._run_decision(decision)
             if response["state"] == "confirmation_required":
+                dependent_plan.mark(self.dialog,response,wait="NEEDS_USER_ACTION")
                 if texts:
                     response["text"] = "\n".join(texts) + "\n" + response["text"]
                 break
+            dependent_plan.mark(self.dialog,response)
             if response["state"] != "completed":
                 if texts:
                     response["text"] = "\n".join(texts) + "\n" + response["text"]
@@ -1247,6 +1284,8 @@ class Assistant:
             response = self._pack("guidance", "\n".join(texts + [
                 "残りの操作があります。「続ける」で再開できます。"]), False,
                 recovery=True, provider="conversation")
+        if response is None and self.dialog.get("dependent_plan"):
+            response = self._pack("failed","依存関係を満たす残りの操作はありません。",False,recovery=True,provider="conversation")
         if response is None:
             response = self._pack("guidance", "やりたい操作名を書いてください。実行はまだしていません。",
                                   False, recovery=True, provider="conversation")
@@ -1381,6 +1420,8 @@ class Assistant:
                 context[key] = value
         if context:
             response["next_context"] = context
+        if action in dependent_plan.OUTPUTS:
+            response["verified_outputs"]={k:result[k] for k in dependent_plan.OUTPUTS[action] if k in result and context.get(k)==result[k]}
         if action == "discovery.01":
             response["view"] = self._result_view("tumblr.discover", result)
         if action=="discovery.06" and isinstance(result.get("tags"),list):
@@ -1878,6 +1919,7 @@ class Assistant:
         if not self.dialog.get("paused"):
             return response
         self.dialog["paused"] = False
+        dependent_plan.mark(self.dialog,response)
         if self.dialog.get("registered_follow_active") and response.get("state")!="completed":
             self.dialog["current"]=None
             self.dialog["fields"]={}
