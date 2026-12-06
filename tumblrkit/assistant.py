@@ -504,17 +504,18 @@ class Assistant:
         """Restore read context only; never restore pending execution or approval."""
         with self._turn_lock:
             try:
-                rows=self.snapshot_store.load(token) if self.snapshot_store else None
+                state=self.snapshot_store.load_state(token) if self.snapshot_store else None
             except (ValueError,OSError,sqlite3.Error):
-                rows=None
-            if not rows:
+                state=None
+            if state is None:
                 return self._pack("failed","保存済みの取得結果を復元できません。外部操作は行っていません。",False)
-            rows=[dict(row,result_index=i) for i,row in enumerate(rows,1)]
-            view=compose_results(rows,[{"op":"candidates","actions":["view"]}])
+            rows=[dict(row,result_index=row.get("result_index",i)) for i,row in enumerate(state["rows"],1)]
+            active=state.get("selection")
+            view=compose_results(active if isinstance(active,list) else rows,[{"op":"candidates","actions":["view"]}])
             view["title"]="前回の取得済み結果"
             context=uuid.uuid4().hex
             self._scoped_turns[(session_id,context)]={"kind":"context",
-                "dialog":{**blank_dialog(),"last_rows":rows,"result_snapshot":rows},
+                "dialog":{**blank_dialog(),"last_rows":rows,"result_snapshot":rows,"result_selection":active},
                 "pending":{},"goals":[],"expires":time.monotonic()+12*60*60}
             response=self._pack("completed","取得済みの読取結果を復元しました。実行待ち・承認は復元していません。",False)
             response.update(context_id=context,view=view,resume_snapshot=token)
@@ -585,6 +586,7 @@ class Assistant:
             self._save_plan()
             previous_rows=list(self.dialog.get("last_rows",[]))
             previous_snapshot=list(self.dialog.get("result_snapshot",[]))
+            previous_selection=self.dialog.get("result_selection")
             suspended=None
             direct=single_owner_request(args["message"])
             registration=tag_registration_request(args["message"])
@@ -629,6 +631,8 @@ class Assistant:
                 self.dialog["last_rows"]=previous_rows
             if previous_snapshot and "result_snapshot" not in self.dialog:
                 self.dialog["result_snapshot"]=previous_snapshot
+            if previous_selection is not None and "result_selection" not in self.dialog:
+                self.dialog["result_selection"]=previous_selection
             remembered=self._remember_result(response)
             if response.get("state") == "completed" and self.dialog.get("result_steps") and (remembered or self.dialog.get("result_snapshot") and self.dialog.get("registered_active") is False):
                 steps=self.dialog.pop("result_steps")
@@ -640,7 +644,7 @@ class Assistant:
                        and bool(self.dialog.get("current") or self.dialog.get("queue")
                                 or self.dialog.get("choices") or self.dialog.get("tag_queue")
                                 or self.dialog.get("follow_after") or self.dialog.get("follow_queue")
-                                or self.dialog.get("single_wait") or self.dialog.get("single_follow_pending") or self.dialog.get("bulk_follow_queue")))
+                                or self.dialog.get("single_wait") or self.dialog.get("single_follow_pending") or self.dialog.get("bulk_follow_queue") or self.dialog.get("tag_import_mode")))
             if confirmation or waiting:
                 next_id = response.get("request_id") if confirmation else None
                 next_id = next_id or uuid.uuid4().hex
@@ -662,12 +666,13 @@ class Assistant:
                     "kind":"context","dialog":{**blank_dialog(),
                                               "last_rows":self.dialog.get("last_rows",[]),
                                               "result_snapshot":self.dialog.get("result_snapshot",[]),
+                                              "result_selection":self.dialog.get("result_selection"),
                                               "model_question":self.dialog.get("model_question")},
                     "pending":{},"goals":list(args["goals"] or []),
                     "expires":now+12*60*60}
                 if self.snapshot_store and self.dialog.get("result_snapshot"):
                     try:
-                        token=self.snapshot_store.save(self.dialog["result_snapshot"])
+                        token=self.snapshot_store.save(self.dialog["result_snapshot"],self.dialog.get("result_selection"))
                         if token:response["resume_snapshot"]=token
                     except (ValueError,OSError,sqlite3.Error):
                         response["resume_unavailable"]=True
@@ -772,7 +777,7 @@ class Assistant:
                             self.dialog["choices"]="巡回"
                             self.dialog["result_steps"]=steps
                             return self._drain(goals)
-                    elif self.dialog.get("result_snapshot") and re.search(r"その中|この中|今回の|直近の|さっきの|前回の|取得済み|巡回結果|絞り込|動画だけ|画像だけ",candidate_text) and ("候補" in candidate_text or "だけ" in candidate_text or "絞" in candidate_text):
+                    elif self.dialog.get("result_snapshot") and re.search(r"その中|この中|今回の|直近の|さっきの|前回の|取得済み|巡回結果|絞り込|動画だけ|画像だけ",candidate_text) and ("候補" in candidate_text or "だけ" in candidate_text or "絞" in candidate_text or re.search(r"(その中|この中)から",candidate_text) and not re.search(r"[0-9]+(?:番|件目)",candidate_text)):
                         return self._append_result_candidates(self._pack("completed","取得済みの結果を使用します。",False,provider="conversation"),steps)
             if self.dialog.get("bulk_follow_queue"):
                 if uttered in ("続ける","続行","続けて"):
@@ -1524,12 +1529,14 @@ class Assistant:
 
     def _append_result_candidates(self,response,steps):
         try:
-            view=compose_results(self.dialog.get("result_snapshot",[]),steps)
+            active=self.dialog.get("result_selection")
+            view=compose_results(active if isinstance(active,list) else self.dialog.get("result_snapshot",[]),steps)
         except ValueError:
             response["text"]+="\\n候補の計画を検証できませんでした。追加操作は行っていません。"
             return response
         prior=response.get("views") or ([response["view"]] if isinstance(response.get("view"),dict) else [])
         response["views"]=prior+[view]
+        self.dialog["result_selection"]=list(view["rows"])
         response["text"]+="\\n取得済み結果から候補 "+str(view["total"])+"件。対象ごとの操作を選択できます。追加の外部操作はまだ行っていません。"
         return response
 
@@ -1575,10 +1582,12 @@ class Assistant:
         if fresh:
             self.dialog["last_rows"]=rows
             self.dialog["result_snapshot"]=snapshot
+            self.dialog.pop("result_selection",None)
         return fresh
 
     def _single_owner_action(self,kind,target):
-        rows=self.dialog.get("last_rows",[])
+        active=self.dialog.get("result_selection")
+        rows=active if isinstance(active,list) else self.dialog.get("last_rows",[])
         # New explicit instruction supersedes any unrelated pending operation.
         self.pending.clear()
         self.dialog=blank_dialog()
@@ -1591,9 +1600,9 @@ class Assistant:
         chosen=None
         if number:
             n=int(number.group(1))
-            if not 1<=n<=len(rows):
+            chosen=next((r for r in rows if r.get("result_index")==n),None)
+            if chosen is None:
                 return ask("表示した候補の番号を指定してください。")
-            chosen=rows[n-1]
         reference=target in ("","この","その","この投稿","その投稿","このブログ","そのブログ","さっきの投稿","さっきのブログ")
         if chosen is None and reference:
             post_operation=kind in ("original","original_read") or kind in OPERATION_FIELDS
@@ -1686,7 +1695,8 @@ class Assistant:
         return response
 
     def _natural_bulk_follow(self, mode, targets):
-        rows=self.dialog.get("last_rows",[])
+        active=self.dialog.get("result_selection")
+        rows=active if isinstance(active,list) else self.dialog.get("last_rows",[])
         if mode=="names":
             names=targets
         elif mode=="all":
@@ -1808,6 +1818,7 @@ class Assistant:
         self.dialog = blank_dialog()
         self.dialog["last_rows"] = []
         self.dialog["result_snapshot"] = []
+        self.dialog["result_selection"] = None
         self.dialog["follow_after"] = bool(follow)
         self.dialog["follow_blogs"] = []
         self.dialog["tag_queue"] = []
