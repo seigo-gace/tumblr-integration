@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from tumblrkit.action_catalog import BRIDGE_ROUTES, BY_ID, CATALOG
 from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS, FIELDS as OFFICIAL_FIELDS
+from tumblrkit.official_controls import CONTROLS, FIELDS as CONTROL_FIELDS, target_value
 
 # One question at a time, in this order. Bridge confirmation stays in the
 # existing preview; local confirmation uses the catalog flag.
@@ -60,7 +61,7 @@ FIELDS = {
     "analytics.08": ("campaign_id",), "analytics.09": (), "analytics.10": (),
     "analytics.11": ("period",),
 }
-ALL_FIELDS = {**FIELDS, **OFFICIAL_FIELDS}
+ALL_FIELDS = {**FIELDS, **OFFICIAL_FIELDS, **CONTROL_FIELDS}
 BRIDGE_TARGET_FIELD = {
     "discovery.04": "target", "discovery.05": "target",
     "publisher.07": "draft_id", "publisher.10": "target",
@@ -71,7 +72,7 @@ BRIDGE_TARGET_FIELD = {
 LOCAL_CONFIRM = frozenset(
     action.action_id for action in CATALOG
     if action.confirmation and action.action_id not in BRIDGE_ROUTES
-) | frozenset({"engagement.07"})
+) | frozenset({"engagement.07"}) | frozenset(CONTROLS)
 QUESTIONS = {
     "text": "本文を書いてください。",
     "expected_text": "現在の本文を書いてください。",
@@ -134,7 +135,7 @@ LABELS = (
     ("登録解除", "mode"), ("添付ID", "attachment_ids"),
     ("動画ジョブ", "media_job_ids"), ("適用タグ", "apply"),
 )
-_NAMES = tuple(sorted([(item.name,item.action_id) for item in CATALOG]+[(op.name, ident) for ident,op in OFFICIAL_OPERATIONS.items()]+[("結果確認の案内を送る","campaign.08"),("期限切れを処理する","campaign.10")], key=lambda item: len(item[0]), reverse=True))
+_NAMES = tuple(sorted([(item.name,item.action_id) for item in CATALOG]+[(op.name, ident) for ident,op in OFFICIAL_OPERATIONS.items()]+[(op[0],ident) for ident,op in CONTROLS.items()]+[("結果確認の案内を送る","campaign.08"),("期限切れを処理する","campaign.10")], key=lambda item: len(item[0]), reverse=True))
 
 
 def blank_dialog():
@@ -216,6 +217,8 @@ def _wanted(action):
 
 def _required(action,fields=None):
     fields=fields or {}
+    if action in CONTROLS:
+        return CONTROL_FIELDS[action]
     if action in OFFICIAL_OPERATIONS:
         return tuple(k for k in ALL_FIELDS[action] if k not in OFFICIAL_OPERATIONS[action].optional)
     multi=action in ("campaign.01","campaign.03") and fields.get("entry_mode") in ("channels","Tumblr・Telegramの条件別")
@@ -332,7 +335,7 @@ def step(dialog):
     if not action:
         return {"kind": "done"}
     missing = [field for field in _required(action,dialog["fields"]) if field not in dialog["fields"]]
-    name = OFFICIAL_OPERATIONS[action].name if action in OFFICIAL_OPERATIONS else BY_ID[action].name
+    name = CONTROLS[action][0] if action in CONTROLS else OFFICIAL_OPERATIONS[action].name if action in OFFICIAL_OPERATIONS else BY_ID[action].name
     if missing:
         question = _ASK.get((action, missing[0]), "「" + name + "」の" + QUESTIONS[missing[0]])
         return {"kind": "ask", "action": action,
@@ -357,6 +360,13 @@ def step(dialog):
         fields[field] = str(stamp)
         label = "締切" if field == "deadline" else "予約日時"
         details.append(label + ": " + datetime.fromtimestamp(stamp, _JST).strftime("%Y-%m-%d %H:%M:%S JST"))
+    if action in CONTROLS:
+        try:
+            target=target_value(fields)
+        except ValueError:
+            dialog["fields"].pop("target",None)
+            return {"kind":"ask","action":action,"text":"対象の文字列を確認してください。実行していません。"}
+        return {"kind":"confirm","action":action,"fields":{"target":target},"text":name+"： "+target+"。この対象の設定を変更します。確認を押すまで実行しません。"}
     if action in LOCAL_CONFIRM:
         note = ("\n" + "\n".join(details)) if details else ""
         return {"kind": "confirm", "action": action, "fields": fields,
@@ -365,7 +375,7 @@ def step(dialog):
 
 
 def operation_names():
-    return ",".join([item.action_id + ":" + item.name for item in CATALOG]+[ident+":"+op.name for ident,op in OFFICIAL_OPERATIONS.items()])
+    return ",".join([item.action_id + ":" + item.name for item in CATALOG]+[ident+":"+op.name for ident,op in OFFICIAL_OPERATIONS.items()]+[ident+":"+op[0] for ident,op in CONTROLS.items()])
 
 
 def operation_field_schema():

@@ -91,3 +91,30 @@ class ResultOperationsTests(unittest.TestCase):
         out=assistant.turn("その中から動画だけ",request_id=first["context_id"],session_id="other")
         self.assertEqual(out["state"],"failed")
         self.assertEqual(len(adapter.calls),1)
+
+    def test_refine_active_selection_and_restore_without_scope_expansion(self):
+        adapter=ReadAdapter()
+        with app(adapters={"tumblr":adapter}) as (server,root,oauth):
+            first=request(server,selected_action="tumblr.discover",selected_target="tag:art")
+            videos=request(server,message="その中から動画だけ見せて",request_id=first["context_id"])
+            self.assertEqual([r["candidate_id"] for r in videos["views"][-1]["rows"]],["alpha:1","beta:3"])
+            selected=request(server,message="その中からリブログして",request_id=videos["context_id"])
+            self.assertEqual(selected["views"][-1]["candidate_actions"],["reblog"])
+            self.assertEqual([r["candidate_id"] for r in selected["views"][-1]["rows"]],["alpha:1","beta:3"])
+            restored=request(server,resume_snapshot=selected["resume_snapshot"])
+            self.assertEqual([r["candidate_id"] for r in restored["view"]["rows"]],["alpha:1","beta:3"])
+            self.assertEqual([r["result_index"] for r in restored["view"]["rows"]],[1,3])
+            self.assertEqual(len(adapter.calls),1)
+
+    def test_empty_selection_does_not_restore_original_candidates(self):
+        adapter=ReadAdapter()
+        with app(adapters={"tumblr":adapter}) as (server,root,oauth):
+            first=request(server,selected_action="tumblr.discover",selected_target="tag:art")
+            videos=request(server,message="その中から動画だけ見せて",request_id=first["context_id"])
+            empty=request(server,message="その中から画像だけ見せて",request_id=videos["context_id"])
+            self.assertEqual(empty["views"][-1]["rows"],[])
+            restored=request(server,resume_snapshot=empty["resume_snapshot"])
+            self.assertEqual(restored["view"]["rows"],[])
+            next_turn=request(server,message="その中からリブログして",request_id=restored["context_id"])
+            self.assertEqual(next_turn["views"][-1]["rows"],[])
+            self.assertEqual(len(adapter.calls),1)
