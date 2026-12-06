@@ -25,6 +25,7 @@ from tumblrkit.conversation import (
     single_owner_request, explicit_blog_target, bulk_follow_request,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
+from tumblrkit.result_operations import compose as compose_results, validate_steps
 
 MODULES = (
     "account", "discovery", "library", "media", "engagement",
@@ -517,6 +518,7 @@ class Assistant:
             self._scoped_turns.pop(key, None)
         try:
             previous_rows=list(self.dialog.get("last_rows",[]))
+            previous_snapshot=list(self.dialog.get("result_snapshot",[]))
             suspended=None
             direct=single_owner_request(args["message"])
             registration=tag_registration_request(args["message"])
@@ -559,7 +561,12 @@ class Assistant:
                         response["text"]+="「続ける」で再開します。"
             if previous_rows and "last_rows" not in self.dialog:
                 self.dialog["last_rows"]=previous_rows
+            if previous_snapshot and "result_snapshot" not in self.dialog:
+                self.dialog["result_snapshot"]=previous_snapshot
             self._remember_result(response)
+            if response.get("state") == "completed" and self.dialog.get("result_steps"):
+                steps=self.dialog.pop("result_steps")
+                response=self._append_result_candidates(response, steps)
             confirmation = response.get("state") == "confirmation_required"
             waiting = (not confirmation and response.get("state") == "guidance"
                        and bool(self.dialog.get("current") or self.dialog.get("queue")
@@ -578,14 +585,15 @@ class Assistant:
                     "dialog": self.dialog, "pending": self.pending,
                     "goals": list(args["goals"] or []), "expires": now + 12 * 60 * 60,
                 }
-            elif self.dialog.get("last_rows"):
+            elif self.dialog.get("last_rows") or self.dialog.get("result_snapshot"):
                 # Reuse the scoped continuation record for completed read context.
                 # It is not an approval and cannot be confirmed or replayed.
                 next_id=uuid.uuid4().hex
                 response["context_id"]=next_id
                 self._scoped_turns[(session_id,next_id)]={
-                    "kind":"context","dialog":{"last_rows":self.dialog["last_rows"],
-                                              **blank_dialog()},
+                    "kind":"context","dialog":{**blank_dialog(),
+                                              "last_rows":self.dialog.get("last_rows",[]),
+                                              "result_snapshot":self.dialog.get("result_snapshot",[])},
                     "pending":{},"goals":list(args["goals"] or []),
                     "expires":now+12*60*60}
             return response
@@ -641,6 +649,25 @@ class Assistant:
                              selected_action=action,selected_target=target)
         uttered = redact((message or "").strip())
         if selected_action is None:
+            # Only read-only candidate composition, never inferred external writes.
+            # The existing pending approval/queue still owns already selected work.
+            if not self.dialog.get("paused") and not self.dialog.get("bulk_follow_queue") and not self.dialog.get("current") and not self.dialog.get("registered_active"):
+                steps=self._candidate_request(uttered)
+                if steps:
+                    if "巡回" in uttered and ("後" in uttered or "して" in uttered) and not uttered.startswith(("今回の","直近の","さっきの","前回の")):
+                        patrol=registered_patrol(uttered)
+                        if patrol and "リブログ" not in uttered and "候補" not in uttered:
+                            pass  # preserve the existing explicitly requested per-target flow
+                        elif patrol:
+                            response=self._start_registered_patrol(False, goals)
+                            self.dialog["result_steps"]=steps
+                            return response
+                        else:
+                            self.dialog["choices"]="巡回"
+                            self.dialog["result_steps"]=steps
+                            return self._drain(goals)
+                    elif self.dialog.get("result_snapshot") and ("候補" in uttered or "だけ" in uttered or "絞" in uttered):
+                        return self._append_result_candidates(self._pack("completed","取得済みの結果を使用します。",False,provider="conversation"),steps)
             if self.dialog.get("bulk_follow_queue"):
                 if uttered in ("続ける","続行","続けて"):
                     return self._run_bulk_follow()
@@ -739,6 +766,14 @@ class Assistant:
         if consultation:
             return self._pack("guidance",redact("\n".join(x for x in (reply,question) if x) or "説明を生成できませんでした。")+"\n操作は実行していません。"+omitted,
                               False,recovery=True,provider=provider_name)
+        if "result_steps" in plan:
+            if action or target or question or plan.get("fields") or "operations" in plan or not self.dialog.get("result_snapshot"):
+                return self._pack("invalid_response","取得済み結果の操作計画を確認できません。実行していません。",False,recovery=True,provider=provider_name)
+            try:
+                validate_steps(plan["result_steps"])
+            except ValueError:
+                return self._pack("invalid_response","結果の絞り込み計画が不正です。実行していません。",False,recovery=True,provider=provider_name)
+            return self._append_result_candidates(self._pack("completed","取得済みの結果を使用します。",False,provider=provider_name),plan["result_steps"])
         if "operations" in plan:
             # Multi-step plans reuse the existing ordered conversation queue.
             # Validate the complete plan before any operation can execute.
@@ -882,6 +917,7 @@ class Assistant:
                "必要な事実が不足する場合はquestionを返し、本文を作らない。公開や他の操作を提案しない。"
                if compose else "")
             + ("。今回は説明のみ。actionは空、operationsは省略し、実行指示を返さない。" if consultation else "")
+            + ("。取得済み巡回結果が存在する。利用者が候補表示・絞り込みを求める場合のみactionを空にし、result_stepsを返せる。最大8段。opはtype（value: text/image/photo/video/audio/quote/link/chat/answer）、limit（value: 1から100の整数）、distinct_blogs（追加キーなし）、最後にcandidates（actions: follow/reblog/like/viewの配列）。外部書込はせず、利用者が対象を選ぶための候補表示だけを行う。" if self.dialog.get("result_snapshot") and not compose and not consultation else "")
             + "。利用者の文: " + cleaned
         )
         return self._complete_once(providers, prompt)
@@ -999,7 +1035,10 @@ class Assistant:
             return response
         patrol = registered_patrol(text)
         if patrol and not self.dialog.get("paused"):
-            return self._start_registered_patrol(patrol["follow"], goals)
+            steps=self.dialog.get("result_steps")
+            response=self._start_registered_patrol(False if steps else patrol["follow"], goals)
+            if steps:self.dialog["result_steps"]=steps
+            return response
         named = find_actions(text)
         current = self.dialog.get("current")
         brief = self.dialog.get("draft_brief", "")
@@ -1080,6 +1119,8 @@ class Assistant:
         prompt = choice_prompt(self.dialog)
         if prompt and not self.dialog.get("current") and not self.dialog.get("queue"):
             response = self._pack("guidance", prompt, False, recovery=True, provider="conversation")
+            if self.dialog.get("choices")=="巡回":
+                response["choices"]=[{"label":label,"message":message} for label,message in (("登録タグの新着","登録タグを巡回"),("フォロワー","フォロワー"),("フォロー先","フォロー先"),("指定タグ","タグ"),("指定ブログ・新着","新着"))]
             if goals:
                 response["plan"] = {"goals": list(goals), "recommendations": [],
                                     "not_connected_goals": [], "all_actions_count": 0,
@@ -1311,15 +1352,44 @@ class Assistant:
             if isinstance(blog,str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",blog) and blog not in found:
                 found.append(blog)
 
+    @staticmethod
+    def _candidate_request(text):
+        # This shortcut only builds a read-only result plan. No regex result
+        # can grant permission to perform an external mutation.
+        if not isinstance(text,str) or re.search(r"しない|するな|不要|やめ|しなく|なしで|方法|手順",text):
+            return None
+        actions=[name for word,name in (("フォロ","follow"),("リブログ","reblog"),("いいね","like")) if word in text]
+        kind="video" if "動画" in text else "image" if "画像" in text else None
+        if not actions and not kind:return None
+        steps=[]
+        if kind:steps.append({"op":"type","value":kind})
+        if actions==["follow"]:steps.append({"op":"distinct_blogs"})
+        steps.append({"op":"candidates","actions":actions or ["view"]})
+        return steps
+
+    def _append_result_candidates(self,response,steps):
+        try:
+            view=compose_results(self.dialog.get("result_snapshot",[]),steps)
+        except ValueError:
+            response["text"]+="\\n候補の計画を検証できませんでした。追加操作は行っていません。"
+            return response
+        prior=response.get("views") or ([response["view"]] if isinstance(response.get("view"),dict) else [])
+        response["views"]=prior+[view]
+        response["text"]+="\\n取得済み結果から候補 "+str(view["total"])+"件。対象ごとの操作を選択できます。追加の外部操作はまだ行っていません。"
+        return response
+
     def _remember_result(self,response):
         views=response.get("views") or ([response["view"]] if isinstance(response.get("view"),dict) else [])
         append_patrol=self.dialog.pop("append_patrol_rows",False)
         rows=list(self.dialog.get("last_rows",[]))
         indexed={(r.get("candidate_id") or "blog:"+r["blog"]):r for r in rows}
         patrol_seen=self.dialog.setdefault("patrol_seen_ids",set()) if append_patrol else set()
+        snapshot=list(self.dialog.get("result_snapshot",[])) if append_patrol else []
+        fresh=False
         for view in views:
-            if not isinstance(view,dict) or view.get("action")!="tumblr.discover":
+            if not isinstance(view,dict) or view.get("action")!="tumblr.discover" or view.get("candidate_selection"):
                 continue
+            fresh=True
             unique=[]
             duplicate_count=0
             for row in view.get("rows",[]):
@@ -1342,12 +1412,14 @@ class Assistant:
                     rows.append(record)
                     indexed[ident]=record
                 unique.append(row)
+            snapshot.extend(dict(r) for r in unique if isinstance(r,dict))
             if duplicate_count:
                 view["source_rows_count"]=len(view["rows"])
                 view["duplicate_count"]=duplicate_count
                 view["rows"]=unique
-        if any(isinstance(v,dict) and v.get("action")=="tumblr.discover" for v in views):
+        if fresh:
             self.dialog["last_rows"]=rows
+            self.dialog["result_snapshot"]=snapshot
 
     def _single_owner_action(self,kind,target):
         rows=self.dialog.get("last_rows",[])
@@ -1579,6 +1651,7 @@ class Assistant:
     def _start_registered_patrol(self, follow, goals):
         self.dialog = blank_dialog()
         self.dialog["last_rows"] = []
+        self.dialog["result_snapshot"] = []
         self.dialog["follow_after"] = bool(follow)
         self.dialog["follow_blogs"] = []
         self.dialog["tag_queue"] = []
