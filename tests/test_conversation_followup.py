@@ -307,6 +307,9 @@ const vm = require("node:vm");
 const source = fs.readFileSync(process.argv[1], "utf8");
 const start = source.indexOf("  let patrolTimer=");
 const end = source.indexOf("  // Real app-owned drafts", start);
+const scopeStart = source.indexOf("  const followSelection=new Set();");
+const scopeEnd = source.indexOf("  async function showFollowCandidates",scopeStart);
+assert.ok(scopeStart>=0&&scopeEnd>scopeStart,"production selection block missing");
 assert.ok(start >= 0 && end > start, "production send block missing");
 function harness() {
   const calls = [], notices = [], replies = [];
@@ -338,14 +341,14 @@ function harness() {
     };
   }
   const context = vm.createContext({
-    document: {getElementById: node, createElement: element},
+    document: {getElementById: node, createElement: element, querySelectorAll(){return [];}},
     setTimeout(fn,ms){assert.ok(ms>=1100&&ms<=60100);timers.set(++timerID,fn);return timerID;},
     clearTimeout(id){timers.delete(id);},
     messages,
     form: node("form"), confirm: node("confirm"), assist: node("assist"),
     connection: node("connection"), instruction: node("instruction"),
     sendButton: node("send"),
-    pendingFiles: [], followSelection: new Set(), updateFollowSelection() {}, display: text => notices.push(text),
+    pendingFiles: [], display: text => notices.push(text),
     renderView() {}, renderPlan() {}, resetDraftEdit() {},
     refreshAttachmentList() {}, displayAttachments() {},
     uploadAttachment() { throw Error("unexpected attachment"); },
@@ -366,7 +369,7 @@ function harness() {
     assert.ok(line, "missing production state: " + name);
     return line;
   }).join("\n");
-  vm.runInContext(declarations + "\n" + source.slice(start, end), context);
+  vm.runInContext(source.slice(scopeStart,scopeEnd)+"\n"+declarations+"\n"+source.slice(start,end),context);
   async function click(id, event = "click") {
     await node(id).handlers[event]({preventDefault() {}});
     await new Promise(resolve => setImmediate(resolve));
@@ -568,8 +571,7 @@ function harness() {
   {
     const h=harness();
     await h.send("巡回結果",{...h.done,context_id:"ctx-selected"});
-    h.context.followSelection.add("first");
-    h.context.followSelection.add("second");
+    vm.runInContext('followSelection.add("first");followSelection.add("second");',h.context);
     await h.send("選択したブログをまとめてフォローして",{state:"confirmation_required",request_id:"selected-batch",recovery:true,text:"確認"});
     assert.equal(h.calls[1].message,"一括フォロー\nfirst\nsecond");
     assert.equal(h.calls[1].request_id,"ctx-selected");
@@ -582,6 +584,17 @@ function harness() {
     const h=harness();
     await h.send("一括フォローして",h.done);
     assert.equal(h.calls[0].message,"一括フォローして");
+  }
+  {
+    const h=harness();
+    await h.send("巡回結果",{...h.done,context_id:"scoped-context"});
+    vm.runInContext('followSelection.add("old");activeFollowSelection=new Set(["filtered"]);',h.context);
+    await h.send("選択したブログをまとめてフォローして",{state:"confirmation_required",request_id:"scoped-batch",text:"確認",recovery:true});
+    assert.equal(h.calls[1].message,"一括フォロー\nfiltered");
+    h.replies.push({...h.done,bulk_follow_finished_target:"filtered"});
+    await h.click("confirm");
+    assert.equal(vm.runInContext("activeFollowSelection.size",h.context),0);
+    assert.equal(vm.runInContext('followSelection.has("old")',h.context),true);
   }
   for (const id of ["confirm", "abort", "draft"]) {
     const h = harness();
