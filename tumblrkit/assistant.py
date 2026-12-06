@@ -727,8 +727,11 @@ class Assistant:
         if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
             return self._conversation(redact((message or "").strip()),goals)
         if catalog_action in CONTROLS:
+            if not isinstance(catalog_payload,dict) or set(catalog_payload)-{"target"}:
+                return self._pack("invalid_response","変更操作の入力が不正です。実行していません。",False,recovery=True)
+            self.dialog=blank_dialog()
             self.dialog["current"]=catalog_action
-            self.dialog["fields"]=dict(catalog_payload) if isinstance(catalog_payload,dict) else {}
+            self.dialog["fields"]=dict(catalog_payload)
             return self._drain(goals)
         if catalog_action in OFFICIAL_OPERATIONS:
             return self._execute_owner(catalog_action, catalog_payload if isinstance(catalog_payload,dict) else {})
@@ -751,6 +754,11 @@ class Assistant:
                              selected_action=action,selected_target=target)
         uttered = redact((message or "").strip())
         if selected_action is None:
+            _, instruction=_extract_fields(uttered)
+            denied=[op[0] for op in CONTROLS.values() if
+                re.search(re.escape(op[0].removesuffix("する"))+r"(?:は)?(?:しない|するな|しなくて|せず|しません|不要)",instruction)]
+            if denied:
+                return self._pack("guidance","フィルターの変更を行わない指示を受け取りました。変更は実行していません。",False,provider="conversation")
             # Only read-only candidate composition, never inferred external writes.
             # The existing pending approval/queue still owns already selected work.
             if not self.dialog.get("paused") and not self.dialog.get("bulk_follow_queue") and not self.dialog.get("current") and not self.dialog.get("registered_active"):
