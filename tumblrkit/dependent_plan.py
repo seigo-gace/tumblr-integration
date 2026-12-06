@@ -6,6 +6,13 @@ network requests, inferred consent, or automatic retry of uncertain effects.
 import re
 
 STEP_ID=re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}")
+UNKNOWN_EFFECT_CODES=frozenset((
+    "tumblr_publish_uncertain","tumblr_publish_readback_unverified","tumblr_publish_reconcile_required",
+    "tumblr_mutation_uncertain","tumblr_post_readback_unverified","tumblr_post_reconcile_required",
+    "engagement_post_uncertain","engagement_readback_unverified","engagement_reconcile_required",
+    "tumblr_filter_effect_unknown","tumblr_filter_readback_unavailable",
+    "tumblr_filter_readback_mismatch","tumblr_filter_reconcile_required",
+))
 OUTPUTS={
     "publisher.01":frozenset(("draft_id",)),
     "publisher.02":frozenset(("draft_id",)),
@@ -113,8 +120,10 @@ def mark(dialog,response,wait=None):
                 if key in OUTPUTS.get(record["action"],()) and isinstance(val,str)
                 and re.fullmatch(r"[A-Za-z0-9_.:\\-]{1,150}",val)}
     else:
-        record["state"]="FAILED"
-        record["reason"]=str(response.get("state","failed"))[:80]
+        code=response.get("error_code")
+        unknown=isinstance(code,str) and code in UNKNOWN_EFFECT_CODES
+        record["state"]="UNKNOWN" if unknown else "FAILED"
+        record["reason"]=code if unknown else str(response.get("state","failed"))[:80]
     dialog.pop("active_step_id",None)
 
 
@@ -126,6 +135,9 @@ def report(dialog,response):
     response["execution_steps"]=rows
     if dialog.get("plan_resume"):
         response["resume_plan"]=dialog["plan_resume"]
+    if any(row["state"]=="CANCELLED" for row in rows) and response.get("state")=="completed":
+        response["state"]="aborted"
+        response["text"]+="\n中断済みの操作があります。全計画は完了していません。"
     if any(row["state"] in ("FAILED","SKIPPED","UNKNOWN") for row in rows):
         response["plan_partial"]=True
         if response.get("state")=="completed" and not dialog.get("queue") and not dialog.get("current"):
