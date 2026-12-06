@@ -118,3 +118,46 @@ class ResultOperationsTests(unittest.TestCase):
             next_turn=request(server,message="その中からリブログして",request_id=restored["context_id"])
             self.assertEqual(next_turn["views"][-1]["rows"],[])
             self.assertEqual(len(adapter.calls),1)
+
+
+    def test_model_fresh_read_and_candidate_composition_single_turn(self):
+        adapter=ReadAdapter()
+        model=ScriptedProvider("openrouter",{"operations":[{"action":"discovery.05","fields":{"target":"art"}}],
+            "result_steps":[{"op":"type","value":"video"},{"op":"limit","value":1},
+                            {"op":"candidates","actions":["follow","reblog"]}]},paid=False)
+        assistant=Assistant(bridge=Bridge({"tumblr":adapter}),providers=[model])
+        out=assistant.turn("映像のある新しい交流対象を探したい",session_id="owner")
+        self.assertEqual(out["state"],"completed",out)
+        self.assertEqual(out["views"][-1]["candidate_actions"],["follow","reblog"])
+        self.assertEqual([r["candidate_id"] for r in out["views"][-1]["rows"]],["alpha:1"])
+        self.assertEqual(adapter.calls,[("tumblr.discover","tag:art")])
+        self.assertEqual(len(model.prompts),1)
+        followup=assistant.turn("その中からリブログして",request_id=out["context_id"],session_id="owner")
+        self.assertEqual([r["candidate_id"] for r in followup["views"][-1]["rows"]],["alpha:1"])
+        self.assertEqual(len(adapter.calls),1)
+
+    def test_model_fresh_plan_refuses_write_source_before_any_operation(self):
+        adapter=ReadAdapter()
+        model=ScriptedProvider("openrouter",{"operations":[{"action":"engagement.01","fields":{"target":"alpha:1"}}],
+            "result_steps":[{"op":"candidates","actions":["reblog"]}]},paid=False)
+        assistant=Assistant(bridge=Bridge({"tumblr":adapter}),providers=[model])
+        result=assistant.turn("新しい交流対象を選びたい",session_id="owner")
+        self.assertEqual(result["state"],"invalid_response",result)
+        self.assertEqual(adapter.calls,[])
+
+    def test_fresh_failed_source_does_not_compose_previous_snapshot(self):
+        class Failure(ReadAdapter):
+            def perform(self,action,target,payload):
+                if target=="tag:new":
+                    self.calls.append((action,target))
+                    raise ValueError("fixture_failure")
+                return super().perform(action,target,payload)
+        adapter=Failure()
+        model=ScriptedProvider("openrouter",{"operations":[{"action":"discovery.05","fields":{"target":"new"}}],
+            "result_steps":[{"op":"candidates","actions":["reblog"]}]},paid=False)
+        assistant=Assistant(bridge=Bridge({"tumblr":adapter}),providers=[model])
+        prior=assistant.turn(selected_action="tumblr.discover",selected_target="tag:art",session_id="owner")
+        result=assistant.turn("別の新しい交流対象を探したい",request_id=prior["context_id"],session_id="owner")
+        self.assertEqual(result["state"],"failed",result)
+        self.assertFalse(any(v.get("candidate_selection") for v in result.get("views",[])))
+        self.assertEqual(adapter.calls,[("tumblr.discover","tag:art"),("tumblr.discover","tag:new")])
