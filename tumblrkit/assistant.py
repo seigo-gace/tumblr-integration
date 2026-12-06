@@ -652,7 +652,7 @@ class Assistant:
             # Only read-only candidate composition, never inferred external writes.
             # The existing pending approval/queue still owns already selected work.
             if not self.dialog.get("paused") and not self.dialog.get("bulk_follow_queue") and not self.dialog.get("current") and not self.dialog.get("registered_active"):
-                steps=self._candidate_request(uttered)
+                steps=None if bulk_follow_request(message) is not None else self._candidate_request(uttered)
                 if steps:
                     if "巡回" in uttered and ("後" in uttered or "して" in uttered) and not uttered.startswith(("今回の","直近の","さっきの","前回の")):
                         patrol=registered_patrol(uttered)
