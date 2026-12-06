@@ -46,7 +46,12 @@ class CompositeAI(unittest.TestCase):
         with app(providers=[provider]) as (server,root,oauth):
             candidate(server.httpd.discovery_store)
             result=request(server,message="順番に処理を行いたい")
-            self.assertEqual(result["state"],"failed")
+            self.assertEqual(result["state"],"input_required")
+            self.assertEqual(result["operation_state"],"failed")
+            self.assertEqual(result["remaining_operations"],1)
+            self.assertFalse(server.httpd.library.selected(["source:123"])["items"][0]["favorite"])
+            stopped=request(server,abort=True,request_id=result["request_id"])
+            self.assertEqual(stopped["state"],"aborted")
             self.assertFalse(server.httpd.library.selected(["source:123"])["items"][0]["favorite"])
 
     def test_missing_input_and_abort_do_not_execute_later_operations(self):
