@@ -649,6 +649,30 @@ def bulk_follow_request(text):
     return None
 
 
+def numbered_engagement_sequence(text):
+    """Resolve an explicitly numbered result and ordered positive actions.
+
+    Only whole utterances with a bounded, unambiguous sequence are accepted.
+    No target is inferred and no consent is granted here.
+    """
+    if not isinstance(text,str):return None
+    m=re.fullmatch(r"((?:第)?[0-9]{1,3}(?:番目|番|件目))(?:の投稿)?[をの]\s*(.+?)[。！!]*",text.strip())
+    if not m:return None
+    phrase=m.group(2)
+    actions=[];end=0
+    names={"フォロ":"engagement.05","フォロー":"engagement.05",
+           "リブログ":"engagement.03","いいね":"engagement.01","スキ":"engagement.01"}
+    for item in re.finditer(r"(フォロー?|リブログ|いいね|スキ)(?:を)?",phrase):
+        gap=phrase[end:item.start()]
+        if (not actions and gap) or (actions and not re.fullmatch(r"\s*(?:して(?:から)?|と|、)(?:\s*(?:、|その後|続けて|次に|そして))?\s*",gap)):
+            return None
+        actions.append(names[item.group(1)])
+        end=item.end()
+    if not 2<=len(actions)<=3 or len(set(actions))!=len(actions) or not re.fullmatch(r"(?:して(?:ください|くれ)?|しろ|お願い(?:します)?|する)",phrase[end:]):
+        return None
+    return int(re.search(r"[0-9]+",m.group(1)).group()),actions
+
+
 def single_owner_request(text):
     """Resolve explicitly requested single operations, never inferred bulk writes."""
     if not isinstance(text,str):
