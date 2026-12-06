@@ -176,6 +176,27 @@ def main():
                     expect(page.locator("#messages")).to_contain_text("公式API応答のみ確認")
                     page.unroute("**/assistant",acknowledge)
                     print("CHROMIUM_ACKNOWLEDGEMENT_NOT_VERIFIED_EFFECT=PASS",flush=True)
+                    # The owner-only invitation secret is never a chat message or stored token.
+                    page.locator("#instruction").fill("招待コードでコミュニティに参加したい")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        page.locator("#send").click()
+                    assert reply.value.json()["secure_invite_input"] is True
+                    invite=page.locator("[data-secure-invite]")
+                    expect(invite).to_be_visible()
+                    expect(invite.get_by_label("招待コード",exact=True)).to_have_attribute("type","password")
+                    invite.get_by_label("招待先コミュニティ名").fill("example")
+                    invite.get_by_label("招待コード",exact=True).fill("PrivateBrowserFixture123")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        invite.get_by_role("button",name="参加内容を確認").click()
+                    assert reply.value.json()["state"]=="confirmation_required"
+                    assert "PrivateBrowserFixture123" not in reply.value.text()
+                    expect(page.locator("#messages")).not_to_contain_text("PrivateBrowserFixture123")
+                    expect(page.locator("[data-secure-invite]")).to_have_count(0)
+                    assert not page.evaluate("Object.values(sessionStorage).concat(Object.values(localStorage)).some(v=>v.includes('PrivateBrowserFixture123'))")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        page.locator("#abort").click()
+                    assert reply.value.json()["state"]=="aborted"
+                    print("CHROMIUM_SECURE_INVITE_INPUT_NO_SECRET_ECHO=PASS",flush=True)
                     tags=["検証"+str(i)+"日"*50 for i in range(220)]
                     data="\n".join(tags)
                     assert len(data)>2000 and len(data.encode("utf-8"))>32768
