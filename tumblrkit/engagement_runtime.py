@@ -109,11 +109,11 @@ class EngagementAdapter:
         with closing(self.store._open()) as db:
             db.executescript(RECEIPTS)
             db.executescript(UNDOS)
-            total=db.execute("SELECT COUNT(*) FROM engagement_receipts").fetchone()[0]
-            rows=db.execute(
-                "SELECT action,target,state,provider_post_id,updated_at "
-                "FROM engagement_receipts ORDER BY updated_at DESC,action,target "
-                "LIMIT ? OFFSET ?",(limit,offset)).fetchall()
+            history=("SELECT action,target,state,provider_post_id,updated_at FROM engagement_receipts "
+                     "UNION ALL SELECT u.action,u.target,'undo_only','',u.updated_at FROM engagement_undos u "
+                     "WHERE NOT EXISTS (SELECT 1 FROM engagement_receipts r WHERE r.action=u.action AND r.target=u.target)")
+            total=db.execute("SELECT COUNT(*) FROM ("+history+")").fetchone()[0]
+            rows=db.execute(history+" ORDER BY updated_at DESC,action,target LIMIT ? OFFSET ?",(limit,offset)).fetchall()
             undone={(action,target):state for action,target,state in db.execute(
                 "SELECT action,target,state FROM engagement_undos")}
         return {"verified":True,"source":"owner_private_engagement_receipts",
@@ -221,6 +221,8 @@ class EngagementAdapter:
             undo=db.execute(
                 "SELECT state FROM engagement_undos WHERE action=? AND target=?",
                 (action,target)).fetchone()
+            if undo and undo[0] in ("reserved","sent"):
+                raise ValueError("engagement_reconcile_required")
             if row and row[0]=="verified" and undo and undo[0]=="verified":
                 db.execute(
                     "UPDATE engagement_receipts SET state='reserved',"
@@ -330,6 +332,74 @@ class EngagementAdapter:
                 "candidate_id":target,"blog":candidate["blog"],
                 "published":False,"external_publication":False}
 
+    def _explicit_undo_state(self, action, target, bearer):
+        if action=="engagement.follow":
+            info=self._read("/v2/blog/"+target+".tumblr.com/info",bearer)
+            details=info.get("blog") if isinstance(info,dict) else None
+            if not isinstance(details,dict) or details.get("name")!=target or type(details.get("followed")) is not bool:
+                raise ValueError("engagement_readback_unverified")
+            return details["followed"], {"url":"https://"+target+".tumblr.com"}
+        blog,post_id=target.split(":")
+        post=self._post_info(self._read("/v2/blog/"+blog+".tumblr.com/posts/"+post_id+"?post_format=npf",bearer),blog,post_id)
+        if type(post.get("liked")) is not bool:
+            raise ValueError("engagement_readback_unverified")
+        return post["liked"], {"id":post_id,"reblog_key":post.get("reblog_key")}
+
+    def _claim_explicit_undo(self, action, target, previous, state):
+        with closing(self.store._open()) as db:
+            db.executescript(RECEIPTS)
+            db.executescript(UNDOS)
+            db.execute("BEGIN IMMEDIATE")
+            forward=db.execute("SELECT state FROM engagement_receipts WHERE action=? AND target=?",(action,target)).fetchone()
+            undo=db.execute("SELECT state FROM engagement_undos WHERE action=? AND target=?",(action,target)).fetchone()
+            if (forward and forward[0]!="verified") or (undo[0] if undo else None)!=previous:
+                raise ValueError("engagement_reconcile_required")
+            db.execute("INSERT INTO engagement_undos(action,target,state,updated_at) VALUES(?,?,?,?) "
+                       "ON CONFLICT(action,target) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at",
+                       (action,target,state,int(time.time())))
+            db.commit()
+
+    def undo_explicit(self, action, target):
+        """Owner-selected removal, including effects created outside this app.
+        No invented forward receipt, no retry after uncertain write.
+        """
+        if not isinstance(target,str) or not (
+            (action=="engagement.follow" and BLOG_TARGET.fullmatch(target) and target!=self.owner)
+            or (action=="engagement.like" and POST_TARGET.fullmatch(target))):
+            raise ValueError("engagement_target_invalid")
+        forward=self._receipt(action,target)
+        if forward and forward[0]!="verified":
+            raise ValueError("engagement_reconcile_required")
+        previous=self._undo_state(action,target)
+        uncertain=previous in ("reserved","sent")
+        self.budget.reserve(1 if uncertain else 3)
+        bearer=self.token_provider()
+        present,params=self._explicit_undo_state(action,target,bearer)
+        if not present:
+            self._claim_explicit_undo(action,target,previous,"verified")
+            return {"verified":True,"external":True,"state":"undone","target":target,
+                    "provider_call":False,"summary":target+"：解除済みであることを公式APIで確認しました。変更は送信していません。"}
+        if uncertain:
+            raise ValueError("engagement_reconcile_required")
+        if action=="engagement.like" and (not isinstance(params.get("reblog_key"),str) or not KEY.fullmatch(params["reblog_key"])):
+            raise ValueError("engagement_target_missing")
+        self._claim_explicit_undo(action,target,previous,"reserved")
+        path="/v2/user/unfollow" if action=="engagement.follow" else "/v2/user/unlike"
+        try:
+            status,result=self.writer.post(path,bearer,params,self.budget)
+        except ValueError as exc:
+            if str(exc) in ("tumblr_auth_expired","tumblr_permission_denied","engagement_provider_refused","tumblr_rate_limited"):
+                self._clear_undo_reserved(action,target)
+            raise
+        if status!=200 or not isinstance(result,dict):
+            raise ValueError("engagement_post_uncertain")
+        self._undo_mark(action,target,"sent")
+        if self._explicit_undo_state(action,target,bearer)[0]:
+            raise ValueError("engagement_readback_unverified")
+        self._undo_mark(action,target,"verified")
+        return {"verified":True,"external":True,"state":"undone","target":target,
+                "provider_call":True,"summary":target+"：解除を実行し、公式APIで反映を確認しました。"}
+
     def undo(self, action, target):
         """Reverse one verified like, reblog, or follow. No second write after uncertainty."""
         if action not in ACTIONS or not isinstance(target,str):
@@ -346,7 +416,7 @@ class EngagementAdapter:
                     "external_publication":False}
         if existing=="reserved":
             raise ValueError("engagement_reconcile_required")
-        self.budget.reserve(1 if existing=="sent" else 3)
+        self.budget.reserve((2 if action=="engagement.follow" else 1) if existing=="sent" else 3)
         bearer=self.token_provider()
         if existing=="sent":
             self._confirm_undo(action, candidate, receipt[1], bearer)
@@ -398,7 +468,7 @@ class EngagementAdapter:
         if action=="engagement.follow":
             info=self._read("/v2/blog/"+candidate["blog"]+".tumblr.com/info",bearer)
             details=info.get("blog") if isinstance(info,dict) else None
-            if not isinstance(details,dict) or details.get("followed") is not False:
+            if not isinstance(details,dict) or details.get("name")!=candidate["blog"] or details.get("followed") is not False:
                 raise ValueError("engagement_readback_unverified")
             following=self._read("/v2/user/following?limit=20&offset=0",bearer)
             users=following.get("blogs") if isinstance(following,dict) else None
@@ -430,14 +500,17 @@ class EngagementAdapter:
         with closing(self.store._open()) as db:
             candidate=self._lookup(db,action,target,explicit=explicit)
         earlier=self._receipt(action,target)
-        if earlier and earlier[0]=="verified" and self._undo_state(action,target)!="verified":
+        undo=self._undo_state(action,target)
+        if undo in ("reserved","sent"):
+            raise ValueError("engagement_reconcile_required")
+        if earlier and earlier[0]=="verified" and undo!="verified":
             return self._result(action,candidate,earlier[2],reused=True,
                                 post_id=earlier[1])
         if earlier and earlier[0]=="reserved":
             raise ValueError("engagement_reconcile_required")
         # Reserve all potential API requests together; only one explicit
         # engagement per click and none is performed by automatic crawling.
-        self.budget.reserve(1 if earlier else 3)
+        self.budget.reserve(1 if earlier and earlier[0]=="sent" else 3)
         bearer=self.token_provider()
         if earlier and earlier[0]=="sent":
             self._verify(action,candidate,earlier[1],bearer)

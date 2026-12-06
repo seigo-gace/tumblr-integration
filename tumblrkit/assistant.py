@@ -1697,7 +1697,7 @@ class Assistant:
                 return ask("表示した候補の番号を指定してください。")
         reference=target in ("","この","その","この投稿","その投稿","このブログ","そのブログ","さっきの投稿","さっきのブログ")
         if chosen is None and reference:
-            post_operation=kind in ("original","original_read") or kind in OPERATION_FIELDS
+            post_operation=kind in ("original","original_read") or (kind in OPERATION_FIELDS and kind!="tumblr_api.unfollow")
             options=rows if post_operation else list({r["blog"]:r for r in rows}.values())
             if post_operation:
                 options=[r for r in options if r.get("candidate_id")]
@@ -1752,6 +1752,16 @@ class Assistant:
                     for i,m in enumerate(media))
                 response["view"]["total"]=len(response["view"]["rows"])
             return response
+        if kind in ("tumblr_api.unfollow","tumblr_api.unlike"):
+            from tumblrkit.conversation import explicit_post_target
+            if kind=="tumblr_api.unfollow":
+                selected=chosen.get("blog") if chosen else explicit_blog_target(target)
+            else:
+                selected=chosen.get("candidate_id") if chosen else explicit_post_target(target)
+            if not selected:return ask("解除する対象のブログ名、投稿URL、または候補番号を指定してください。")
+            self.dialog["current"]=kind
+            self.dialog["fields"]={"target":selected}
+            return self._drain([])
         if kind in OPERATION_FIELDS:
             candidate=chosen.get("candidate_id") if chosen else None
             if not candidate:

@@ -369,5 +369,43 @@ class EngagementTests(unittest.TestCase):
         self.assertEqual(self.writer.calls,[])
 
 
+    def test_direct_undo_without_forward_receipt_and_noop(self):
+        self.reader.followed=self.reader.liked=True
+        for action,target in (("engagement.follow","source"),("engagement.like","source:123")):
+            self.assertTrue(self.adapter.undo_explicit(action,target)["provider_call"])
+            self.assertFalse(self.adapter.undo_explicit(action,target)["provider_call"])
+        self.assertEqual(len(self.writer.calls),2)
+        self.assertEqual(self.adapter.history()["total"],2)
+        self.assertTrue(all(x["state"]=="undo_only" and x["undone"] for x in self.adapter.history()["items"]))
+
+    def test_direct_uncertain_blocks_forward_and_retry_then_readback_recovers(self):
+        self.reader.followed=True
+        self.writer.failure="engagement_post_uncertain"
+        with self.assertRaisesRegex(ValueError,"engagement_post_uncertain"):
+            self.adapter.undo_explicit("engagement.follow","source")
+        self.writer.failure=None
+        with self.assertRaisesRegex(ValueError,"engagement_reconcile_required"):
+            self.adapter.undo_explicit("engagement.follow","source")
+        with self.assertRaisesRegex(ValueError,"engagement_reconcile_required"):
+            self.adapter.perform("engagement.follow","source",{})
+        self.assertEqual(len(self.writer.calls),1)
+        self.reader.followed=False
+        self.assertFalse(self.adapter.undo_explicit("engagement.follow","source")["provider_call"])
+        self.assertEqual(len(self.writer.calls),1)
+        self.adapter.perform("engagement.follow","source",{})
+        self.assertEqual(self.budget.calls[-1],3)
+        self.assertEqual(len(self.writer.calls),2)
+
+    def test_direct_removal_natural_request(self):
+        from tumblrkit.official_controls import perform
+        self.reader.followed=True
+        bot=Assistant(providers=[],catalog_perform=lambda a,f:perform(None,a,f,None,self.adapter))
+        proposal=bot.turn("sourceをフォロー解除して",session_id="fixture")
+        self.assertEqual(proposal["state"],"confirmation_required",proposal)
+        self.assertEqual(self.writer.calls,[])
+        result=bot.turn(confirm=True,request_id=proposal["request_id"],session_id="fixture")
+        self.assertEqual(result["state"],"completed",result)
+        self.assertEqual(self.writer.calls[0][0],"/v2/user/unfollow")
+
 if __name__=="__main__":
     unittest.main()

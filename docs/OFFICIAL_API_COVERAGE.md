@@ -37,9 +37,9 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T31 | GET | `/v2/user/likes` | R user_likes | [L2720](https://github.com/tumblr/docs/blob/master/api.md#L2720) |
 | T32 | GET | `/v2/user/following` | E discovery.03 | [L2750](https://github.com/tumblr/docs/blob/master/api.md#L2750) |
 | T33 | POST | `/v2/user/follow` | E engagement.05 | [L2816](https://github.com/tumblr/docs/blob/master/api.md#L2816) |
-| T34 | POST | `/v2/user/unfollow` | E engagement.07; receipt-bound only | [L2839](https://github.com/tumblr/docs/blob/master/api.md#L2839) |
+| T34 | POST | `/v2/user/unfollow` | E engagement.07 + W tumblr_api.unfollow; explicit owner target and readback | [L2839](https://github.com/tumblr/docs/blob/master/api.md#L2839) |
 | T35 | POST | `/v2/user/like` | E engagement.01 | [L2857](https://github.com/tumblr/docs/blob/master/api.md#L2857) |
-| T36 | POST | `/v2/user/unlike` | E engagement.07; receipt-bound only | [L2876](https://github.com/tumblr/docs/blob/master/api.md#L2876) |
+| T36 | POST | `/v2/user/unlike` | E engagement.07 + W tumblr_api.unlike; explicit owner target and readback | [L2876](https://github.com/tumblr/docs/blob/master/api.md#L2876) |
 | T37 | GET | `/v2/user/filtered_tags` | R filtered_tags | [L2899](https://github.com/tumblr/docs/blob/master/api.md#L2899) |
 | T38 | POST | `/v2/user/filtered_tags` | W filter_tag_add | [L2900](https://github.com/tumblr/docs/blob/master/api.md#L2900) |
 | T39 | DELETE | `/v2/user/filtered_tags/{tag}` | W filter_tag_remove | [L2901](https://github.com/tumblr/docs/blob/master/api.md#L2901) |

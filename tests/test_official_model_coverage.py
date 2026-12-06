@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from tumblrkit.assistant import Assistant,HttpProvider
 from tumblrkit.conversation import ALL_FIELDS,QUESTIONS,LABELS,find_actions
 from tumblrkit.official_operations import OPERATIONS,perform as read
-from tumblrkit.official_controls import CONTROLS,FILTER_CONTROLS,perform as write
+from tumblrkit.official_controls import CONTROLS,FILTER_CONTROLS,DIRECT_CONTROLS,perform as write
 from tumblrkit.tumblr_read import TumblrReadAdapter
 from tumblrkit.drafts import DraftStore
 from tests.test_official_operations import Transport
@@ -90,8 +90,8 @@ class OfficialModelCoverage(unittest.TestCase):
             ("community_invite_cancel",{"member_blog":"guest"}),("community_invite_decline",{"do_not_invite":"true"}),
             ("community_invite_regenerate",{}),("community_member_remove",{"member_blog":"source","removal_reason":"spam"}),
             ("community_leave",{})]]
-        self.assertEqual(len(cases),len(CONTROLS))
-        self.assertEqual({a for a,_,_,_ in cases},set(CONTROLS))
+        self.assertEqual(len(cases)+len(DIRECT_CONTROLS),len(CONTROLS))
+        self.assertEqual({a for a,_,_,_ in cases}|set(DIRECT_CONTROLS),set(CONTROLS))
         with TemporaryDirectory() as root:
             drafts=DraftStore(Path(root)/"state.db")
             for action,fields,fixture,a in cases:
@@ -106,3 +106,26 @@ class OfficialModelCoverage(unittest.TestCase):
                     again=engine.turn(confirm=True,request_id=proposal["request_id"],session_id="fixture")
                     self.assertFalse(again["executed"])
                     self.assertEqual(len([x for x in fixture.calls[len(before):] if x[0] in ("change","write")]),1)
+
+    def test_direct_removals_from_model_json(self):
+        from tests.test_engagement_runtime import Reader,Writer,Budget
+        from tumblrkit.discovery_store import DiscoveryStore
+        from tumblrkit.engagement_runtime import EngagementAdapter
+        with TemporaryDirectory() as root:
+            store=DiscoveryStore(Path(root)/"discovery.db")
+            reader=Reader()
+            reader.followed=reader.liked=True
+            writer=Writer(reader)
+            engagement=EngagementAdapter("owner",store,lambda:"valid-owner-token",reader,Budget(),writer)
+            for action,target,path in (("tumblr_api.unfollow","source","/v2/user/unfollow"),("tumblr_api.unlike","source:123","/v2/user/unlike")):
+                before=len(writer.calls)
+                engine,proposal=self.assistant(action,{"target":target},lambda act,data:write(None,act,data,None,engagement))
+                self.assertEqual(proposal["state"],"confirmation_required",proposal)
+                self.assertEqual(len(writer.calls),before)
+                result=engine.turn(confirm=True,request_id=proposal["request_id"],session_id="fixture")
+                self.assertEqual(result["state"],"completed",result)
+                self.assertEqual(writer.calls[-1][0],path)
+                self.assertEqual(len(writer.calls),before+1)
+                self.assertFalse(engine.turn(confirm=True,request_id=proposal["request_id"],session_id="fixture")["executed"])
+                self.assertEqual(len(writer.calls),before+1)
+            self.assertEqual({item["state"] for item in engagement.history()["items"]},{"undo_only"})

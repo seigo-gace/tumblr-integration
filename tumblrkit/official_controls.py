@@ -23,12 +23,22 @@ FILTER_CONTROLS={
     "tumblr_api.filter_content_add":("Tumblrの内容フィルターを追加する","filtered_content",True),
     "tumblr_api.filter_content_remove":("Tumblrの内容フィルターを解除する","filtered_content",False),
 }
-CONTROLS={**FILTER_CONTROLS,**{key:(spec[0],"management",None) for key,spec in MANAGEMENT_ACTIONS.items()}}
-FIELDS={**{key:("target",) for key in FILTER_CONTROLS},**{key:spec[1] for key,spec in MANAGEMENT_ACTIONS.items()}}
+DIRECT_CONTROLS={
+    "tumblr_api.unfollow":("指定ブログのフォローを解除する","engagement.follow",None),
+    "tumblr_api.unlike":("指定投稿のいいねを解除する","engagement.like",None),
+}
+CONTROLS={**FILTER_CONTROLS,**DIRECT_CONTROLS,**{key:(spec[0],"management",None) for key,spec in MANAGEMENT_ACTIONS.items()}}
+FIELDS={**{key:("target",) for key in (*FILTER_CONTROLS,*DIRECT_CONTROLS)},**{key:spec[1] for key,spec in MANAGEMENT_ACTIONS.items()}}
 def required_fields(action):
     return tuple(k for k in FIELDS[action] if k not in (MANAGEMENT_ACTIONS[action][2] if action in MANAGEMENT_ACTIONS else ()))
 
 def confirmation(action,fields):
+    if action in DIRECT_CONTROLS:
+        from tumblrkit.conversation import explicit_blog_target,explicit_post_target
+        raw=target_value(fields)
+        target=(explicit_blog_target if action=="tumblr_api.unfollow" else explicit_post_target)(raw)
+        if not target:raise ValueError("engagement_target_invalid")
+        return {"target":target},DIRECT_CONTROLS[action][0]+"： "+target+"。公式APIで状態を照合し、必要な場合のみ解除します。"
     if action in blog_management.ACTIONS:return blog_management.prepare(action,fields)
     if action in community_management.ACTIONS:return community_management.prepare(action,fields)
     if action in community_admin.ACTIONS:return community_admin.prepare(action,fields)
@@ -120,7 +130,11 @@ def _read_state(adapter,kind,value,bearer):
     return value in values
 
 
-def perform(adapter,action,payload,drafts):
+def perform(adapter,action,payload,drafts,engagement=None):
+    if action in DIRECT_CONTROLS:
+        if engagement is None:raise ValueError("operation_not_connected")
+        fields,_=confirmation(action,payload)
+        return engagement.undo_explicit(DIRECT_CONTROLS[action][1],fields["target"])
     if action in community_admin.ACTIONS:
         return community_admin.perform(adapter,action,payload,drafts,getattr(adapter,"management_writer",None) or FilterWriter(),Rejected)
     if action in community_management.ACTIONS:
