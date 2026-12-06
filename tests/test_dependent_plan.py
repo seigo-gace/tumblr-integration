@@ -66,3 +66,43 @@ class DependentPlanTests(unittest.TestCase):
         self.assertEqual(result["state"],"failed",result)
         self.assertEqual(seen,["publisher.01"])
         self.assertEqual(result["execution_steps"][1]["reason"],"dependency_output_missing")
+
+    def test_preflight_cooldown_keeps_exact_step_and_does_not_repeat_completed_step(self):
+        from tumblrkit.api_safety import TumblrBudgetCooldown
+        seen=[]
+        def owner(action,fields):
+            seen.append(action)
+            if action=="tumblr_api.limits" and seen.count(action)==1:
+                raise TumblrBudgetCooldown(20)
+            return {"verified":True,"summary":"完了","draft_id":"a"*32}
+        model=ScriptedProvider("openrouter",{"dependent_operations":[
+            plan_step("draft","publisher.01",{"text":"fixture"}),
+            plan_step("limits","tumblr_api.limits",{},["draft"]),
+            plan_step("preview","publisher.06",{"draft_id":{"from":"draft","key":"draft_id"}},["limits","draft"])]},paid=False)
+        assistant=Assistant(providers=[model],catalog_perform=owner)
+        first=assistant.turn("文章を準備して利用上限と内容を確認したい",session_id="owner")
+        self.assertEqual(first["state"],"input_required",first)
+        self.assertEqual([x["state"] for x in first["execution_steps"]],["SUCCEEDED","RATE_WAIT","PLANNED"])
+        self.assertEqual(seen,["publisher.01","tumblr_api.limits"])
+        final=assistant.turn("続ける",session_id="owner",request_id=first["request_id"])
+        self.assertEqual(final["state"],"completed",final)
+        self.assertEqual(seen,["publisher.01","tumblr_api.limits","tumblr_api.limits","publisher.06"])
+        self.assertEqual([x["state"] for x in final["execution_steps"]],["SUCCEEDED"]*3)
+
+    def test_untyped_timeout_never_replays_effect(self):
+        seen=[]
+        def owner(action,fields):
+            seen.append(action)
+            if action=="publisher.01":raise ValueError("tumblr_mutation_uncertain")
+            return {"verified":True,"summary":"完了"}
+        model=ScriptedProvider("openrouter",{"dependent_operations":[
+            plan_step("draft","publisher.01",{"text":"fixture"}),
+            plan_step("preview","publisher.06",{"draft_id":{"from":"draft","key":"draft_id"}},["draft"]),
+            plan_step("limits","tumblr_api.limits")]},paid=False)
+        assistant=Assistant(providers=[model],catalog_perform=owner)
+        first=assistant.turn("文章と上限を確認したい",session_id="owner")
+        self.assertEqual(first["state"],"input_required",first)
+        self.assertEqual(first["execution_steps"][0]["state"],"FAILED")
+        final=assistant.turn("続ける",session_id="owner",request_id=first["request_id"])
+        self.assertEqual(final["state"],"failed",final)
+        self.assertEqual(seen,["publisher.01","tumblr_api.limits"])
