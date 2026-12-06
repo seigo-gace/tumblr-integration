@@ -5,6 +5,7 @@ Unknown writes are recorded before sending and must never be replayed.
 """
 import re
 import sqlite3
+import time
 from urllib.parse import quote
 
 from tumblrkit.tumblr_read import normalize_blog
@@ -86,7 +87,7 @@ def wire(owner,action,fields):
     raise ValueError("management_action_invalid")
 
 
-def _observe(adapter,owner,action,fields,bearer):
+def _observe(adapter,owner,action,fields,bearer,started=None):
     base="/v2/blog/"+quote(owner+".tumblr.com",safe="")
     key=action.removeprefix("tumblr_api.")
     if key in ("block_add","block_remove","block_bulk"):
@@ -102,6 +103,30 @@ def _observe(adapter,owner,action,fields,bearer):
         if len(values)>=20 or not isinstance(links,dict) or ("next" in links and links["next"] is not None):
             return None
         return key=="block_remove"
+    if key in ("post_mute","post_unmute"):
+        # The documented blog posts endpoint exposes muted and mute_end_timestamp.
+        # The separate single-post NPF endpoint does not promise these fields.
+        data=_response(adapter,base+"/posts?id="+fields["target"]+"&npf=true",bearer)
+        values=data.get("posts") if isinstance(data,dict) else None
+        info=data.get("blog") if isinstance(data,dict) else None
+        if (not isinstance(info,dict) or normalize_blog(info.get("name"))!=owner
+                or not isinstance(values,list) or len(values)!=1 or not isinstance(values[0],dict)):
+            raise ValueError("management_readback_invalid")
+        item=values[0]
+        if _post(item.get("id_string",item.get("id")))!=fields["target"]:
+            raise ValueError("management_readback_invalid")
+        if type(item.get("muted")) is not bool:return None
+        if key=="post_unmute":return item["muted"] is False
+        if not item["muted"]:return False
+        expiry=item.get("mute_end_timestamp")
+        if type(expiry) is not int:return None
+        duration=int(fields["mute_seconds"])
+        if duration==0:return expiry==0
+        # Timed effects must still be active, and their end must agree with
+        # the original send window (including bounded clock/network skew).
+        # Unknown legacy send time, expired state and mismatches are not proof.
+        if type(started) is not int:return None
+        return expiry>int(time.time()) and started+duration-5<=expiry<=started+duration+15
     if key=="queue_reorder":
         data=_response(adapter,base+"/posts/queue?offset=0&limit=20",bearer)
         values=data.get("posts") if isinstance(data,dict) else None
@@ -123,8 +148,9 @@ def _perform(adapter,action,payload,drafts,writer,rejected_type):
     path,method,body,status,scope=wire(owner,action,fields)
     if action in ("tumblr_api.block_add","tumblr_api.block_bulk") and owner in fields["target"].split(","):
         raise ValueError("management_self_block")
-    observer=_observe if action in ("tumblr_api.block_add","tumblr_api.block_remove","tumblr_api.block_bulk","tumblr_api.queue_reorder") else None
-    return execute(adapter,owner,action,fields,desc,(path,method,body,status,scope),observer,drafts,writer,rejected_type)
+    timed_observer=action in ("tumblr_api.post_mute","tumblr_api.post_unmute")
+    observer=_observe if timed_observer or action in ("tumblr_api.block_add","tumblr_api.block_remove","tumblr_api.block_bulk","tumblr_api.queue_reorder") else None
+    return execute(adapter,owner,action,fields,desc,(path,method,body,status,scope),observer,drafts,writer,rejected_type,observe_started=timed_observer)
 
 
 def perform(adapter,action,payload,drafts,writer,rejected_type):

@@ -28,8 +28,8 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T22 | GET | `/v2/blog/{blog-identifier}/posts/{post-id}` | R post; existing publisher/engagement readback | [L2321](https://github.com/tumblr/docs/blob/master/api.md#L2321) |
 | T23 | PUT | `/v2/blog/{blog-identifier}/posts/{post-id}` | E publisher.10 | [L2373](https://github.com/tumblr/docs/blob/master/api.md#L2373) |
 | T24 | POST | `/v2/blog/{blog-identifier}/post/delete` | E publisher.11 | [L2416](https://github.com/tumblr/docs/blob/master/api.md#L2416) |
-| T25 | POST | `/v2/blog/{blog-identifier}/posts/{post-id}/mute` | W post_mute (provider ack only; fixture tested in PR59) | [L2444](https://github.com/tumblr/docs/blob/master/api.md#L2444) |
-| T26 | DELETE | `/v2/blog/{blog-identifier}/posts/{post-id}/mute` | W post_unmute (provider ack only; fixture tested in PR59) | [L2445](https://github.com/tumblr/docs/blob/master/api.md#L2445) |
+| T25 | POST | `/v2/blog/{blog-identifier}/posts/{post-id}/mute` | W post_mute (owner post-list state and bounded expiry readback) | [L2444](https://github.com/tumblr/docs/blob/master/api.md#L2444) |
+| T26 | DELETE | `/v2/blog/{blog-identifier}/posts/{post-id}/mute` | W post_unmute (owner post-list state readback) | [L2445](https://github.com/tumblr/docs/blob/master/api.md#L2445) |
 | T27 | GET | `/v2/blog/{blog-identifier}/notes` | R notes | [L2476](https://github.com/tumblr/docs/blob/master/api.md#L2476) |
 | T28 | GET | `/v2/user/info` | R user_info | [L2567](https://github.com/tumblr/docs/blob/master/api.md#L2567) |
 | T29 | GET | `/v2/user/limits` | R limits | [L2628](https://github.com/tumblr/docs/blob/master/api.md#L2628) |
@@ -79,3 +79,5 @@ Community administration uses typed allowlisted settings and owner confirmation,
 Community read operations accept both documented named handles and opaque `t:` UUIDs (case preserved, exact identity readback for details). Community list and detail return validated UUIDs. Invitation capabilities in pasted URLs or labelled hashes are redacted before external AI use. UUID writes remain a separate unimplemented parameter path; no write receipt alias bypass is introduced.
 
 Invite-code join uses the existing community_join ID via the authenticated owner-only form, a volatile one-shot confirmation, and the same membership receipt. No secret is passed to the model, conversation checkpoint or receipt digest. Model-generated invite hashes are not executable.
+
+Post mute/unmute uses documented `muted` and `mute_end_timestamp` from the blog posts list with explicit ID and owner identity. Timed readback allows bounded clock/network skew around the durable original send time, not arbitrary future expiry; missing fields, unknown legacy send time and expired effects remain unverified. No live write has been tested.
