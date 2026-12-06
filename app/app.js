@@ -1742,7 +1742,7 @@
       panel.className="assistant-card";
       panel.setAttribute("aria-label","実行計画の進捗");
       const heading=document.createElement("strong");heading.textContent="実行計画の進捗";panel.appendChild(heading);
-      const labels={PLANNED:"未処理",READY:"実行準備",NEEDS_INPUT:"入力待ち",NEEDS_USER_ACTION:"確認待ち",SUCCEEDED:"完了",FAILED:"失敗",SKIPPED:"依存条件未達",UNKNOWN:"結果不明",CANCELLED:"中断"};
+      const labels={PLANNED:"未処理",READY:"実行準備",NEEDS_INPUT:"入力待ち",NEEDS_USER_ACTION:"確認待ち",RATE_WAIT:"API利用間隔待ち",SUCCEEDED:"完了",FAILED:"失敗",SKIPPED:"依存条件未達",UNKNOWN:"結果不明",CANCELLED:"中断"};
       for(const step of turn.execution_steps.slice(0,8)){
         if(!step||typeof step.action!=="string"||!Object.prototype.hasOwnProperty.call(labels,step.state))continue;
         const row=document.createElement("div");row.textContent=step.action+"："+labels[step.state];panel.appendChild(row);
