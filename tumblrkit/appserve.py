@@ -28,7 +28,7 @@ from tumblrkit.tumblr_read import adapter_from_env, TumblrReadAdapter
 from tumblrkit.account_runtime import OwnerOAuth, load_owner_blog, register_owner_blog
 from tumblrkit.drafts import DraftStore
 from tumblrkit.assistant_snapshot import SnapshotStore
-from tumblrkit.plan_checkpoint import PlanCheckpoint
+from tumblrkit.plan_checkpoint import PlanCheckpoint, CheckpointError
 from tumblrkit.discovery_store import DiscoveryStore
 from tumblrkit.library import Library
 from tumblrkit.media_save import MediaSave, MediaError, Transcoder
@@ -785,11 +785,13 @@ class _Handler(BaseHTTPRequestHandler):
                 self._unauthorized()
                 return
             try:
-                token=self.server.assistant.plan_checkpoint.pending_patrol()
+                checkpoint=self.server.assistant.plan_checkpoint
+                jobs=checkpoint.patrol_summaries()
+                token=checkpoint.pending_patrol() or (jobs[0]["resume_plan"] if jobs else None)
             except (ValueError,OSError,sqlite3.Error):
                 self._json(503,{"available":False})
                 return
-            self._json(200,{"available":bool(token),"resume_plan":token})
+            self._json(200,{"available":bool(token),"resume_plan":token,"jobs":jobs})
             return
         if parts.path == "/ai/status":
             if not _authorized(self):
@@ -1666,6 +1668,9 @@ class AppServer:
         self.host = loopback_host(host)
         self.port = port
         self.ticket = ticket
+        # Existing live owner app only; staging and injected test adapters
+        # never start automatic provider traffic.
+        self.patrol_worker_enabled=(port==8081 and assistant is None)
         self.owner_oauth = None
         if assistant is not None:
             self.assistant = assistant
@@ -1857,12 +1862,24 @@ class AppServer:
                     pass
         self.scheduler_thread=threading.Thread(target=process_schedules,daemon=True)
         self.scheduler_thread.start()
+        self.patrol_thread=None
+        if self.patrol_worker_enabled:
+            def process_patrols():
+                while not self.scheduler_stop.wait(15):
+                    try:
+                        self.httpd.assistant.tick_registered_patrol()
+                    except (sqlite3.Error,OSError,ValueError,CheckpointError):
+                        # A durable read remains recoverable; no write is retried.
+                        pass
+            self.patrol_thread=threading.Thread(target=process_patrols,daemon=True)
+            self.patrol_thread.start()
 
         return self
 
     def __exit__(self, exc_type, exc, tb):
         self.scheduler_stop.set()
         self.scheduler_thread.join(timeout=3)
+        if self.patrol_thread:self.patrol_thread.join(timeout=3)
         self.httpd.shutdown()
         self.httpd.server_close()
         self.thread.join(timeout=3)

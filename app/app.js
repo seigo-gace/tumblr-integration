@@ -1733,21 +1733,31 @@
     }catch(error){/* Optional opaque reference only. */}
   }
   async function offerPlanRestore(){
-    let token;
+    let token,jobs=[];
     try{token=sessionStorage.getItem(planResumeKey);}catch(error){/* optional */}
     try{
       const response=await fetch("/assistant/pending-patrol",{credentials:"same-origin"});
-      if(response.ok){const state=await response.json();if(state.available===true)token=state.resume_plan;}
+      if(response.ok){const state=await response.json();
+        if(Array.isArray(state.jobs))jobs=state.jobs;
+        else if(state.available===true)jobs=[{resume_plan:state.resume_plan,status:"reading"}];
+      }
     }catch(error){/* existing session restore remains available */}
-    if(!/^[0-9a-f]{32}$/.test(token||""))return;
-    const card=document.createElement("div");card.className="assistant-card";
-    const button=document.createElement("button");button.type="button";button.textContent="前回の実行計画を復元";
-    button.addEventListener("click",async()=>{
-      if(assistantBusy||pending){display("進行中の会話を終了してから計画を復元してください。","system");return;}
-      button.disabled=true;
-      try{await post({resume_plan:token});}finally{card.remove();}
-    });
-    card.appendChild(button);messages.appendChild(card);
+    if(token&&!jobs.some(job=>job?.resume_plan===token))jobs.push({resume_plan:token,status:"plan"});
+    const labels={reading:"巡回中",review:"対象確認待ち",finished:"取得済み",cancelled:"中断済み",plan:"保存済み計画"};
+    for(const job of jobs){
+      const ref=job?.resume_plan;
+      if(!/^[0-9a-f]{32}$/.test(ref||""))continue;
+      const card=document.createElement("div");card.className="assistant-card";
+      const button=document.createElement("button");button.type="button";
+      button.textContent=(labels[job.status]||"保存済み計画")+"：実行計画を復元"+
+        (Number.isInteger(job.remaining_tags)?"（未巡回 "+job.remaining_tags+"件）":"");
+      button.addEventListener("click",async()=>{
+        if(assistantBusy||pending){display("進行中の会話を終了してから計画を復元してください。","system");return;}
+        button.disabled=true;
+        try{await post({resume_plan:ref});}finally{card.remove();}
+      });
+      card.appendChild(button);messages.appendChild(card);
+    }
   }
   function secureInviteInput(){
     const existing=messages.querySelector("[data-secure-invite]");

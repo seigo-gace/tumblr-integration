@@ -962,7 +962,7 @@ class ConversationTests(unittest.TestCase):
         result=assistant.turn("登録タグを巡回して",session_id="owner")
         self.assertEqual(result["state"],"input_required")
         self.assertEqual(len(probe.seen),1)
-        self.assertIn("未巡回 2件",result["text"])
+        self.assertIn("失敗 0件、未巡回 3件",result["text"])
         self.assertFalse(result["continue_patrol"])
 
     def test_delete_by_its_official_name_asks_instead_of_refusing(self):

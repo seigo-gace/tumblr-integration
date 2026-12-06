@@ -598,7 +598,18 @@ class Assistant:
                 self._scoped_turns[(session_id,ident)]={"kind":"input","dialog":dialog,"pending":{},
                     "goals":[],"expires":time.monotonic()+(30*24*60*60 if dialog.get("registered_job") else 12*60*60)}
             if dialog.get("registered_job"):
-                response.update(resume_plan=token,durable_patrol=True)
+                response.update(resume_plan=token,durable_patrol=True,
+                                patrol_active=bool(dialog.get("registered_active") and dialog.get("tag_queue")))
+                if response["patrol_active"]:
+                    due=dialog.get("patrol_due_at")
+                    if type(due) is int:
+                        wait=due-int(self.plan_checkpoint.clock())
+                        if 1<=wait<=86400:response["patrol_resume_after_seconds"]=wait
+                        elif wait<=0:response["continue_patrol"]=True
+                elif active and dialog.get("bulk_follow_queue"):
+                    # Only reconstruct the proposal; restored approval is false.
+                    response["continue_follow_batch"]=True
+                response["text"]+="\n登録タグ "+str(dialog.get("registered_total",0))+"件：取得確認 "+str(dialog.get("registered_ok",0))+"件、失敗 "+str(len(dialog.get("registered_failed",[])))+"件、未巡回 "+str(len(dialog.get("tag_queue",[])))+"件。"
                 if dialog.get("patrol_cancelled"):response["state"]="aborted"
                 elif not active and (dialog.get("registered_failed") or dialog.get("bulk_follow_failed")):
                     response["state"]="failed"
@@ -607,7 +618,56 @@ class Assistant:
                     response["text"]+="\n取得範囲の上限に達したタグがあります。全履歴の取得ではありません。"
                 if dialog.get("bulk_follow_total"):
                     response["text"]+="\n確認済み "+str(len(dialog["bulk_follow_done"]))+"件、未確認・失敗 "+str(len(dialog["bulk_follow_failed"]))+"件、未処理 "+str(len(dialog["bulk_follow_queue"]))+"件。"
+                rows=dialog.get("result_snapshot",[])
+                if rows and not active:
+                    selection=dialog.get("result_selection")
+                    visible=selection if isinstance(selection,list) else rows
+                    response["views"]=[]
+                    for offset in range(0,len(visible),50):
+                        view=compose_results(visible[offset:offset+50],[{"op":"candidates","actions":["view"]}])
+                        view["title"]="保存済み巡回結果 "+str(offset+1)+"〜"+str(min(offset+50,len(visible)))
+                        response["views"].append(view)
+                    context=uuid.uuid4().hex
+                    self._scoped_turns[(session_id,context)]={"kind":"context",
+                        "dialog":{**blank_dialog(),"last_rows":dialog.get("last_rows",[]),
+                                  "result_snapshot":rows,"result_selection":selection},
+                        "pending":{},"goals":[],"expires":time.monotonic()+12*60*60}
+                    response["context_id"]=context
             return dependent_plan.report(dialog,response)
+
+    def tick_registered_patrol(self):
+        """Continue a previously requested read only, even without a browser.
+
+        Use the same engine lock and checkpoint CAS as HTTP turns. No model,
+        confirmation, write, new tag lookup, or unknown-target action is invoked.
+        """
+        with self._turn_lock:
+            if not self.plan_checkpoint:return False
+            for token,revision,_ in self.plan_checkpoint.due_patrols():
+                # A side dialogue owns its suspended state until it returns.
+                if any(r["dialog"].get("suspended_patrol",{}).get("plan_resume")==token
+                       for r in self._scoped_turns.values()):
+                    continue
+                record=next((r for r in self._scoped_turns.values()
+                             if r["kind"]=="input"
+                             and r["dialog"].get("plan_resume")==token
+                             and r["dialog"].get("plan_revision")==revision),None)
+                dialog=record["dialog"] if record else self.plan_checkpoint.restore(token)
+                if not dialog.get("registered_active") or not dialog.get("tag_queue"):
+                    continue
+                previous_dialog,previous_pending=self.dialog,self.pending
+                self.dialog,self.pending=dialog,{}
+                try:
+                    response=self._registered_batch([])
+                    self.dialog.pop("fresh_result_composed",None)
+                    if response.get("state")=="completed" and self.dialog.get("result_steps"):
+                        self._append_result_candidates(response,self.dialog.pop("result_steps"))
+                    self._save_plan()
+                    if record is not None:record["worker_progress"]=True
+                finally:
+                    self.dialog,self.pending=previous_dialog,previous_pending
+                return True
+            return False
 
     def restore_snapshot(self, session_id, token):
         """Restore read context only; never restore pending execution or approval."""
@@ -680,6 +740,13 @@ class Assistant:
                 response["context_id"]=context
                 self._scoped_turns[(session_id,context)]={"kind":"context","dialog":{**blank_dialog(),"last_rows":record["dialog"]["last_rows"]},"pending":{},"goals":[],"expires":now+12*60*60}
             return response
+        # The server may have advanced this exact read while a browser timer
+        # was waiting. Deliver the durable state instead of replaying a GET.
+        if (record and record.get("worker_progress") and not args["confirm"]
+                and not args["draft"] and not args["selected_action"] and not args["catalog_action"]
+                and (args["message"] or "").strip() in ("続ける","続けて","続きを取得","続行","はい")):
+            self._scoped_turns.pop(key,None)
+            return self.restore_plan(session_id,record["dialog"]["plan_resume"])
         if args["confirm"] and (record is None or record["kind"] != "confirm"):
             return self._pack("failed", "確認できる提案がありません。実行していません。",
                               False, recovery=True, request_id=request_id if record else None)
@@ -2156,6 +2223,8 @@ class Assistant:
         self.dialog["last_rows"] = []
         self.dialog["patrol_seen_ids"] = set()
         self.dialog["registered_active"] = True
+        if self.dialog.get("registered_job") and self.plan_checkpoint:
+            self.dialog["patrol_due_at"]=int(self.plan_checkpoint.clock())
         self.dialog["registered_page_counts"] = {}
         self.dialog["registered_page_ids"] = {}
         self.dialog["registered_group"] = uuid.uuid4().hex
@@ -2244,6 +2313,11 @@ class Assistant:
                 blocked_code=code
                 break
             self.dialog["registered_failed"].append(tag)
+        if self.dialog.get("registered_job") and self.plan_checkpoint:
+            # Only known local waits and normal read continuation are automatic.
+            # Provider rejection/auth failures stay paused for explicit owner resume.
+            self.dialog["patrol_due_at"]=(int(self.plan_checkpoint.clock())+(resume_delay or 0)
+                if queue and (not blocked or resume_delay is not None) else None)
         total = self.dialog["registered_total"]
         ok = self.dialog["registered_ok"]
         failed = self.dialog["registered_failed"]

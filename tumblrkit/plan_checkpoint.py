@@ -19,7 +19,8 @@ PATROL_KEYS=("registered_job","registered_active","registered_all","registered_t
              "registered_failed","registered_group","registered_page_counts","registered_page_ids",
              "tag_queue","follow_after","follow_blogs","patrol_seen_ids","last_rows","result_snapshot",
              "result_selection","result_steps","patrol_read_inflight","bulk_follow_queue","bulk_follow_total",
-             "bulk_follow_done","bulk_follow_failed","bulk_follow_inflight","patrol_cancelled","patrol_partial")
+             "bulk_follow_done","bulk_follow_failed","bulk_follow_inflight","patrol_cancelled","patrol_partial",
+             "patrol_due_at","plan_resume")
 
 
 def _invalid_json(value):
@@ -67,7 +68,9 @@ class PlanCheckpoint:
         token=uuid.uuid4().hex if new else token
         digest=self._digest(token)
         now=int(self.clock())
-        raw=self._payload(dialog)
+        # Keep the existing owner-scoped opaque reference in each patrol
+        # checkpoint, not only the single legacy pending index.
+        raw=self._payload({**dialog,"plan_resume":token})
         expiry=now+(PATROL_TTL if dialog.get("registered_job") else TTL)
         with closing(self._db()) as db, db:
             db.execute("DELETE FROM assistant_plan_checkpoints WHERE expires<=?",(now,))
@@ -88,12 +91,50 @@ class PlanCheckpoint:
         dialog["plan_revision"]=revision+1
         return token
 
-    def pending_patrol(self):
+    def patrol_states(self):
+        """Read existing owner checkpoints without changing a revision."""
         with closing(self._db()) as db:
-            row=db.execute("SELECT token FROM assistant_registered_patrol_index WHERE scope=?",(self.scope,)).fetchone()
-            if row is None:return None
-            active=db.execute("SELECT 1 FROM assistant_plan_checkpoints WHERE scope=? AND token_hash=? AND expires>?",(self.scope,self._digest(row[0]),int(self.clock()))).fetchone()
-            return row[0] if active else None
+            legacy=db.execute("SELECT token FROM assistant_registered_patrol_index WHERE scope=?",(self.scope,)).fetchone()
+            rows=db.execute("SELECT token_hash,revision,payload FROM assistant_plan_checkpoints "
+                            "WHERE scope=? AND expires>? ORDER BY expires DESC,rowid DESC",
+                            (self.scope,int(self.clock()))).fetchall()
+        result=[]
+        for digest,revision,raw in rows:
+            state=json.loads(raw)
+            if not state.get("registered_job"):
+                continue
+            token=state.get("plan_resume")
+            if not token and legacy and self._digest(legacy[0])==digest:
+                token=legacy[0]
+            if token and self._digest(token)==digest:
+                result.append((token,revision,state))
+        return result
+
+    def pending_patrol(self):
+        return next((token for token,_,state in self.patrol_states()
+                     if not state.get("patrol_cancelled") and
+                     (state.get("tag_queue") or state.get("bulk_follow_queue"))),None)
+
+    def patrol_summaries(self):
+        result=[]
+        for token,_,state in self.patrol_states():
+            reads=len(state.get("tag_queue",[]))
+            writes=len(state.get("bulk_follow_queue",[]))
+            status=("cancelled" if state.get("patrol_cancelled") else
+                    "reading" if reads else "review" if writes else "finished")
+            result.append({"resume_plan":token,"status":status,
+                           "total_tags":state.get("registered_total",0),
+                           "remaining_tags":reads,"remaining_follows":writes})
+        return result
+
+    def due_patrols(self):
+        now=int(self.clock())
+        return sorted(((token,revision,state) for token,revision,state in self.patrol_states()
+                       if state.get("registered_active") and state.get("tag_queue")
+                       and not state.get("patrol_cancelled")
+                       and type(state.get("patrol_due_at")) is int
+                       and state["patrol_due_at"]<=now),
+                      key=lambda item:item[2]["patrol_due_at"])
 
     def restore(self,token):
         digest=self._digest(token)
