@@ -108,3 +108,15 @@ class DependentPlanTests(unittest.TestCase):
         self.assertEqual(final["state"],"failed",final)
         self.assertEqual(seen,["publisher.01","tumblr_api.limits"])
         self.assertEqual([x["state"] for x in final["execution_steps"]],["UNKNOWN","SKIPPED","SUCCEEDED"])
+
+    def test_management_uncertain_codes_are_not_false_failures_or_successes(self):
+        from tumblrkit import dependent_plan
+        for code in ("management_write_uncertain","management_readback_unavailable","management_readback_unresolved","management_unknown_write_no_replay","management_receipt_unavailable"):
+            with self.subTest(code=code):
+                dialog={}
+                dependent_plan.initialize(dialog,[plan_step("first","tumblr_api.filter_tag_add",{"target":"x"}),plan_step("second","tumblr_api.limits",{},["first"])])
+                dependent_plan.advance(dialog)
+                dependent_plan.mark(dialog,{"state":"failed","error_code":code})
+                dependent_plan.advance(dialog)
+                self.assertEqual(dialog["dependent_plan"]["first"]["state"],"UNKNOWN")
+                self.assertEqual(dialog["dependent_plan"]["second"]["state"],"SKIPPED")

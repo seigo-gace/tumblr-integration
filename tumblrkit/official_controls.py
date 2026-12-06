@@ -14,14 +14,23 @@ from urllib.parse import quote,urlencode
 from urllib.request import Request,build_opener,HTTPRedirectHandler
 from tumblrkit.tumblr_read import API,MAX_REPLY,OfficialTransport
 from tumblrkit.official_operations import _owner_identity,_response
+from tumblrkit import blog_management
 
-CONTROLS={
+FILTER_CONTROLS={
     "tumblr_api.filter_tag_add":("Tumblrのタグフィルターを追加する","filtered_tags",True),
     "tumblr_api.filter_tag_remove":("Tumblrのタグフィルターを解除する","filtered_tags",False),
     "tumblr_api.filter_content_add":("Tumblrの内容フィルターを追加する","filtered_content",True),
     "tumblr_api.filter_content_remove":("Tumblrの内容フィルターを解除する","filtered_content",False),
 }
-FIELDS={key:("target",) for key in CONTROLS}
+CONTROLS={**FILTER_CONTROLS,**{key:(spec[0],"management",None) for key,spec in blog_management.ACTIONS.items()}}
+FIELDS={**{key:("target",) for key in FILTER_CONTROLS},**{key:spec[1] for key,spec in blog_management.ACTIONS.items()}}
+def required_fields(action):
+    return tuple(k for k in FIELDS[action] if k not in (blog_management.ACTIONS[action][2] if action in blog_management.ACTIONS else ()))
+
+def confirmation(action,fields):
+    if action in blog_management.ACTIONS:return blog_management.prepare(action,fields)
+    target=target_value(fields)
+    return {"target":target},CONTROLS[action][0]+"： "+target+"。この対象の設定を変更します。"
 
 
 def target_value(payload):
@@ -56,7 +65,17 @@ class FilterWriter:
             path+="/"+quote(value,safe="")
         else:
             path+="?"+urlencode({key:value})
-        request=Request(API+path,data=data,method="POST" if add else "DELETE",
+        return self.send(path,"POST" if add else "DELETE",data,(201,) if add else (200,),bearer,budget)
+
+    def send(self,path,method,data,expected,bearer,budget):
+        if not path.startswith("/v2/") or "//" in path or method not in ("POST","PUT","DELETE"):
+            raise ValueError("management_wire_invalid")
+        if isinstance(data,dict):
+            if method=="DELETE":
+                if data:path+="?"+urlencode(data)
+                data=None
+            else:data=json.dumps(data,ensure_ascii=False).encode("utf-8")
+        request=Request(API+path,data=data,method=method,
             headers={"Authorization":"Bearer "+bearer,"Content-Type":"application/json",
             "Accept":"application/json","User-Agent":"TGtumbler-Operation-Assistant/1.0"})
         try:
@@ -65,7 +84,7 @@ class FilterWriter:
                 raw=response.read(MAX_REPLY+1)
         except HTTPError as exc:
             if exc.code==429:budget.pause_after_limit()
-            if 400<=exc.code<500:raise Rejected(exc.code) from None
+            if 400<=exc.code<500 and exc.code!=408:raise Rejected(exc.code) from None
             raise ValueError("filter_write_uncertain") from None
         except (URLError,OSError,TimeoutError):
             raise ValueError("filter_write_uncertain") from None
@@ -73,8 +92,9 @@ class FilterWriter:
             result=json.loads(raw)
         except (ValueError,UnicodeError):
             raise ValueError("filter_write_uncertain") from None
-        if len(raw)>MAX_REPLY or status!=(201 if add else 200) or not isinstance(result,dict) or not isinstance(result.get("meta"),dict) or result["meta"].get("status")!=status:
+        if len(raw)>MAX_REPLY or status not in expected or not isinstance(result,dict) or not isinstance(result.get("meta"),dict) or result["meta"].get("status")!=status:
             raise ValueError("filter_write_uncertain")
+        return result
 
 
 def _db(drafts):
@@ -95,6 +115,8 @@ def _read_state(adapter,kind,value,bearer):
 
 
 def perform(adapter,action,payload,drafts):
+    if action in blog_management.ACTIONS:
+        return blog_management.perform(adapter,action,payload,drafts,getattr(adapter,"management_writer",None) or FilterWriter(),Rejected)
     try:
         return _perform_filter(adapter,action,payload,drafts)
     except (sqlite3.Error,OSError):
@@ -102,7 +124,7 @@ def perform(adapter,action,payload,drafts):
 
 
 def _perform_filter(adapter,action,payload,drafts):
-    if action not in CONTROLS:raise ValueError("filter_action_invalid")
+    if action not in FILTER_CONTROLS:raise ValueError("filter_action_invalid")
     name,kind,desired=CONTROLS[action]
     value=target_value(payload)
     if adapter is None or drafts is None:

@@ -12,6 +12,9 @@ UNKNOWN_EFFECT_CODES=frozenset((
     "engagement_post_uncertain","engagement_readback_unverified","engagement_reconcile_required",
     "tumblr_filter_effect_unknown","tumblr_filter_readback_unavailable",
     "tumblr_filter_readback_mismatch","tumblr_filter_reconcile_required",
+    "management_write_uncertain","management_readback_unavailable",
+    "management_readback_unresolved","management_unknown_write_no_replay",
+    "management_receipt_unavailable",
 ))
 OUTPUTS={
     "publisher.01":frozenset(("draft_id",)),
@@ -112,7 +115,10 @@ def mark(dialog,response,wait=None):
     if wait:
         record["state"]=wait
         return
-    if response.get("state")=="completed":
+    if response.get("state")=="completed" and response.get("effect_verification")=="acknowledged":
+        record["state"]="UNKNOWN"
+        record["reason"]="provider_acknowledged_readback_unverified"
+    elif response.get("state")=="completed":
         record["state"]="SUCCEEDED"
         context=response.get("verified_outputs")
         if isinstance(context,dict):

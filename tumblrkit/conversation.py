@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from tumblrkit.action_catalog import BRIDGE_ROUTES, BY_ID, CATALOG
 from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS, FIELDS as OFFICIAL_FIELDS
-from tumblrkit.official_controls import CONTROLS, FIELDS as CONTROL_FIELDS, target_value
+from tumblrkit.official_controls import CONTROLS, FIELDS as CONTROL_FIELDS, confirmation, required_fields
 
 # One question at a time, in this order. Bridge confirmation stays in the
 # existing preview; local confirmation uses the catalog flag.
@@ -80,6 +80,8 @@ QUESTIONS = {
     "target": "対象を書いてください。",
     "size": "画像サイズを指定してください（16、24、30、40、48、64、96、128、512）。",
     "timeline_type": "一覧種類を指定してください（recent、polls、discover）。",
+    "insert_after": "移動先の投稿ID（先頭は0）を書いてください。",
+    "mute_seconds": "ミュート秒数（解除までなら0）を書いてください。",
     "offset": "取得開始位置を書いてください。",
     "before_id": "前の投稿IDを書いてください。",
     "before": "取得境界のUnix秒を書いてください。",
@@ -122,6 +124,7 @@ QUESTIONS = {
 LABELS = (
     ("結果発表方式", "result_mode"), ("企画名", "campaign_title"), ("抽選方式", "channel_draw_mode"), ("リブログ対象投稿ID", "reblog_post_id"), ("条件別賞品個数", "channel_quantities"), ("条件別当選人数", "channel_counts"), ("応募条件", "entry_mode"), ("現在の本文", "expected_text"), ("下書きID", "draft_id"),
     ("画像サイズ", "size"), ("一覧種類", "timeline_type"),
+    ("移動先投稿ID", "insert_after"), ("ミュート秒数", "mute_seconds"),
     ("取得開始位置", "offset"), ("前の投稿ID", "before_id"),
     ("取得境界", "before"), ("ページ番号", "page"),
     ("候補ID", "candidate_id"), ("企画ID", "campaign_id"),
@@ -221,7 +224,7 @@ def _wanted(action):
 def _required(action,fields=None):
     fields=fields or {}
     if action in CONTROLS:
-        return CONTROL_FIELDS[action]
+        return required_fields(action)
     if action in OFFICIAL_OPERATIONS:
         return tuple(k for k in ALL_FIELDS[action] if k not in OFFICIAL_OPERATIONS[action].optional)
     multi=action in ("campaign.01","campaign.03") and fields.get("entry_mode") in ("channels","Tumblr・Telegramの条件別")
@@ -365,11 +368,11 @@ def step(dialog):
         details.append(label + ": " + datetime.fromtimestamp(stamp, _JST).strftime("%Y-%m-%d %H:%M:%S JST"))
     if action in CONTROLS:
         try:
-            target=target_value(fields)
+            prepared,description=confirmation(action,fields)
         except ValueError:
-            dialog["fields"].pop("target",None)
-            return {"kind":"ask","action":action,"text":"対象の文字列を確認してください。実行していません。"}
-        return {"kind":"confirm","action":action,"fields":{"target":target},"text":name+"： "+target+"。この対象の設定を変更します。確認を押すまで実行しません。"}
+            dialog["fields"]={}
+            return {"kind":"ask","action":action,"text":"指定した対象または入力値を確認してください。実行していません。"}
+        return {"kind":"confirm","action":action,"fields":prepared,"text":description+"確認を押すまで実行しません。"}
     if action in LOCAL_CONFIRM:
         note = ("\n" + "\n".join(details)) if details else ""
         return {"kind": "confirm", "action": action, "fields": fields,
