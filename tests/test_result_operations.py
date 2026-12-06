@@ -161,3 +161,32 @@ class ResultOperationsTests(unittest.TestCase):
         self.assertEqual(result["state"],"failed",result)
         self.assertFalse(any(v.get("candidate_selection") for v in result.get("views",[])))
         self.assertEqual(adapter.calls,[("tumblr.discover","tag:art"),("tumblr.discover","tag:new")])
+        self.assertNotIn("context_id",result)
+
+
+    def test_fresh_result_contract_lists_exact_schema_without_prior_snapshot(self):
+        adapter=ReadAdapter()
+        model=ScriptedProvider("openrouter",{"operations":[{"action":"discovery.05","fields":{"target":"art"}}],
+            "result_steps":[{"op":"candidates","actions":["view"]}]},paid=False)
+        assistant=Assistant(bridge=Bridge({"tumblr":adapter}),providers=[model])
+        result=assistant.turn("新しい交流対象を調べてほしい",session_id="owner")
+        self.assertEqual(result["state"],"completed",result)
+        self.assertIn('"result_steps":[{"op":"type","value":"video"}',model.prompts[-1])
+        self.assertIn('"operations":[{"action":"discovery.05","fields":{"target":"art"}}]',model.prompts[-1])
+
+    def test_fresh_cached_result_does_not_become_current_selection(self):
+        class Cached(ReadAdapter):
+            def perform(self,action,target,payload):
+                result=super().perform(action,target,payload)
+                if target=="tag:new":
+                    result.update(from_cache=True,next_target="tag:new")
+                return result
+        adapter=Cached()
+        model=ScriptedProvider("openrouter",{"operations":[{"action":"discovery.05","fields":{"target":"new"}}],
+            "result_steps":[{"op":"candidates","actions":["follow"]}]},paid=False)
+        assistant=Assistant(bridge=Bridge({"tumblr":adapter}),providers=[model])
+        prior=assistant.turn(selected_action="tumblr.discover",selected_target="tag:art",session_id="owner")
+        result=assistant.turn("別の新しい交流対象を調べてほしい",request_id=prior["context_id"],session_id="owner")
+        self.assertEqual(result["state"],"failed",result)
+        self.assertNotIn("context_id",result)
+        self.assertFalse(any(v.get("candidate_selection") for v in result.get("views",[])))
