@@ -15,6 +15,9 @@ from tumblrkit.conversation import blank_dialog
 KEYS=("dependent_plan","queue","current","fields","active_step_id")
 TTL=12*60*60
 
+class CheckpointError(Exception):
+    """Persistence failure: execution must stop, not retry."""
+
 
 class PlanCheckpoint:
     def __init__(self,drafts,scope,clock=None):
@@ -87,6 +90,9 @@ class PlanCheckpoint:
                     dialog["fields"]={}
                 elif step["state"] in ("READY","NEEDS_USER_ACTION"):
                     step["state"]="READY"
+            else:
+                dialog["current"]=None
+                dialog["fields"]={}
             # No pending authorization, no automatic effects on restore.
             raw=self._payload(dialog)
             db.execute("UPDATE assistant_plan_checkpoints SET revision=?,expires=?,payload=? "
