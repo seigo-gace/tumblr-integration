@@ -7,17 +7,17 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T01 | GET | `/v2/blog/{blog-identifier}/info` | R blog_info | [L624](https://github.com/tumblr/docs/blob/master/api.md#L624) |
 | T02 | GET | `/v2/blog/{blog-identifier}/avatar[/size]` | R avatar (public PNG, validated size; live unverified) | [L772](https://github.com/tumblr/docs/blob/master/api.md#L772) |
 | T03 | GET | `/v2/blog/{blog-identifier}/blocks` | R blocks | [L799](https://github.com/tumblr/docs/blob/master/api.md#L799) |
-| T04 | POST | `/v2/blog/{blog-identifier}/blocks` | M block add | [L870](https://github.com/tumblr/docs/blob/master/api.md#L870) |
-| T05 | POST | `/v2/blog/{blog-identifier}/blocks/bulk` | M bulk block; distinct explicit targets | [L897](https://github.com/tumblr/docs/blob/master/api.md#L897) |
-| T06 | DELETE | `/v2/blog/{blog-identifier}/blocks` | M block remove | [L924](https://github.com/tumblr/docs/blob/master/api.md#L924) |
+| T04 | POST | `/v2/blog/{blog-identifier}/blocks` | W block_add / block_anonymous (fixture pending) | [L870](https://github.com/tumblr/docs/blob/master/api.md#L870) |
+| T05 | POST | `/v2/blog/{blog-identifier}/blocks/bulk` | W block_bulk; force=false (fixture pending) | [L897](https://github.com/tumblr/docs/blob/master/api.md#L897) |
+| T06 | DELETE | `/v2/blog/{blog-identifier}/blocks` | W block_remove / block_anonymous_clear (fixture pending) | [L924](https://github.com/tumblr/docs/blob/master/api.md#L924) |
 | T07 | GET | `/v2/blog/{blog-identifier}/likes` | R blog_likes | [L956](https://github.com/tumblr/docs/blob/master/api.md#L956) |
 | T08 | GET | `/v2/blog/{blog-identifier}/following` | R blog_following | [L994](https://github.com/tumblr/docs/blob/master/api.md#L994) |
 | T09 | GET | `/v2/blog/{blog-identifier}/followers` | E discovery.02 | [L1022](https://github.com/tumblr/docs/blob/master/api.md#L1022) |
 | T10 | GET | `/v2/blog/{blog-identifier}/followed_by` | R followed_by | [L1087](https://github.com/tumblr/docs/blob/master/api.md#L1087) |
 | T11 | GET | `/v2/blog/{blog-identifier}/posts[/type]` | E discovery.01/04; type/params partial | [L1125](https://github.com/tumblr/docs/blob/master/api.md#L1125) |
 | T12 | GET | `/v2/blog/{blog-identifier}/posts/queue` | R queue | [L1803](https://github.com/tumblr/docs/blob/master/api.md#L1803) |
-| T13 | POST | `/v2/blog/{blog-identifier}/posts/queue/reorder` | M queue reorder | [L1827](https://github.com/tumblr/docs/blob/master/api.md#L1827) |
-| T14 | POST | `/v2/blog/{blog-identifier}/posts/queue/shuffle` | M queue shuffle | [L1850](https://github.com/tumblr/docs/blob/master/api.md#L1850) |
+| T13 | POST | `/v2/blog/{blog-identifier}/posts/queue/reorder` | W queue_reorder (bounded state readback; fixture pending) | [L1827](https://github.com/tumblr/docs/blob/master/api.md#L1827) |
+| T14 | POST | `/v2/blog/{blog-identifier}/posts/queue/shuffle` | W queue_shuffle (provider ack only; fixture pending) | [L1850](https://github.com/tumblr/docs/blob/master/api.md#L1850) |
 | T15 | GET | `/v2/blog/{blog-identifier}/posts/draft` | R drafts | [L1864](https://github.com/tumblr/docs/blob/master/api.md#L1864) |
 | T16 | GET | `/v2/blog/{blog-identifier}/posts/submission` | R submissions | [L1885](https://github.com/tumblr/docs/blob/master/api.md#L1885) |
 | T17 | GET | `/v2/blog/{blog-identifier}/notifications` | R notifications | [L1929](https://github.com/tumblr/docs/blob/master/api.md#L1929) |
@@ -28,8 +28,8 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T22 | GET | `/v2/blog/{blog-identifier}/posts/{post-id}` | R post; existing publisher/engagement readback | [L2321](https://github.com/tumblr/docs/blob/master/api.md#L2321) |
 | T23 | PUT | `/v2/blog/{blog-identifier}/posts/{post-id}` | E publisher.10 | [L2373](https://github.com/tumblr/docs/blob/master/api.md#L2373) |
 | T24 | POST | `/v2/blog/{blog-identifier}/post/delete` | E publisher.11 | [L2416](https://github.com/tumblr/docs/blob/master/api.md#L2416) |
-| T25 | POST | `/v2/blog/{blog-identifier}/posts/{post-id}/mute` | M post mute | [L2444](https://github.com/tumblr/docs/blob/master/api.md#L2444) |
-| T26 | DELETE | `/v2/blog/{blog-identifier}/posts/{post-id}/mute` | M post unmute | [L2445](https://github.com/tumblr/docs/blob/master/api.md#L2445) |
+| T25 | POST | `/v2/blog/{blog-identifier}/posts/{post-id}/mute` | W post_mute (provider ack only; fixture pending) | [L2444](https://github.com/tumblr/docs/blob/master/api.md#L2444) |
+| T26 | DELETE | `/v2/blog/{blog-identifier}/posts/{post-id}/mute` | W post_unmute (provider ack only; fixture pending) | [L2445](https://github.com/tumblr/docs/blob/master/api.md#L2445) |
 | T27 | GET | `/v2/blog/{blog-identifier}/notes` | R notes | [L2476](https://github.com/tumblr/docs/blob/master/api.md#L2476) |
 | T28 | GET | `/v2/user/info` | R user_info | [L2567](https://github.com/tumblr/docs/blob/master/api.md#L2567) |
 | T29 | GET | `/v2/user/limits` | R limits | [L2628](https://github.com/tumblr/docs/blob/master/api.md#L2628) |
