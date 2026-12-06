@@ -905,11 +905,11 @@ class Assistant:
             return self._pack("invalid_response", "AI応答形式が不正なため実行していません。" + omitted, False, recovery=True)
         action, target, question, reply = (plan.get(key, "") for key in ("action", "target", "question", "reply"))
         if any(not isinstance(value, str) for value in (action, target, question, reply)):
-            response = self._pack("invalid_response", "AI応答形式が不正なため実行していません。" + omitted, False, recovery=True)
+            response = self._pack("invalid_response", "AI応答形式が不正なため実行していません。" + omitted, False, recovery=True,provider=provider_name)
             response["diagnostic"] = "field_type"
             return response
         if len(action) > 128 or len(target) > 256 or len(question) > 2000 or len(reply) > 4000:
-            response = self._pack("invalid_response", "AI応答が長すぎるため実行していません。" + omitted, False, recovery=True)
+            response = self._pack("invalid_response", "AI応答が長すぎるため実行していません。" + omitted, False, recovery=True,provider=provider_name)
             response["diagnostic"] = "field_length"
             return response
         if question:
@@ -933,8 +933,11 @@ class Assistant:
                 return self._pack("invalid_response","依存計画と別の命令を混在させられません。実行していません。",False,recovery=True,provider=provider_name)
             try:
                 commands=dependent_plan.normalize(plan["dependent_operations"],OPERATION_FIELDS,extract(cleaned))
-            except ValueError:
-                return self._pack("invalid_response","依存計画の操作・参照・入力が不正です。実行していません。",False,recovery=True,provider=provider_name)
+            except ValueError as exc:
+                response=self._pack("invalid_response","依存計画の操作・参照・入力が不正です。実行していません。",False,recovery=True,provider=provider_name)
+                code=str(exc)
+                response["diagnostic"]=code if code in ("plan_length_invalid","plan_step_invalid","plan_reference_invalid","plan_explicit_input_conflict","plan_field_invalid") else "plan_invalid"
+                return response
             self.dialog=blank_dialog()
             dependent_plan.initialize(self.dialog,commands)
             self.dialog["ai_provider"]=provider_name

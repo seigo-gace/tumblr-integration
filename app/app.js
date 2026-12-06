@@ -1749,13 +1749,14 @@
       }
       messages.appendChild(panel);
     }
-    connection.textContent=turn.executed?"外部操作：結果を確認":"外部接続：未実行";
+    const unverifiedEffect=turn.effect_verification==="acknowledged"||Array.isArray(turn.execution_steps)&&turn.execution_steps.some(step=>step?.state==="UNKNOWN")||typeof turn.error_code==="string";
+    connection.textContent=unverifiedEffect?"外部操作：結果未確認":turn.executed?"外部操作：結果を確認":"外部接続：未実行";
     pendingState=turn.state==="input_required"||turn.state==="confirmation_required"?turn.state:null;
     tagImportPending=turn.tag_import_pending===true;
     pending=pendingState&&turn.request_id?turn.request_id:null;
     patrolActive=turn.patrol_active===true;
     conversationContext=typeof turn.context_id==="string"?turn.context_id:null;
-    document.getElementById("operation-status").textContent=turn.state==="confirmation_required"?"実行確認待ち":turn.state==="input_required"?"追加入力待ち":turn.state==="completed"?"応答完了":turn.state==="aborted"?"中断": "応答を確認";
+    document.getElementById("operation-status").textContent=turn.state==="confirmation_required"?"実行確認待ち":turn.state==="input_required"?"追加入力待ち":unverifiedEffect?"結果未確認":turn.state==="completed"?"応答完了":turn.state==="aborted"?"中断": "応答を確認";
     showAssist(turn);
     renderFollowups(turn);
     messages.scrollTop=atBottom?messages.scrollHeight:previousScroll;
