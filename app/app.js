@@ -2645,6 +2645,12 @@
         ["タグフィルター解除",()=>adminAsk("Tumblrのタグフィルターを解除する")],
         ["内容を隠す",()=>adminAsk("Tumblrの内容フィルターを追加する")],
         ["内容フィルター解除",()=>adminAsk("Tumblrの内容フィルターを解除する")]]);
+      const management=adminCard("Tumblrブログ管理",adminContent);
+      adminActions(management,[["ブログをブロック",()=>adminAsk("指定ブログをブロックする")],["匿名投稿者をブロック",()=>adminAsk("匿名投稿者をブロックする")],
+        ["複数ブログをブロック",()=>adminAsk("指定ブログをまとめてブロックする")],["ブロック解除",()=>adminAsk("指定ブログのブロックを解除する")],
+        ["匿名ブロック全解除",()=>adminAsk("匿名ブロックをすべて解除する")],["予約順変更",()=>adminAsk("Tumblr予約投稿の順番を変更する")],
+        ["予約順シャッフル",()=>adminAsk("Tumblr予約投稿の順番をシャッフルする")],["投稿通知ミュート",()=>adminAsk("指定投稿の通知をミュートする")],
+        ["投稿通知ミュート解除",()=>adminAsk("指定投稿の通知ミュートを解除する")]]);
       const official=adminCard("Tumblr公式情報",adminContent);
       adminActions(official,[["ブログ詳細",()=>adminAsk("ブログの詳細情報を見る")],
         ["アバター",()=>adminAsk("ブログのアバターを見る")],
