@@ -1092,10 +1092,10 @@
       const merged=[...items.values()];
       view={...view,rows:merged,total:merged.length,truncated:false};
     }
-    const allowed=new Set(["title","type","date","url","label","value","period","name","status","thumbnail_url","rank","cohort","quantity","account_names","result_checked"]);
+    const allowed=new Set(["title","type","date","url","label","value","period","name","status","thumbnail_url","rank","cohort","quantity","account_names","result_checked","uuid"]);
     const columns=Array.from(new Set(view.columns.filter(function(key){return typeof key==="string"&&allowed.has(key);})));
     if(!columns.length)return;
-    const labels={title:"タイトル",type:"種類",date:"日付",url:"リンク",label:"項目",value:"値",period:"期間",name:"名前",status:"状態",thumbnail_url:"画像",rank:"抽選順位（0始まり）",account_names:"アカウント名（応募時）",cohort:"応募区分",quantity:"賞品個数",result_checked:"結果確認"};
+    const labels={title:"タイトル",type:"種類",date:"日付",url:"リンク",label:"項目",value:"値",period:"期間",name:"名前",status:"状態",thumbnail_url:"画像",rank:"抽選順位（0始まり）",account_names:"アカウント名（応募時）",cohort:"応募区分",quantity:"賞品個数",result_checked:"結果確認",uuid:"UUID"};
     const section=document.createElement("section");
     section.className=view.action==="tumblr.discover"?"result-view discovery-results":"result-view";
     const heading=document.createElement("h3");
@@ -2693,7 +2693,7 @@
         ["招待取消",()=>adminAsk("コミュニティの招待を取り消す")],["自分への招待辞退",()=>adminAsk("コミュニティへの招待を辞退する")],
         ["招待リンク再発行",()=>adminAsk("コミュニティの招待リンクを再発行する")]]);
       const official=adminCard("Tumblr公式情報",adminContent);
-      adminActions(official,[["ブログ詳細",()=>adminAsk("ブログの詳細情報を見る")],
+      adminActions(official,[["ブログ詳細",()=>adminAsk("ブログの詳細情報を見る")],["条件指定で投稿取得",()=>adminAsk("指定ブログの投稿を条件指定して取得する")],
         ["アバター",()=>adminAsk("ブログのアバターを見る")],
         ["指定ブログのいいね",()=>adminAsk("指定ブログのいいね投稿を見る")],
         ["指定ブログのフォロー先",()=>adminAsk("指定ブログのフォロー先を見る")],
