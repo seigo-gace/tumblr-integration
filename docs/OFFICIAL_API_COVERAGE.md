@@ -1,0 +1,73 @@
+# Official Tumblr API coverage ledger
+
+Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md), blob `0f3111099f0dbcd3405c90738647bef9fc6abe47`; 60 non-OAuth method-table rows. This is a route coverage audit, not a declaration of full parameter coverage or live provider success. R = new read registry (fixture tested on PR49), E = existing product operation (scope can be partial), A = equivalent supported NPF route, W = confirmed filter write with durable receipt in integrated candidate, pending CI, M = missing. For R/W shorthand, prefix `tumblr_api.`. Community endpoints are beta; access must be verified per owner. No bypass of API limits, user consent or license. Each missing operation must be either implemented and tested or explicitly classified with actual evidence. Existing 79 IDs remain unchanged.
+
+| ID | Method | Official route | Current source mapping / gap | Source |
+|---|---|---|---|---|
+| T01 | GET | `/v2/blog/{blog-identifier}/info` | R blog_info | [L624](https://github.com/tumblr/docs/blob/master/api.md#L624) |
+| T02 | GET | `/v2/blog/{blog-identifier}/avatar[/size]` | M public image response | [L772](https://github.com/tumblr/docs/blob/master/api.md#L772) |
+| T03 | GET | `/v2/blog/{blog-identifier}/blocks` | R blocks | [L799](https://github.com/tumblr/docs/blob/master/api.md#L799) |
+| T04 | POST | `/v2/blog/{blog-identifier}/blocks` | M block add | [L870](https://github.com/tumblr/docs/blob/master/api.md#L870) |
+| T05 | POST | `/v2/blog/{blog-identifier}/blocks/bulk` | M bulk block; distinct explicit targets | [L897](https://github.com/tumblr/docs/blob/master/api.md#L897) |
+| T06 | DELETE | `/v2/blog/{blog-identifier}/blocks` | M block remove | [L924](https://github.com/tumblr/docs/blob/master/api.md#L924) |
+| T07 | GET | `/v2/blog/{blog-identifier}/likes` | R blog_likes | [L956](https://github.com/tumblr/docs/blob/master/api.md#L956) |
+| T08 | GET | `/v2/blog/{blog-identifier}/following` | R blog_following | [L994](https://github.com/tumblr/docs/blob/master/api.md#L994) |
+| T09 | GET | `/v2/blog/{blog-identifier}/followers` | E discovery.02 | [L1022](https://github.com/tumblr/docs/blob/master/api.md#L1022) |
+| T10 | GET | `/v2/blog/{blog-identifier}/followed_by` | R followed_by | [L1087](https://github.com/tumblr/docs/blob/master/api.md#L1087) |
+| T11 | GET | `/v2/blog/{blog-identifier}/posts[/type]` | E discovery.01/04; type/params partial | [L1125](https://github.com/tumblr/docs/blob/master/api.md#L1125) |
+| T12 | GET | `/v2/blog/{blog-identifier}/posts/queue` | R queue | [L1803](https://github.com/tumblr/docs/blob/master/api.md#L1803) |
+| T13 | POST | `/v2/blog/{blog-identifier}/posts/queue/reorder` | M queue reorder | [L1827](https://github.com/tumblr/docs/blob/master/api.md#L1827) |
+| T14 | POST | `/v2/blog/{blog-identifier}/posts/queue/shuffle` | M queue shuffle | [L1850](https://github.com/tumblr/docs/blob/master/api.md#L1850) |
+| T15 | GET | `/v2/blog/{blog-identifier}/posts/draft` | R drafts | [L1864](https://github.com/tumblr/docs/blob/master/api.md#L1864) |
+| T16 | GET | `/v2/blog/{blog-identifier}/posts/submission` | R submissions | [L1885](https://github.com/tumblr/docs/blob/master/api.md#L1885) |
+| T17 | GET | `/v2/blog/{blog-identifier}/notifications` | R notifications | [L1929](https://github.com/tumblr/docs/blob/master/api.md#L1929) |
+| T18 | POST | `/v2/blog/{blog-identifier}/post` | A legacy create replaced by NPF T21 | [L1995](https://github.com/tumblr/docs/blob/master/api.md#L1995) |
+| T19 | POST | `/v2/blog/{blog-identifier}/post/edit` | A legacy edit replaced by NPF T23 | [L2088](https://github.com/tumblr/docs/blob/master/api.md#L2088) |
+| T20 | POST | `/v2/blog/{blog-identifier}/post/reblog` | E engagement.03 | [L2114](https://github.com/tumblr/docs/blob/master/api.md#L2114) |
+| T21 | POST | `/v2/blog/{blog-identifier}/posts` | E publisher.07/08 | [L2157](https://github.com/tumblr/docs/blob/master/api.md#L2157) |
+| T22 | GET | `/v2/blog/{blog-identifier}/posts/{post-id}` | R post; existing publisher/engagement readback | [L2321](https://github.com/tumblr/docs/blob/master/api.md#L2321) |
+| T23 | PUT | `/v2/blog/{blog-identifier}/posts/{post-id}` | E publisher.10 | [L2373](https://github.com/tumblr/docs/blob/master/api.md#L2373) |
+| T24 | POST | `/v2/blog/{blog-identifier}/post/delete` | E publisher.11 | [L2416](https://github.com/tumblr/docs/blob/master/api.md#L2416) |
+| T25 | POST | `/v2/blog/{blog-identifier}/posts/{post-id}/mute` | M post mute | [L2444](https://github.com/tumblr/docs/blob/master/api.md#L2444) |
+| T26 | DELETE | `/v2/blog/{blog-identifier}/posts/{post-id}/mute` | M post unmute | [L2445](https://github.com/tumblr/docs/blob/master/api.md#L2445) |
+| T27 | GET | `/v2/blog/{blog-identifier}/notes` | R notes | [L2476](https://github.com/tumblr/docs/blob/master/api.md#L2476) |
+| T28 | GET | `/v2/user/info` | R user_info | [L2567](https://github.com/tumblr/docs/blob/master/api.md#L2567) |
+| T29 | GET | `/v2/user/limits` | R limits | [L2628](https://github.com/tumblr/docs/blob/master/api.md#L2628) |
+| T30 | GET | `/v2/user/dashboard` | R dashboard | [L2670](https://github.com/tumblr/docs/blob/master/api.md#L2670) |
+| T31 | GET | `/v2/user/likes` | R user_likes | [L2720](https://github.com/tumblr/docs/blob/master/api.md#L2720) |
+| T32 | GET | `/v2/user/following` | E discovery.03 | [L2750](https://github.com/tumblr/docs/blob/master/api.md#L2750) |
+| T33 | POST | `/v2/user/follow` | E engagement.05 | [L2816](https://github.com/tumblr/docs/blob/master/api.md#L2816) |
+| T34 | POST | `/v2/user/unfollow` | E engagement.07; receipt-bound only | [L2839](https://github.com/tumblr/docs/blob/master/api.md#L2839) |
+| T35 | POST | `/v2/user/like` | E engagement.01 | [L2857](https://github.com/tumblr/docs/blob/master/api.md#L2857) |
+| T36 | POST | `/v2/user/unlike` | E engagement.07; receipt-bound only | [L2876](https://github.com/tumblr/docs/blob/master/api.md#L2876) |
+| T37 | GET | `/v2/user/filtered_tags` | R filtered_tags | [L2899](https://github.com/tumblr/docs/blob/master/api.md#L2899) |
+| T38 | POST | `/v2/user/filtered_tags` | W filter_tag_add | [L2900](https://github.com/tumblr/docs/blob/master/api.md#L2900) |
+| T39 | DELETE | `/v2/user/filtered_tags/{tag}` | W filter_tag_remove | [L2901](https://github.com/tumblr/docs/blob/master/api.md#L2901) |
+| T40 | GET | `/v2/user/filtered_content` | R filtered_content | [L2981](https://github.com/tumblr/docs/blob/master/api.md#L2981) |
+| T41 | POST | `/v2/user/filtered_content` | W filter_content_add | [L2982](https://github.com/tumblr/docs/blob/master/api.md#L2982) |
+| T42 | DELETE | `/v2/user/filtered_content` | W filter_content_remove | [L2983](https://github.com/tumblr/docs/blob/master/api.md#L2983) |
+| T43 | GET | `/v2/tagged` | E discovery.05 | [L3059](https://github.com/tumblr/docs/blob/master/api.md#L3059) |
+| T44 | GET | `/v2/communities` | R communities | [L3085](https://github.com/tumblr/docs/blob/master/api.md#L3085) |
+| T45 | GET | `/v2/communities/{community-handle}` | R community_info | [L3110](https://github.com/tumblr/docs/blob/master/api.md#L3110) |
+| T46 | PUT | `/v2/communities/{community-handle}` | M community settings | [L3272](https://github.com/tumblr/docs/blob/master/api.md#L3272) |
+| T47 | GET | `/v2/communities/{community-handle}/timeline` | M community timeline | [L3316](https://github.com/tumblr/docs/blob/master/api.md#L3316) |
+| T48 | GET | `/v2/communities/{community-handle}/members` | R community_members | [L3350](https://github.com/tumblr/docs/blob/master/api.md#L3350) |
+| T49 | PUT | `/v2/communities/{community-handle}/members` | M join | [L3398](https://github.com/tumblr/docs/blob/master/api.md#L3398) |
+| T50 | DELETE | `/v2/communities/{community-handle}/members/{blog-identifier}` | M leave/remove | [L3437](https://github.com/tumblr/docs/blob/master/api.md#L3437) |
+| T51 | PUT | `/v2/communities/{community-handle}/members/{blog-identifier}` | M member role change | [L3478](https://github.com/tumblr/docs/blob/master/api.md#L3478) |
+| T52 | PUT | `/v2/communities/{community-handle}/invitations` | M invite | [L3508](https://github.com/tumblr/docs/blob/master/api.md#L3508) |
+| T53 | GET | `/v2/communities/{community-handle}/invitations` | R community_invites | [L3548](https://github.com/tumblr/docs/blob/master/api.md#L3548) |
+| T54 | GET | `/v2/communities/{community-handle}/invitations/{blog-identiifer}` | R community_invite_status; owner only | [L3582](https://github.com/tumblr/docs/blob/master/api.md#L3582) |
+| T55 | DELETE | `/v2/communities/{community-handle}/invitations/{blog-identiifer}` | M cancel/decline invite | [L3607](https://github.com/tumblr/docs/blob/master/api.md#L3607) |
+| T56 | POST | `/v2/communities/{community-handle}/invite_hash` | M regenerate invite link | [L3634](https://github.com/tumblr/docs/blob/master/api.md#L3634) |
+| T57 | PUT | `/v2/communities/{community-handle}/posts/{post-id}/reactions` | M reaction | [L3659](https://github.com/tumblr/docs/blob/master/api.md#L3659) |
+| T58 | DELETE | `/v2/communities/{community-handle}/posts/{post-id}/reactions/{reaction-id}` | M reaction remove | [L3697](https://github.com/tumblr/docs/blob/master/api.md#L3697) |
+| T59 | PUT | `/v2/communities/{community-handle}/mute` | M community mute | [L3719](https://github.com/tumblr/docs/blob/master/api.md#L3719) |
+| T60 | DELETE | `/v2/communities/{community-handle}/mute` | M community unmute | [L3741](https://github.com/tumblr/docs/blob/master/api.md#L3741) |
+
+## Source owners
+
+- R: `tumblrkit/official_operations.py`, existing `OfficialTransport` and OAuth.
+- W: `tumblrkit/filter_mutations.py`, write-confirmation gate in `conversation.py` and `assistant.py`.
+- E discovery: `tumblrkit/discovery.py`; engagement: `tumblrkit/engagement_runtime.py`; publishing: `tumblrkit/publisher_runtime.py`, `post_scheduler.py`.
+- Fixture results do not establish real OAuth scopes or API availability. Verify live reads within existing quota; do not mutate live data as a test without explicit owner intent.
