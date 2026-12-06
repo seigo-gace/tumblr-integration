@@ -78,6 +78,8 @@ QUESTIONS = {
     "expected_text": "現在の本文を書いてください。",
     "draft_id": "下書きIDを書いてください。",
     "target": "対象を書いてください。",
+    "size": "画像サイズを指定してください（16、24、30、40、48、64、96、128、512）。",
+    "timeline_type": "一覧種類を指定してください（recent、polls、discover）。",
     "offset": "取得開始位置を書いてください。",
     "before_id": "前の投稿IDを書いてください。",
     "before": "取得境界のUnix秒を書いてください。",
@@ -119,6 +121,7 @@ QUESTIONS = {
 }
 LABELS = (
     ("結果発表方式", "result_mode"), ("企画名", "campaign_title"), ("抽選方式", "channel_draw_mode"), ("リブログ対象投稿ID", "reblog_post_id"), ("条件別賞品個数", "channel_quantities"), ("条件別当選人数", "channel_counts"), ("応募条件", "entry_mode"), ("現在の本文", "expected_text"), ("下書きID", "draft_id"),
+    ("画像サイズ", "size"), ("一覧種類", "timeline_type"),
     ("取得開始位置", "offset"), ("前の投稿ID", "before_id"),
     ("取得境界", "before"), ("ページ番号", "page"),
     ("候補ID", "candidate_id"), ("企画ID", "campaign_id"),
