@@ -221,7 +221,7 @@ class PublisherAdapter:
 
     def _media_parts(self,draft):
         from tumblrkit.media_save import MAX_OUTPUT_BYTES, MAX_IMAGE_BYTES
-        from tumblrkit.attachments import MAX_ATTACHMENT_BYTES
+        from tumblrkit.attachments import MAX_CHAT_IMAGE_BYTES, MAX_CHAT_MEDIA_BYTES
         refs=draft["attachment_ids"]+draft["media_job_ids"]
         if len(refs)>5 or len(set(refs))!=len(refs):
             raise ValueError("tumblr_publish_media_invalid")
@@ -235,10 +235,11 @@ class PublisherAdapter:
                 if self.attachments is None:
                     raise ValueError("tumblr_publish_media_not_connected")
                 item=self.attachments.get(ident)
-                if not item or not str(item.get("media_type","")).startswith("image/"):
+                if not item or item.get("media_type") not in MIME_EXT:
                     raise ValueError("tumblr_publish_media_missing")
                 mime,data=item["media_type"],item["data"]
-                if len(data)>MAX_ATTACHMENT_BYTES:
+                limit=MAX_CHAT_IMAGE_BYTES if mime.startswith("image/") else MAX_CHAT_MEDIA_BYTES
+                if len(data)>limit:
                     raise ValueError("tumblr_publish_media_invalid")
             else:
                 if self.media is None:
@@ -258,10 +259,10 @@ class PublisherAdapter:
             if mime not in MIME_EXT or not data or total>MAX_OUTPUT_BYTES:
                 raise ValueError("tumblr_publish_media_invalid")
             name="media"+str(i)
-            kind="video" if mime=="video/mp4" else "image"
+            kind=mime.split("/",1)[0]
             media={"type":mime,"identifier":name}
-            block={"type":kind,"media":media if kind=="video" else [media]}
-            if kind=="video":
+            block={"type":kind,"media":[media] if kind=="image" else media}
+            if kind in ("video","audio"):
                 block["provider"]="tumblr"
             blocks.append(block)
             files.append((name,mime,data))
@@ -276,7 +277,7 @@ class PublisherAdapter:
             raise ValueError("tumblr_publish_readback_unverified")
         assets=[]
         for block in blocks[1:]:
-            if not isinstance(block,dict) or block.get("type") not in ("image","video"):
+            if not isinstance(block,dict) or block.get("type") not in ("image","video","audio"):
                 raise ValueError("tumblr_publish_readback_unverified")
             media=block.get("media")
             entries=media if isinstance(media,list) else [media]
