@@ -1,7 +1,11 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from tumblrkit.drafts import DraftStore
 from types import SimpleNamespace
 from tumblrkit.assistant import ScriptedProvider
-from tumblrkit.official_controls import CONTROLS,perform,target_value
+from tumblrkit.official_controls import CONTROLS,perform,target_value,FilterWriter
 from tumblrkit.tumblr_read import TumblrReadAdapter
 from tests.assistant_acceptance_support import app,request
 
@@ -69,12 +73,14 @@ class OfficialControlTests(unittest.TestCase):
     def test_owner_mismatch_and_no_write_consent(self):
         t=FilterFixture("other")
         a=adapter(t)
-        with self.assertRaisesRegex(ValueError,"oauth_owner_not_verified"):
-            perform(a,"tumblr_api.filter_tag_add",{"target":"sample"})
-        self.assertFalse(any(c[0]=="change" for c in t.calls))
-        del a.publisher
-        with self.assertRaisesRegex(ValueError,"tumblr_write_not_connected"):
-            perform(a,"tumblr_api.filter_tag_add",{"target":"sample"})
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            with self.assertRaisesRegex(ValueError,"oauth_owner_not_verified"):
+                perform(a,"tumblr_api.filter_tag_add",{"target":"sample"},drafts)
+            self.assertFalse(any(c[0]=="change" for c in t.calls))
+            del a.publisher
+            with self.assertRaisesRegex(ValueError,"tumblr_write_not_connected"):
+                perform(a,"tumblr_api.filter_tag_add",{"target":"sample"},drafts)
 
     def test_uncertain_or_unverified_result_never_succeeds(self):
         for flag in ("uncertain","mismatch"):
@@ -95,6 +101,66 @@ class OfficialControlTests(unittest.TestCase):
             self.assertEqual(t.calls,[])
 
     def test_invalid_targets(self):
-        for value in (""," ",".","..","\n",123,"x"*251):
+        for value in (""," ",".","..",". "," .. ","\n",123,"x"*251):
             with self.subTest(value=value),self.assertRaises(ValueError):
                 target_value({"target":value})
+
+    def test_unknown_receipt_survives_restart_and_never_replays(self):
+        t=FilterFixture()
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            t.uncertain=True
+            with self.assertRaisesRegex(ValueError,"effect_unknown"):
+                perform(adapter(t),"tumblr_api.filter_tag_add",{"target":"sample"},drafts)
+            # The provider performed the effect but the reply was lost.
+            t.values["filtered_tags"].append("sample")
+            t.uncertain=False
+            before=len(t.calls)
+            result=perform(adapter(t),"tumblr_api.filter_tag_add",{"target":"sample"},DraftStore(drafts.path))
+            self.assertTrue(result["verified"])
+            self.assertIn("再送していません",result["summary"])
+            self.assertEqual(t.calls[before:],[("reserve",2),("GET","/v2/user/info"),("GET","/v2/user/filtered_tags")])
+            self.assertEqual(len([c for c in t.calls if c[0]=="change"]),1)
+
+    def test_unknown_mismatch_never_replays(self):
+        t=FilterFixture()
+        with TemporaryDirectory() as root:
+            drafts=DraftStore(Path(root)/"state.db")
+            t.uncertain=True
+            with self.assertRaises(ValueError):perform(adapter(t),"tumblr_api.filter_tag_add",{"target":"sample"},drafts)
+            t.uncertain=False
+            with self.assertRaisesRegex(ValueError,"reconcile_required"):
+                perform(adapter(t),"tumblr_api.filter_tag_add",{"target":"sample"},drafts)
+            self.assertEqual(len([c for c in t.calls if c[0]=="change"]),1)
+
+    def test_negative_and_invalid_direct_payload_do_not_prepare_change(self):
+        t=FilterFixture()
+        with app(adapters={"tumblr":adapter(t)}) as (server,root,oauth):
+            result=request(server,message="Tumblrのタグフィルターを追加しない")
+            self.assertNotEqual(result["state"],"confirmation_required")
+            self.assertEqual(t.calls,[])
+            invalid=request(server,catalog_action="tumblr_api.filter_tag_add",catalog_payload={"target":"sample","url":"arbitrary"})
+            self.assertEqual(invalid["state"],"invalid_response")
+            self.assertEqual(t.calls,[])
+
+    def test_wire_format_uses_documented_fixed_paths(self):
+        import json
+        class Response:
+            def __init__(self,status):self.status=status
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def read(self,*args):return json.dumps({"meta":{"status":self.status},"response":{}}).encode()
+        calls=[]
+        class Opener:
+            def open(self,req,timeout):
+                calls.append(req)
+                return Response(201 if req.method=="POST" else 200)
+        with patch("tumblrkit.official_controls.build_opener",return_value=Opener()):
+            for key in ("filtered_tags","filtered_content"):
+                FilterWriter().change(key,"a/b c",True,"fixture-token",None)
+                FilterWriter().change(key,"a/b c",False,"fixture-token",None)
+        self.assertEqual([r.method for r in calls],["POST","DELETE","POST","DELETE"])
+        self.assertEqual(json.loads(calls[0].data),{"filtered_tags":["a/b c"]})
+        self.assertTrue(calls[1].full_url.endswith("/filtered_tags/a%2Fb%20c"))
+        self.assertEqual(json.loads(calls[2].data),{"filtered_content":["a/b c"]})
+        self.assertTrue(calls[3].full_url.endswith("/filtered_content?filtered_content=a%2Fb+c"))
