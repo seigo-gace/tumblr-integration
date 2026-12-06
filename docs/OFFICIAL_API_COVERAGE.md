@@ -5,7 +5,7 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | ID | Method | Official route | Current source mapping / gap | Source |
 |---|---|---|---|---|
 | T01 | GET | `/v2/blog/{blog-identifier}/info` | R blog_info | [L624](https://github.com/tumblr/docs/blob/master/api.md#L624) |
-| T02 | GET | `/v2/blog/{blog-identifier}/avatar[/size]` | M public image response | [L772](https://github.com/tumblr/docs/blob/master/api.md#L772) |
+| T02 | GET | `/v2/blog/{blog-identifier}/avatar[/size]` | R avatar (public PNG, validated size; live unverified) | [L772](https://github.com/tumblr/docs/blob/master/api.md#L772) |
 | T03 | GET | `/v2/blog/{blog-identifier}/blocks` | R blocks | [L799](https://github.com/tumblr/docs/blob/master/api.md#L799) |
 | T04 | POST | `/v2/blog/{blog-identifier}/blocks` | M block add | [L870](https://github.com/tumblr/docs/blob/master/api.md#L870) |
 | T05 | POST | `/v2/blog/{blog-identifier}/blocks/bulk` | M bulk block; distinct explicit targets | [L897](https://github.com/tumblr/docs/blob/master/api.md#L897) |
@@ -50,7 +50,7 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T44 | GET | `/v2/communities` | R communities | [L3085](https://github.com/tumblr/docs/blob/master/api.md#L3085) |
 | T45 | GET | `/v2/communities/{community-handle}` | R community_info | [L3110](https://github.com/tumblr/docs/blob/master/api.md#L3110) |
 | T46 | PUT | `/v2/communities/{community-handle}` | M community settings | [L3272](https://github.com/tumblr/docs/blob/master/api.md#L3272) |
-| T47 | GET | `/v2/communities/{community-handle}/timeline` | M community timeline | [L3316](https://github.com/tumblr/docs/blob/master/api.md#L3316) |
+| T47 | GET | `/v2/communities/{community-handle}/timeline` | R community_timeline (beta envelope fixture; live schema and pagination unverified) | [L3316](https://github.com/tumblr/docs/blob/master/api.md#L3316) |
 | T48 | GET | `/v2/communities/{community-handle}/members` | R community_members | [L3350](https://github.com/tumblr/docs/blob/master/api.md#L3350) |
 | T49 | PUT | `/v2/communities/{community-handle}/members` | M join | [L3398](https://github.com/tumblr/docs/blob/master/api.md#L3398) |
 | T50 | DELETE | `/v2/communities/{community-handle}/members/{blog-identifier}` | M leave/remove | [L3437](https://github.com/tumblr/docs/blob/master/api.md#L3437) |

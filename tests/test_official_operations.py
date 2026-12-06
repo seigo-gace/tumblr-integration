@@ -11,6 +11,10 @@ class Transport:
     def __init__(self,owner="owner"):
         self.owner=owner
         self.calls=[]
+        self.budget=self
+        self.reservations=[]
+    def reserve(self,count):
+        self.reservations.append(count)
     def get(self,path,bearer):
         self.calls.append(path)
         if path=="/v2/user/info":
@@ -29,6 +33,8 @@ class Transport:
             result={"blocked_tumblelogs":[{"name":"source","title":"fixture"}]}
         elif path=="/v2/communities":
             result=[{"name":"sample","title":"test","member_count":4}]
+        elif path.startswith("/v2/communities/sample/timeline?"):
+            result={"timeline":{"elements":[{"object_type":"post","id_string":"123","summary":"fixture","reblog_key":"secret"}]}}
         elif path=="/v2/communities/sample":
             result={"name":"sample","title":"test","member_count":4}
         elif path.startswith("/v2/blog/source.tumblr.com/likes?") or path.startswith("/v2/user/likes?"):
@@ -59,6 +65,8 @@ class OfficialOperationTests(unittest.TestCase):
     def test_all_extended_actions_authenticated_http_and_existing_owners(self):
         transport=Transport()
         reader=TumblrReadAdapter("owner","unused",transport=transport,token_provider=lambda:"fixture-token")
+        from types import SimpleNamespace
+        reader.avatar_transport=SimpleNamespace(get=lambda blog,size:"https://64.media.tumblr.com/avatar.png")
         with app(adapters={"tumblr":reader}) as (server,root,oauth):
             for ident,op in OPERATIONS.items():
                 target="sample" if ident.startswith("tumblr_api.community_") else "source:123" if ident in ("tumblr_api.post","tumblr_api.notes") else "source"
@@ -71,8 +79,9 @@ class OfficialOperationTests(unittest.TestCase):
                     self.assertTrue(response["view"]["rows"])
                     self.assertNotIn("private@example.com",str(response))
                     self.assertNotIn("reblog_key",str(response))
-            self.assertEqual(len(OPERATIONS),22)
-            self.assertEqual(len(transport.calls),2*len(OPERATIONS)-1)
+            self.assertEqual(len(OPERATIONS),24)
+            self.assertEqual(len(transport.calls),2*(len(OPERATIONS)-1)-1)
+            self.assertEqual(transport.reservations,[1])
 
     def test_owner_mismatch_and_unknown_fields_stop_before_requested_read(self):
         t=Transport("different")
