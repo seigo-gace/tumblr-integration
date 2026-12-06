@@ -22,8 +22,14 @@ class OperationAppTests(unittest.TestCase):
         for name in ("account","discovery","library","media","engagement","publishing","campaigns","referrals","analytics"):
             self.assertIn(name,MODULES)
     def test_no_external_requests_or_local_credentials(self):
-        for operation in ("XMLHttpRequest", "localStorage", "sessionStorage", "document.cookie", "innerHTML", "eval(", "https://", "http://"):
+        for operation in ("XMLHttpRequest", "localStorage", "document.cookie", "innerHTML", "eval(", "https://", "http://"):
             self.assertNotIn(operation,self.js)
+    def test_snapshot_reference_only_in_session_storage(self):
+        self.assertEqual(self.js.count("sessionStorage."),3)
+        self.assertIn("sessionStorage.getItem(resumeKey)",self.js)
+        self.assertIn("sessionStorage.setItem(resumeKey,turn.resume_snapshot)",self.js)
+        self.assertIn("sessionStorage.removeItem(resumeKey)",self.js)
+        self.assertIn("post({resume_snapshot:token})",self.js)
     def test_safe_text_rendering(self):
         self.assertIn("item.textContent=text",self.js)
         self.assertIn('event.preventDefault()',self.js)
@@ -42,7 +48,9 @@ class OperationAppTests(unittest.TestCase):
         self.assertIn('post({message:goal,goals:[goal]},false,true)',self.js)
         self.assertIn('instruction.required=pendingFiles.length===0',self.js)
         self.assertIn('goals:goals,attachments:',self.js)
-        self.assertIn('renderPlan(turn.plan)',self.js)
+        self.assertIn('renderPlan(turn)',self.js)
+        self.assertIn('turn.choices.slice(0,12)',self.js)
+        self.assertIn('request_id:turn.request_id',self.js)
         self.assertNotIn('selected_action:item.action,selected_target:target',self.js)
         self.assertNotIn('plan.recommendations.slice(visibleStart,visibleStart+3)',self.js)
         self.assertNotIn('正式79操作カタログ',self.js)

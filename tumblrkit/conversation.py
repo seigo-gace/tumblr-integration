@@ -8,6 +8,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from tumblrkit.action_catalog import BRIDGE_ROUTES, BY_ID, CATALOG
+from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS, FIELDS as OFFICIAL_FIELDS
 
 # One question at a time, in this order. Bridge confirmation stays in the
 # existing preview; local confirmation uses the catalog flag.
@@ -59,6 +60,7 @@ FIELDS = {
     "analytics.08": ("campaign_id",), "analytics.09": (), "analytics.10": (),
     "analytics.11": ("period",),
 }
+ALL_FIELDS = {**FIELDS, **OFFICIAL_FIELDS}
 BRIDGE_TARGET_FIELD = {
     "discovery.04": "target", "discovery.05": "target",
     "publisher.07": "draft_id", "publisher.10": "target",
@@ -75,6 +77,8 @@ QUESTIONS = {
     "expected_text": "現在の本文を書いてください。",
     "draft_id": "下書きIDを書いてください。",
     "target": "対象を書いてください。",
+    "offset": "取得開始位置を書いてください。",
+    "before_id": "前の投稿IDを書いてください。",
     "query": "検索語を書いてください。",
     "candidate_id": "候補IDを書いてください。",
     "comment": "リブログ文を書いてください。",
@@ -112,6 +116,7 @@ QUESTIONS = {
 }
 LABELS = (
     ("結果発表方式", "result_mode"), ("企画名", "campaign_title"), ("抽選方式", "channel_draw_mode"), ("リブログ対象投稿ID", "reblog_post_id"), ("条件別賞品個数", "channel_quantities"), ("条件別当選人数", "channel_counts"), ("応募条件", "entry_mode"), ("現在の本文", "expected_text"), ("下書きID", "draft_id"),
+    ("取得開始位置", "offset"), ("前の投稿ID", "before_id"),
     ("候補ID", "candidate_id"), ("企画ID", "campaign_id"),
     ("取消操作", "engagement_action"), ("通知ID", "event_id"),
     ("紹介者", "referrer_id"), ("投稿ID", "source_post_id"),
@@ -126,7 +131,7 @@ LABELS = (
     ("登録解除", "mode"), ("添付ID", "attachment_ids"),
     ("動画ジョブ", "media_job_ids"), ("適用タグ", "apply"),
 )
-_NAMES = tuple(sorted([(item.name,item.action_id) for item in CATALOG]+[("結果確認の案内を送る","campaign.08"),("期限切れを処理する","campaign.10")], key=lambda item: len(item[0]), reverse=True))
+_NAMES = tuple(sorted([(item.name,item.action_id) for item in CATALOG]+[(op.name, ident) for ident,op in OFFICIAL_OPERATIONS.items()]+[("結果確認の案内を送る","campaign.08"),("期限切れを処理する","campaign.10")], key=lambda item: len(item[0]), reverse=True))
 
 
 def blank_dialog():
@@ -203,11 +208,13 @@ def unlisted_management_request(text):
 
 
 def _wanted(action):
-    return FIELDS[action]
+    return ALL_FIELDS[action]
 
 
 def _required(action,fields=None):
     fields=fields or {}
+    if action in OFFICIAL_OPERATIONS:
+        return tuple(k for k in ALL_FIELDS[action] if k not in OFFICIAL_OPERATIONS[action].optional)
     multi=action in ("campaign.01","campaign.03") and fields.get("entry_mode") in ("channels","Tumblr・Telegramの条件別")
     return tuple(field for field in _wanted(action)
                  if not (action=="campaign.08" and field=="event_id")
@@ -318,7 +325,7 @@ def step(dialog):
     if not action:
         return {"kind": "done"}
     missing = [field for field in _required(action,dialog["fields"]) if field not in dialog["fields"]]
-    name = BY_ID[action].name
+    name = OFFICIAL_OPERATIONS[action].name if action in OFFICIAL_OPERATIONS else BY_ID[action].name
     if missing:
         question = _ASK.get((action, missing[0]), "「" + name + "」の" + QUESTIONS[missing[0]])
         return {"kind": "ask", "action": action,
@@ -351,14 +358,14 @@ def step(dialog):
 
 
 def operation_names():
-    return ",".join(item.action_id + ":" + item.name for item in CATALOG)
+    return ",".join([item.action_id + ":" + item.name for item in CATALOG]+[ident+":"+op.name for ident,op in OFFICIAL_OPERATIONS.items()])
 
 
 def operation_field_schema():
     """Use the existing catalog inputs, not a separate AI-only registry."""
     labels={key:label for label,key in LABELS}
     return ";".join(action+"("+",".join(key+"="+labels.get(key,key) for key in fields)+")"
-                    for action,fields in FIELDS.items())
+                    for action,fields in ALL_FIELDS.items())
 
 
 _GOAL_ORDER = ("巡回", "投稿", "キャンペーン", "集計", "メディア")
@@ -400,13 +407,24 @@ _DO = re.compile(r"(して|しろ|してくれ|やれ|お願い|頼む|見せて
 _PARTICLES = frozenset({"を", "は", "が", "に", "で", "と", "も", "から", "して", "しろ", "見て", "新着", "巡回", "タグ"})
 
 
+SHORTCUT_CHOICES = {
+    "巡回": (("登録タグの新着","登録タグを巡回"),("フォロワー","フォロワー"),("フォロー先","フォロー先"),("指定タグ","タグ"),("指定ブログ・新着","新着")),
+    "投稿": (("新規投稿文","投稿文をゼロから作る"),("下書きの修正","元文を手直しする"),("Tumblr本体の下書き","Tumblr本体の下書き一覧を見る"),("今すぐ投稿","今すぐ投稿"),("予約投稿","予約投稿"),("予約一覧","Tumblr本体の予約投稿一覧を見る"),("投稿編集","投稿を編集"),("投稿結果","投稿結果を見る")),
+    "キャンペーン": (("新規企画","新規企画を作る"),("企画文","企画文を作る"),("応募条件","応募条件を設定"),("応募状況","応募状況を見る"),("抽選","抽選を実行"),("企画結果","企画結果を見る")),
+    "集計": (("今日","今日の集計"),("今週","今週の集計"),("今月","今月の集計"),("期間比較","期間比較"),("フォロワー推移","フォロワー推移"),("API利用上限","TumblrのAPI利用上限を見る")),
+    "メディア": (("保存候補","保存候補を見る"),("投稿一覧","投稿一覧を見る"),("検索","検索する"),("保存履歴","保存状況を見る"),("保存済み検索","保存済みを探す"),("保存容量","容量を確認")),
+}
+
+
 def choice_prompt(dialog):
     choices = dialog.get("choices")
     if choices == "several":
         names = "、".join(dialog.get("goal_set") or ())
         return "どれを実行しますか。" + names + " のどれか一言で書いてください。"
     if choices == "巡回":
-        return "巡回を実行します。フォロワー、フォロー先、新着のどれを見ますか。新着ならタグかブログ名も書いてください。"
+        return "巡回を実行します。どのような巡回をしますか？ 登録タグ、フォロワー、フォロー先、新着を選べます。"
+    if choices in SHORTCUT_CHOICES:
+        return "「"+choices+"」では何をしますか？ 下の選択肢、または自由な日本語で答えてください。"
     return None
 
 
@@ -471,6 +489,12 @@ def pick_waiting(dialog, text):
         dialog["choices"] = None
         dialog["goal_set"] = ()
         return everyday(dialog, hits[0], [hits[0]])
+    if choices in SHORTCUT_CHOICES and choices!="巡回":
+        matches=[command for label,command in SHORTCUT_CHOICES[choices] if text.strip()==label]
+        if len(matches)==1 and find_actions(matches[0]):
+            dialog["choices"]=None
+            ingest(dialog,matches[0])
+            return True
     action = _option(choices, text) or _plain(text)
     if not action:
         return False

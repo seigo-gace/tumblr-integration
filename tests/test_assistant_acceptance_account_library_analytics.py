@@ -143,5 +143,10 @@ class AccountLibraryAnalyticsAcceptance(unittest.TestCase):
             self.assertEqual(first["view"]["data"]["total"],2)
             bad=request(server,message="\n".join((BY_ID["library.03"].name,"候補ID: missing:1",
                 BY_ID["library.05"].name,"候補ID: source:123")))
-            self.assertEqual(bad["state"],"failed",bad)
+            self.assertEqual(bad["state"],"input_required",bad)
+            self.assertEqual(bad["operation_state"],"failed")
+            self.assertEqual(bad["remaining_operations"],1)
+            self.assertFalse(lib.selected(["source:123"])["items"][0]["watch_later"])
+            stopped=request(server,abort=True,request_id=bad["request_id"])
+            self.assertEqual(stopped["state"],"aborted")
             self.assertFalse(lib.selected(["source:123"])["items"][0]["watch_later"])

@@ -1114,7 +1114,8 @@
     const rows=view.rows.filter(function(item){return item&&typeof item==="object"&&!Array.isArray(item);});
     const pageSize=view.action==="tumblr.discover"?50:25;let pageIndex=prior?Math.min(Number(prior.section.dataset.pageIndex)||0,Math.max(0,Math.ceil(rows.length/pageSize)-1)):0;
     const visibleRows=()=>rows.slice(pageIndex*pageSize,(pageIndex+1)*pageSize);
-    const canSelect=view.action==="tumblr.discover"&&rows.some(r=>followName(r.blog));
+    const candidateActions=view.candidate_selection===true&&Array.isArray(view.candidate_actions)?new Set(view.candidate_actions):null;
+    const canSelect=!candidateActions&&view.action==="tumblr.discover"&&rows.some(r=>followName(r.blog));
     if(canSelect)followControls(section,()=>visibleRows().map(r=>r.blog));
     if(Array.isArray(view.metrics)&&view.metrics.length){
       const summary=document.createElement("div");summary.className="result-metrics";
@@ -1256,7 +1257,7 @@
                          ["engagement.reblog","リブログ","post",record.candidate_id],
                          ["engagement.follow","フォロー","blog",record.blog]]
                       : []);
-                engagement.forEach(function(spec){
+                engagement.filter(spec=>!candidateActions||candidateActions.has(spec[0].split(".")[1])).forEach(function(spec){
                   const button=document.createElement("button");
                   button.type="button";
                   button.className="discovery-exclude";
@@ -1270,7 +1271,7 @@
                   });
                   td.appendChild(button);
                 });
-                if(typeof record.candidate_id==="string"&&
+                if(!candidateActions&&typeof record.candidate_id==="string"&&
                    /^[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}$/.test(record.candidate_id)){
                   const reblogDraft=document.createElement("button");
                   reblogDraft.type="button";
@@ -1406,12 +1407,16 @@
         });
       if(pager.children.length)section.appendChild(pager);
     }
-    if(view.action==="tumblr.discover"){
+    if(view.action==="tumblr.discover"&&!candidateActions){
       const ids=rows.map(r=>r.candidate_id).filter(id=>typeof id==="string"&&/^[a-z0-9][a-z0-9-]{0,62}:[0-9]{1,25}$/.test(id));
       if(ids.length){
         appendBatchButton(section,"表示中の投稿を一括保存",async()=>mediaTargets(await selectedMediaItems(visibleRows().map(r=>r.candidate_id).filter(id=>ids.includes(id)))));
         if(rows.length>pageSize)appendBatchButton(section,"今回取得した投稿をすべて保存",async()=>mediaTargets(await selectedMediaItems(ids)));
       }
+    }
+    if(view.api_page===true&&/^tumblr_api\.[a-z_]+$/.test(view.operation_id||"")&&view.next_fields&&typeof view.next_fields==="object"){
+      const next=document.createElement("button");next.type="button";next.textContent="公式APIから次のページを取得";
+      next.addEventListener("click",()=>{next.disabled=true;post({catalog_action:view.operation_id,catalog_payload:view.next_fields},false,true).finally(()=>{next.disabled=false;});});section.appendChild(next);
     }
     if(view.action==="engagement.06"){
       const history=document.createElement("button");
@@ -1560,8 +1565,16 @@
       display("交流履歴を読み込めませんでした。外部操作は行っていません。","system");
     }
   }
-  function renderPlan(){
-    // 79操作は会話が選ぶ。目的ボタン、プレビュー、確認、結果表示は別の箇所に残す。
+  function renderPlan(turn){
+    for(const old of messages.querySelectorAll(".assistant-choices"))old.remove();
+    if(turn?.state!=="input_required"||!Array.isArray(turn.choices)||typeof turn.request_id!=="string")return;
+    const panel=document.createElement("div");panel.className="assistant-choices draft-actions";panel.setAttribute("role","group");panel.setAttribute("aria-label","AIへの回答");
+    for(const item of turn.choices.slice(0,12)){
+      if(typeof item?.label!=="string"||typeof item?.message!=="string"||!item.message||item.message.length>200)continue;
+      const button=document.createElement("button");button.type="button";button.textContent=item.label;
+      button.addEventListener("click",()=>{if(pending!==turn.request_id||assistantBusy||sending)return;post({message:item.message,request_id:turn.request_id});});panel.appendChild(button);
+    }
+    if(panel.children.length)messages.appendChild(panel);
   }
   let patrolTimer=null, followWaitTimer=null;
   let patrolActive=false;
@@ -1665,7 +1678,30 @@
     }
     if(nav.children.length>1)messages.appendChild(nav);
   }
+  const resumeKey="tgtumbler-read-snapshot-v1";
+  function rememberSnapshot(turn){
+    try{
+      if(turn.state==="aborted")sessionStorage.removeItem(resumeKey);
+      else if(typeof turn.resume_snapshot==="string"&&/^[0-9a-f]{32}$/.test(turn.resume_snapshot))sessionStorage.setItem(resumeKey,turn.resume_snapshot);
+    }catch(error){/* Browser storage is optional, never needed for execution. */}
+  }
+  function offerSnapshotRestore(){
+    let token;
+    try{token=sessionStorage.getItem(resumeKey);}catch(error){return;}
+    if(!/^[0-9a-f]{32}$/.test(token||""))return;
+    const card=document.createElement("div");
+    card.className="assistant-card";
+    const button=document.createElement("button");
+    button.type="button";button.textContent="前回の取得結果を復元";
+    button.addEventListener("click",async()=>{
+      if(assistantBusy||pending){display("現在の操作を終了してから読取結果を復元してください。","system");return;}
+      button.disabled=true;
+      try{await post({resume_snapshot:token});}finally{card.remove();}
+    });
+    card.appendChild(button);messages.appendChild(card);
+  }
   function apply(turn){
+    rememberSnapshot(turn);
     const previousScroll=messages.scrollTop;
     const atBottom=messages.scrollHeight-(messages.clientHeight||0)-previousScroll<=100;
     if(typeof turn.bulk_follow_finished_target==="string"){followSelection.delete(turn.bulk_follow_finished_target);updateFollowSelection();}
@@ -1679,7 +1715,7 @@
     display(summary,"system");
     if(Array.isArray(turn.views)&&turn.views.length)turn.views.forEach(renderView);
     else renderView(turn.view);
-    renderPlan(turn.plan);
+    renderPlan(turn);
     connection.textContent=turn.executed?"外部操作：結果を確認":"外部接続：未実行";
     pendingState=turn.state==="input_required"||turn.state==="confirmation_required"?turn.state:null;
     tagImportPending=turn.tag_import_pending===true;
@@ -1719,7 +1755,7 @@
       display("先の操作を継続中です。回答・確認または中断を行ってから、新しい操作を開始してください。今回の操作は送信していません。","system");
       return;
     }
-    if(contextual||independentSelected||(!pending&&!payload.request_id&&!payload.draft&&!payload.abort&&!payload.confirm)){
+    if(!payload.resume_snapshot&&(contextual||independentSelected||(!pending&&!payload.request_id&&!payload.draft&&!payload.abort&&!payload.confirm))){
       payload={...payload};
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
       else if(conversationContext)payload.request_id=conversationContext;
@@ -2566,7 +2602,11 @@
       const card=adminCard("接続・運営設定",adminContent);
       adminActions(card,[["Tumblr設定を確認",()=>showOAuthSettings()],["Tumblr連携",()=>connect.click()],
         ["ライブラリ",()=>showLibrary()],["下書き一覧",()=>{setTools(true);refreshDrafts();}],
-        ["登録タグ一覧",()=>adminAsk("登録タグ一覧")],["登録タグを追加",()=>adminAsk("登録タグを追加")]]);
+        ["登録タグ一覧",()=>adminAsk("登録タグ一覧")],["登録タグを追加",()=>adminAsk("登録タグを追加")],
+        ["API利用上限",()=>adminAsk("TumblrのAPI利用上限を見る")],["Tumblrアカウント情報",()=>adminAsk("Tumblrのアカウント情報を見る")],
+        ["Tumblr本体の下書き",()=>adminAsk("Tumblr本体の下書き一覧を見る")],["Tumblr予約一覧",()=>adminAsk("Tumblr本体の予約投稿一覧を見る")],
+        ["ブロック一覧",()=>adminAsk("Tumblrのブロック一覧を見る")],["タグフィルター",()=>adminAsk("Tumblrのフィルター済みタグ一覧を見る")],
+        ["内容フィルター",()=>adminAsk("Tumblrのフィルター済み内容一覧を見る")],["参加コミュニティ",()=>adminAsk("参加中のTumblrコミュニティ一覧を見る")]]);
       const status=adminElement("p","AI接続設定を取得中…");card.append(status);
       libraryRequest("/ai/status").then(data=>{if(generation===adminRender)status.textContent=
         "AI設定："+(data.configured?"設定あり":"未設定")+"／実接続："+(data.provider_verified?"確認済み":"未確認");}).catch(()=>{if(generation===adminRender)status.textContent="AI設定を取得できません。";});
@@ -2602,4 +2642,5 @@
   adminSelect.addEventListener("change",renderAdmin);
   // A single owner workspace, with independent data loading.
   refreshAdmin();
+  offerSnapshotRestore();
 })();

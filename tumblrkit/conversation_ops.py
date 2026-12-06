@@ -8,6 +8,7 @@ import re
 import sqlite3
 
 from tumblrkit.conversation import FIELDS, operation_timestamp
+from tumblrkit.official_operations import OPERATIONS as OFFICIAL_OPERATIONS, perform as perform_official
 
 _BLANK = frozenset({"なし", "なし。", "ない", "-"})
 _INTS = frozenset({"deadline", "winners", "claim_seconds", "publish_at", "media_index", "threshold"})
@@ -877,6 +878,8 @@ def _registered_tags(services, payload):
 
 
 def perform(action, payload, services):
+    if action in OFFICIAL_OPERATIONS:
+        return perform_official(services.get("tumblr"),action,payload)
     if action=="publisher.schedule_preview":
         if not isinstance(payload,dict):raise ValueError("schedule_preview_invalid")
         return _schedule_preview(services,payload)

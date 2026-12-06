@@ -27,6 +27,7 @@ from tumblrkit.bridge import Bridge
 from tumblrkit.tumblr_read import adapter_from_env, TumblrReadAdapter
 from tumblrkit.account_runtime import OwnerOAuth, load_owner_blog, register_owner_blog
 from tumblrkit.drafts import DraftStore
+from tumblrkit.assistant_snapshot import SnapshotStore
 from tumblrkit.discovery_store import DiscoveryStore
 from tumblrkit.library import Library
 from tumblrkit.media_save import MediaSave, MediaError, Transcoder
@@ -1571,6 +1572,12 @@ class _Handler(BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
+        if "resume_snapshot" in payload:
+            if set(payload)!={"resume_snapshot"}:
+                self._json(400,{"error":"snapshot_restore_read_only"})
+                return
+            self._json(200,self.server.assistant.restore_snapshot(session_id,payload["resume_snapshot"]))
+            return
         message = payload.get("message") if isinstance(payload.get("message"), str) else ""
         # Allow the existing 16k tag payload plus its short instruction prefix,
         # not an unbounded assistant request or a silently truncated message.
@@ -1740,6 +1747,9 @@ class AppServer:
             publisher=lambda: getattr(
                 self.httpd.assistant.bridge.adapters.get("tumblr"),"publisher",None))
         self.httpd.assistant.draft_store = self.httpd.draft_store
+        # Stable owner scope across process restarts, never a stored raw credential.
+        snapshot_scope=hmac.new(self.token.encode("utf-8"),b"assistant-read-snapshot-v1",hashlib.sha256).hexdigest()
+        self.httpd.assistant.snapshot_store=SnapshotStore(self.httpd.draft_store,snapshot_scope)
         self.httpd.attachment_store = AttachmentStore(self.release.resolve().parent.parent / "data")
         publisher=getattr(self.httpd.assistant.bridge.adapters.get("tumblr"),"publisher",None)
         if publisher is not None:
