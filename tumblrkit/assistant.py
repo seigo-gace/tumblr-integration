@@ -748,6 +748,11 @@ class Assistant:
                              selected_action=action,selected_target=target)
         uttered = redact((message or "").strip())
         if selected_action is None:
+            _, instruction=_extract_fields(uttered)
+            denied=[op.name for op in OFFICIAL_OPERATIONS.values() if op.confirmation and
+                re.search(re.escape(op.name)+r"(?:は)?(?:しない|するな|しなくて|せず|しません|不要)",instruction)]
+            if denied:
+                return self._pack("guidance","フィルターの変更を行わない指示を受け取りました。変更は実行していません。",False,provider="conversation")
             # Only read-only candidate composition, never inferred external writes.
             # The existing pending approval/queue still owns already selected work.
             if not self.dialog.get("paused") and not self.dialog.get("bulk_follow_queue") and not self.dialog.get("current") and not self.dialog.get("registered_active"):
