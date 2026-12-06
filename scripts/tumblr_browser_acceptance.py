@@ -162,6 +162,20 @@ def main():
                     page.locator("#admin-refresh").click()
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
                     print("CHROMIUM_UNIFIED_DASHBOARD_ENTRY_AND_CONTINUATION=PASS",flush=True)
+                    # An API acknowledgement does not establish its actual effect.
+                    def acknowledge(route):
+                        import json
+                        route.fulfill(status=200,content_type="application/json",body=json.dumps({
+                            "state":"completed","text":"公式API応答のみ確認","executed":True,
+                            "effect_verification":"acknowledged","provider":"conversation"}))
+                    page.route("**/assistant",acknowledge)
+                    page.locator("#instruction").fill("結果表示の隔離検証")
+                    with page.expect_response(lambda res:res.url==base+"/assistant"):
+                        page.locator("#send").click()
+                    expect(page.locator("#operation-status")).to_have_text("結果未確認")
+                    expect(page.locator("#messages")).to_contain_text("公式API応答のみ確認")
+                    page.unroute("**/assistant",acknowledge)
+                    print("CHROMIUM_ACKNOWLEDGEMENT_NOT_VERIFIED_EFFECT=PASS",flush=True)
                     tags=["検証"+str(i)+"日"*50 for i in range(220)]
                     data="\n".join(tags)
                     assert len(data)>2000 and len(data.encode("utf-8"))>32768

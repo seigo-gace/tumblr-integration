@@ -693,5 +693,48 @@ class GeminiWritingContractTests(unittest.TestCase):
         self.assertIn("library.04", request["contents"][0]["parts"][0]["text"])
 
 
+class FreeModelContractTests(unittest.TestCase):
+    def test_complete_fenced_json_requires_exact_object_and_requests_json(self):
+        from tumblrkit.assistant import HttpProvider
+        class Transport:
+            def post(self,url,headers,body):
+                self.body=json.loads(body)
+                return 200,{"choices":[{"finish_reason":"stop","message":{"content":"```json\\n{\\\"action\\\":\\\"tumblr_api.limits\\\",\\\"fields\\\":{}}\\n```".replace("\\n","\n").replace('\\\"','"')}}]}
+        transport=Transport()
+        provider=HttpProvider("openrouter","https://example.invalid",{},False,transport)
+        self.assertEqual(provider.complete("fixture"),{"action":"tumblr_api.limits","fields":{}})
+        self.assertEqual(transport.body["response_format"],{"type":"json_object"})
+        self.assertEqual(transport.body["provider"],{"require_parameters":True})
+
+    def test_reject_ambiguous_json_and_provider_partial_output(self):
+        from tumblrkit.assistant import HttpProvider
+        class Transport:
+            def post(self,url,headers,body):return 200,self.payload
+        t=Transport()
+        p=HttpProvider("openrouter","https://example.invalid",{},False,t)
+        cases=[('{"action":"a","action":"b"}',"stop","duplicate_json_key"),
+               ('{"action":NaN}',"stop","invalid_json_constant"),
+               ('prefix {"action":"a"}',"stop","invalid_json"),
+               ('{"action":"a"} trailing',"stop","invalid_json"),
+               ('{"action":"a"}',"length","output_truncated"),
+               ('{"action":"a"}',"content_filter","provider_safety"),
+               (None,"stop","non_text_content"),("","stop","empty_visible_text")]
+        for raw,reason,detail in cases:
+            with self.subTest(detail=detail):
+                t.payload={"choices":[{"finish_reason":reason,"message":{"content":raw}}]}
+                result=Assistant(providers=[p]).turn("処理を希望")
+                self.assertEqual(result["state"],"invalid_response")
+                self.assertEqual(result["provider"],"openrouter")
+                self.assertEqual(result["diagnostic"],detail)
+                self.assertFalse(result["executed"])
+
+    def test_compound_plan_conflict_never_executes(self):
+        seen=[]
+        p=ScriptedProvider("openrouter",{"operations":[{"action":"tumblr_api.blog_info","fields":{"target":"other"}},{"action":"tumblr_api.limits","fields":{}}]},paid=False)
+        a=Assistant(providers=[p],catalog_perform=lambda act,fields:seen.append(act))
+        result=a.turn("二つの情報を調べたい\n対象: source")
+        self.assertEqual(result["state"],"invalid_response",result)
+        self.assertEqual(seen,[])
+
 if __name__ == "__main__":
     unittest.main()

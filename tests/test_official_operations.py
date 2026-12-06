@@ -158,3 +158,32 @@ class ContinuationTests(unittest.TestCase):
                 self.assertEqual(out["state"],"input_required",out)
                 self.assertGreaterEqual(len(out["choices"]),3)
                 self.assertFalse(out["executed"])
+
+
+class CommunityReadParameterTests(unittest.TestCase):
+    def test_member_filter_continues_without_losing_scope(self):
+        t=Transport()
+        a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        result=perform(a,"tumblr_api.community_members",{"target":"SAMPLE","member_filter":"admin","page":"2"})
+        self.assertEqual(t.calls[-1],"/v2/communities/sample/members?filter=admin&page=2")
+        self.assertEqual(result["view"]["next_fields"],{"target":"sample","page":"3","member_filter":"admin"})
+        before=list(t.calls)
+        for invalid in ("unknown",{},True):
+            with self.assertRaises(ValueError):
+                perform(a,"tumblr_api.community_members",{"target":"sample","member_filter":invalid})
+        self.assertEqual(t.calls,before)
+
+    def test_edit_context_returns_only_safe_settings(self):
+        t=Transport()
+        original=t.get
+        def get(path,bearer):
+            if path!="/v2/communities/sample?context=edit":return original(path,bearer)
+            t.calls.append(path)
+            return {"meta":{"status":200},"response":{"name":"sample","title":"test","visibility":"private","join_type":"invite","settings":{"invite_links_enabled":True},"invite_link":"https://www.tumblr.com/join/privatefixture"}}
+        t.get=get
+        a=TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+        result=perform(a,"tumblr_api.community_info",{"target":"sample","community_context":"edit"})
+        self.assertEqual(t.calls[-1],"/v2/communities/sample?context=edit")
+        self.assertIn("private",str(result))
+        self.assertNotIn("privatefixture",str(result))
+        with self.assertRaises(ValueError):perform(a,"tumblr_api.community_info",{"target":"sample","community_context":"arbitrary"})
