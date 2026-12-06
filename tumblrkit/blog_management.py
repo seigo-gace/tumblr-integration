@@ -126,18 +126,19 @@ def _observe(adapter,owner,action,fields,bearer):
     return None
 
 
-def _perform(adapter,action,payload,drafts,writer,rejected_type):
-    fields,desc=prepare(action,payload)
+def _perform(adapter,action,payload,drafts,writer,rejected_type,spec=None):
+    fields,desc=(spec.prepare if spec else prepare)(action,payload)
     if adapter is None or drafts is None:raise ValueError("operation_not_connected")
     owner=normalize_blog(adapter.blog)
-    path,method,body,status,scope=wire(owner,action,fields)
+    path,method,body,status,scope=(spec.wire if spec else wire)(owner,action,fields)
     if action in ("tumblr_api.block_add","tumblr_api.block_bulk") and owner in fields["target"].split(","):
         raise ValueError("management_self_block")
     token=getattr(getattr(adapter,"publisher",None),"token_provider",None)
     if not callable(token):raise ValueError("tumblr_write_not_connected")
     budget=getattr(adapter.transport,"budget",None)
     if not callable(getattr(budget,"reserve",None)):raise ValueError("tumblr_budget_unavailable")
-    observe=action in ("tumblr_api.block_add","tumblr_api.block_remove","tumblr_api.block_bulk","tumblr_api.queue_reorder")
+    observe=spec.observes(action,fields) if spec else action in ("tumblr_api.block_add","tumblr_api.block_remove","tumblr_api.block_bulk","tumblr_api.queue_reorder")
+    readback=spec.observe if spec else _observe
     digest=hashlib.sha256(json.dumps([action,fields],sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
     key=(owner,scope)
     with closing(_db(drafts)) as db:
@@ -153,7 +154,7 @@ def _perform(adapter,action,payload,drafts,writer,rejected_type):
             db.execute("UPDATE tumblr_management_receipts SET state=?,updated=? WHERE owner=? AND scope=? AND digest=?",
                        (state,int(time.time()),*key,digest))
     if recovery:
-        if _observe(adapter,owner,action,fields,bearer) is not True:
+        if readback(adapter,owner,action,fields,bearer) is not True:
             raise ValueError("management_readback_unresolved")
         mark("verified")
         return {"verified":True,"external":True,"summary":"前回の操作結果を照合しました。再送していません。"}
@@ -165,24 +166,29 @@ def _perform(adapter,action,payload,drafts,writer,rejected_type):
                    "ON CONFLICT(owner,scope) DO UPDATE SET digest=excluded.digest,state=excluded.state,updated=excluded.updated",
                    (*key,digest,"reserved",int(time.time())))
     try:
-        writer.send(path,method,body,status,bearer,budget)
+        response=writer.send(path,method,body,status,bearer,budget)
     except rejected_type:
         mark("rejected");raise
     except (ValueError,OSError,TimeoutError):
         mark("unknown");raise ValueError("management_write_uncertain") from None
     if observe:
-        try:actual=_observe(adapter,owner,action,fields,bearer)
+        try:actual=readback(adapter,owner,action,fields,bearer)
         except (ValueError,OSError,TimeoutError):
             mark("unknown");raise ValueError("management_readback_unavailable") from None
         if actual is not True:
             mark("unknown");raise ValueError("management_readback_unresolved")
         mark("verified")
         return {"verified":True,"external":True,"summary":desc+"公式APIの状態を照合しました。"}
+    try:view=spec.acknowledge(action,fields,response) if spec else None
+    except ValueError:
+        mark("unknown");raise
     mark("acknowledged")
-    return {"verified":True,"external":True,"summary":desc+"公式APIの成功応答を確認しました。独立した状態読戻しは未確認です。"}
+    result={"verified":True,"external":True,"summary":desc+"公式APIの成功応答を確認しました。独立した状態読戻しは未確認です。"}
+    if view is not None:result["view"]=view
+    return result
 
 
-def perform(adapter,action,payload,drafts,writer,rejected_type):
-    try:return _perform(adapter,action,payload,drafts,writer,rejected_type)
+def perform(adapter,action,payload,drafts,writer,rejected_type,spec=None):
+    try:return _perform(adapter,action,payload,drafts,writer,rejected_type,spec)
     except (sqlite3.Error,OSError):
         raise ValueError("management_receipt_unavailable") from None
