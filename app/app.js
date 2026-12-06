@@ -2651,6 +2651,9 @@
         ["匿名ブロック全解除",()=>adminAsk("匿名ブロックをすべて解除する")],["予約順変更",()=>adminAsk("Tumblr予約投稿の順番を変更する")],
         ["予約順シャッフル",()=>adminAsk("Tumblr予約投稿の順番をシャッフルする")],["投稿通知ミュート",()=>adminAsk("指定投稿の通知をミュートする")],
         ["投稿通知ミュート解除",()=>adminAsk("指定投稿の通知ミュートを解除する")]]);
+      const community=adminCard("Tumblrコミュニティ操作",adminContent);
+      adminActions(community,[["リアクション追加",()=>adminAsk("コミュニティ投稿にリアクションする")],["リアクション解除",()=>adminAsk("コミュニティ投稿のリアクションを解除する")],
+        ["ミュート",()=>adminAsk("コミュニティをミュートする")],["ミュート解除",()=>adminAsk("コミュニティのミュートを解除する")]]);
       const official=adminCard("Tumblr公式情報",adminContent);
       adminActions(official,[["ブログ詳細",()=>adminAsk("ブログの詳細情報を見る")],
         ["アバター",()=>adminAsk("ブログのアバターを見る")],

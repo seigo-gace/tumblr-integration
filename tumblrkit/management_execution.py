@@ -1,0 +1,70 @@
+"""Durable owner-confirmed mutation execution shared by typed management routes.
+No user-defined URL, method, credentials, or retry policy enters this layer.
+"""
+from contextlib import closing
+import hashlib
+import json
+import sqlite3
+import time
+from tumblrkit.official_operations import _owner_identity
+
+def _db(drafts):
+    db=drafts._connect()
+    db.execute("CREATE TABLE IF NOT EXISTS tumblr_management_receipts("
+               "owner TEXT NOT NULL,scope TEXT NOT NULL,digest TEXT NOT NULL,"
+               "state TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(owner,scope))")
+    return db
+
+
+def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type):
+    path,method,body,status,scope=route
+    token=getattr(getattr(adapter,"publisher",None),"token_provider",None)
+    if not callable(token):raise ValueError("tumblr_write_not_connected")
+    budget=getattr(adapter.transport,"budget",None)
+    if not callable(getattr(budget,"reserve",None)):raise ValueError("tumblr_budget_unavailable")
+    observe=observer is not None
+    digest=hashlib.sha256(json.dumps([action,fields],sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+    key=(owner,scope)
+    with closing(_db(drafts)) as db:
+        previous=db.execute("SELECT digest,state FROM tumblr_management_receipts WHERE owner=? AND scope=?",key).fetchone()
+    recovery=previous is not None and previous[1] in ("reserved","unknown")
+    if recovery and (previous[0]!=digest or not observe):
+        raise ValueError("management_unknown_write_no_replay")
+    budget.reserve(2 if recovery or not observe else 3)
+    bearer=token()
+    _owner_identity(adapter,bearer)
+    def mark(state):
+        with closing(_db(drafts)) as db,db:
+            db.execute("UPDATE tumblr_management_receipts SET state=?,updated=? WHERE owner=? AND scope=? AND digest=?",
+                       (state,int(time.time()),*key,digest))
+    if recovery:
+        if observer(adapter,owner,action,fields,bearer) is not True:
+            raise ValueError("management_readback_unresolved")
+        mark("verified")
+        return {"verified":True,"external":True,"summary":"前回の操作結果を照合しました。再送していません。"}
+    with closing(_db(drafts)) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT state FROM tumblr_management_receipts WHERE owner=? AND scope=?",key).fetchone()
+        if row and row[0] in ("reserved","unknown"):raise ValueError("management_unknown_write_no_replay")
+        db.execute("INSERT INTO tumblr_management_receipts VALUES(?,?,?,?,?) "
+                   "ON CONFLICT(owner,scope) DO UPDATE SET digest=excluded.digest,state=excluded.state,updated=excluded.updated",
+                   (*key,digest,"reserved",int(time.time())))
+    try:
+        writer.send(path,method,body,status,bearer,budget)
+    except rejected_type:
+        mark("rejected");raise
+    except (ValueError,OSError,TimeoutError):
+        mark("unknown");raise ValueError("management_write_uncertain") from None
+    if observe:
+        try:actual=observer(adapter,owner,action,fields,bearer)
+        except (ValueError,OSError,TimeoutError):
+            mark("unknown");raise ValueError("management_readback_unavailable") from None
+        if actual is not True:
+            mark("unknown");raise ValueError("management_readback_unresolved")
+        mark("verified")
+        return {"verified":True,"external":True,"summary":desc+"公式APIの状態を照合しました。"}
+    mark("acknowledged")
+    return {"verified":True,"external":True,"effect_verification":"acknowledged",
+            "summary":desc+"公式APIの成功応答を確認しました。独立した状態読戻しは未確認です。"}
+
+
