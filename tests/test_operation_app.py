@@ -25,7 +25,11 @@ class OperationAppTests(unittest.TestCase):
         for operation in ("XMLHttpRequest", "localStorage", "document.cookie", "innerHTML", "eval(", "https://", "http://"):
             self.assertNotIn(operation,self.js)
     def test_snapshot_reference_only_in_session_storage(self):
-        self.assertEqual(self.js.count("sessionStorage."),3)
+        self.assertEqual(self.js.count("sessionStorage."),6)
+        self.assertIn("sessionStorage.setItem(planResumeKey,turn.resume_plan)",self.js)
+        self.assertIn("sessionStorage.getItem(planResumeKey)",self.js)
+        self.assertIn("sessionStorage.removeItem(planResumeKey)",self.js)
+        self.assertIn("post({resume_plan:token})",self.js)
         self.assertIn("sessionStorage.getItem(resumeKey)",self.js)
         self.assertIn("sessionStorage.setItem(resumeKey,turn.resume_snapshot)",self.js)
         self.assertIn("sessionStorage.removeItem(resumeKey)",self.js)
