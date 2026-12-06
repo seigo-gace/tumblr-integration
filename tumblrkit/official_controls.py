@@ -28,8 +28,11 @@ DIRECT_CONTROLS={
     "tumblr_api.unlike":("指定投稿のいいねを解除する","engagement.like",None),
 }
 CONTROLS={**FILTER_CONTROLS,**DIRECT_CONTROLS,**{key:(spec[0],"management",None) for key,spec in MANAGEMENT_ACTIONS.items()}}
-FIELDS={**{key:("target",) for key in (*FILTER_CONTROLS,*DIRECT_CONTROLS)},**{key:spec[1] for key,spec in MANAGEMENT_ACTIONS.items()}}
-def required_fields(action):
+FILTER_ADDS=frozenset(key for key,spec in FILTER_CONTROLS.items() if spec[2])
+FIELDS={**{key:("target","filter_values") if key in FILTER_ADDS else ("target",) for key in (*FILTER_CONTROLS,*DIRECT_CONTROLS)},**{key:spec[1] for key,spec in MANAGEMENT_ACTIONS.items()}}
+def required_fields(action,fields=None):
+    if action in FILTER_ADDS:
+        return ("filter_values",) if fields and "filter_values" in fields else ("target",)
     return tuple(k for k in FIELDS[action] if k not in (MANAGEMENT_ACTIONS[action][2] if action in MANAGEMENT_ACTIONS else ()))
 
 def confirmation(action,fields):
@@ -42,7 +45,11 @@ def confirmation(action,fields):
     if action in blog_management.ACTIONS:return blog_management.prepare(action,fields)
     if action in community_management.ACTIONS:return community_management.prepare(action,fields)
     if action in community_admin.ACTIONS:return community_admin.prepare(action,fields)
-    target=target_value(fields)
+    values,batch=filter_targets(action,fields)
+    if batch:
+        encoded=json.dumps(values,ensure_ascii=False,separators=(",",":"))
+        return {"filter_values":encoded},CONTROLS[action][0]+"： "+encoded+"。この全対象を一括変更します。"
+    target=values[0]
     return {"target":target},CONTROLS[action][0]+"： "+target+"。この対象の設定を変更します。"
 
 
@@ -53,6 +60,22 @@ def target_value(payload):
     if not isinstance(value,str) or not value.strip() or len(value)>250 or re.search(r"[\x00-\x1f\x7f]",value) or value.strip() in (".",".."):
         raise ValueError("filter_input_invalid")
     return value.strip()
+
+
+def filter_targets(action,payload):
+    if action in FILTER_ADDS and isinstance(payload,dict) and set(payload)=={"filter_values"}:
+        raw=payload["filter_values"]
+        if not isinstance(raw,str) or len(raw)>2000:raise ValueError("filter_input_invalid")
+        try:items=json.loads(raw)
+        except (ValueError,TypeError):raise ValueError("filter_input_invalid") from None
+        if not isinstance(items,list) or not items:raise ValueError("filter_input_invalid")
+        values=[target_value({"target":value}) for value in items]
+        if len({value.casefold() for value in values})!=len(values):
+            raise ValueError("filter_input_invalid")
+        if action=="tumblr_api.filter_content_add" and len(values)>200:
+            raise ValueError("filter_input_invalid")
+        return values,True
+    return [target_value(payload)],False
 
 
 class Rejected(ValueError):
@@ -73,7 +96,7 @@ class FilterWriter:
         path="/v2/user/"+key
         data=None
         if add:
-            data=json.dumps({key:[value]},ensure_ascii=False).encode("utf-8")
+            data=json.dumps({key:value if isinstance(value,list) else [value]},ensure_ascii=False).encode("utf-8")
         elif key=="filtered_tags":
             path+="/"+quote(value,safe="")
         else:
@@ -122,12 +145,16 @@ def _db(drafts):
     return db
 
 
-def _read_state(adapter,kind,value,bearer):
+def _read_values(adapter,kind,bearer):
     data=_response(adapter,"/v2/user/"+kind,bearer)
     values=data.get(kind) if isinstance(data,dict) else None
     if not isinstance(values,list) or any(not isinstance(x,str) for x in values):
         raise ValueError("tumblr_filter_readback_invalid")
-    return value in values
+    return set(values)
+
+
+def _read_state(adapter,kind,value,bearer):
+    return value in _read_values(adapter,kind,bearer)
 
 
 def perform(adapter,action,payload,drafts,engagement=None):
@@ -150,7 +177,7 @@ def perform(adapter,action,payload,drafts,engagement=None):
 def _perform_filter(adapter,action,payload,drafts):
     if action not in FILTER_CONTROLS:raise ValueError("filter_action_invalid")
     name,kind,desired=CONTROLS[action]
-    value=target_value(payload)
+    values,batch=filter_targets(action,payload)
     if adapter is None or drafts is None:
         raise ValueError("operation_not_connected")
     publisher=getattr(adapter,"publisher",None)
@@ -162,56 +189,68 @@ def _perform_filter(adapter,action,payload,drafts):
     if not callable(getattr(budget,"reserve",None)):
         raise ValueError("tumblr_budget_unavailable")
     writer=getattr(adapter,"filter_writer",None) or FilterWriter()
-    key=(adapter.blog,kind,hashlib.sha256(value.casefold().encode()).hexdigest())
-    # Read the outstanding receipt and reserve a bounded operation before network use.
+    keys=[(adapter.blog,kind,hashlib.sha256(value.casefold().encode()).hexdigest()) for value in values]
+    # One owner identity check, one provider mutation for the whole request,
+    # one state readback; each target shares the existing scalar receipt key.
     with closing(_db(drafts)) as db:
-        previous=db.execute("SELECT desired,state FROM tumblr_filter_receipts WHERE owner=? AND kind=? AND target_hash=?",key).fetchone()
-    recovery=previous is not None and previous[1] in ("reserved","unknown")
+        previous=[db.execute("SELECT desired,state FROM tumblr_filter_receipts WHERE owner=? AND kind=? AND target_hash=?",key).fetchone() for key in keys]
+    recovery=any(row and row[1] in ("reserved","unknown") for row in previous)
     budget.reserve(2 if recovery else 3)
     bearer=token_provider()
     _owner_identity(adapter,bearer)
     if recovery:
-        state=_read_state(adapter,kind,value,bearer)
-        if state!=bool(previous[0]):raise ValueError("tumblr_filter_reconcile_required")
+        current=_read_values(adapter,kind,bearer)
+        unresolved=False
         with closing(_db(drafts)) as db,db:
-            db.execute("UPDATE tumblr_filter_receipts SET state='verified',updated=? WHERE owner=? AND kind=? AND target_hash=? AND state IN ('reserved','unknown') AND desired=?",
-                       (int(time.time()),*key,previous[0]))
-        if state!=desired:raise ValueError("tumblr_filter_previous_resolved_request_again")
+            db.execute("BEGIN IMMEDIATE")
+            for key,value,row in zip(keys,values,previous):
+                if not row or row[1] not in ("reserved","unknown"):continue
+                if (value in current)!=bool(row[0]):
+                    unresolved=True
+                    continue
+                db.execute("UPDATE tumblr_filter_receipts SET state='verified',updated=? WHERE owner=? AND kind=? AND target_hash=? AND state IN ('reserved','unknown') AND desired=?",
+                           (int(time.time()),*key,row[0]))
+        if unresolved:raise ValueError("tumblr_filter_reconcile_required")
+        if any((value in current)!=desired for value in values):
+            raise ValueError("tumblr_filter_previous_resolved_request_again")
         return {"verified":True,"external":True,"summary":"前回の変更結果を照合しました。再送していません。"}
-    # Atomic reservation prevents a different process sending the same target.
+    # Reserve all targets atomically. A scalar request or an overlapping
+    # batch cannot race a previously uncertain or in-flight effect.
     with closing(_db(drafts)) as db,db:
         db.execute("BEGIN IMMEDIATE")
-        current=db.execute("SELECT state FROM tumblr_filter_receipts WHERE owner=? AND kind=? AND target_hash=?",key).fetchone()
-        if current and current[0] in ("reserved","unknown"):
-            raise ValueError("tumblr_filter_reconcile_required")
-        db.execute("INSERT INTO tumblr_filter_receipts VALUES(?,?,?,?,?,?) "
-                   "ON CONFLICT(owner,kind,target_hash) DO UPDATE SET desired=excluded.desired,state=excluded.state,updated=excluded.updated",
-                   (*key,int(desired),"reserved",int(time.time())))
-    def mark(state):
+        for key in keys:
+            current=db.execute("SELECT state FROM tumblr_filter_receipts WHERE owner=? AND kind=? AND target_hash=?",key).fetchone()
+            if current and current[0] in ("reserved","unknown"):
+                raise ValueError("tumblr_filter_reconcile_required")
+        for key in keys:
+            db.execute("INSERT INTO tumblr_filter_receipts VALUES(?,?,?,?,?,?) "
+                       "ON CONFLICT(owner,kind,target_hash) DO UPDATE SET desired=excluded.desired,state=excluded.state,updated=excluded.updated",
+                       (*key,int(desired),"reserved",int(time.time())))
+    def mark(states):
         with closing(_db(drafts)) as db,db:
-            db.execute("UPDATE tumblr_filter_receipts SET state=?,updated=? WHERE owner=? AND kind=? AND target_hash=? AND desired=?",
-                       (state,int(time.time()),*key,int(desired)))
+            for key,state in zip(keys,states):
+                db.execute("UPDATE tumblr_filter_receipts SET state=?,updated=? WHERE owner=? AND kind=? AND target_hash=? AND desired=?",
+                           (state,int(time.time()),*key,int(desired)))
     rejected=None
     try:
-        writer.change(kind,value,desired,bearer,budget)
+        writer.change(kind,values if batch else values[0],desired,bearer,budget)
     except Rejected as exc:
         rejected=exc.code
         if rejected!=400:
-            mark("rejected")
+            mark(["rejected"]*len(keys))
             raise
     except (ValueError,OSError,TimeoutError):
-        mark("unknown")
+        mark(["unknown"]*len(keys))
         raise ValueError("tumblr_filter_effect_unknown") from None
     try:
-        actual=_read_state(adapter,kind,value,bearer)
+        actual=_read_values(adapter,kind,bearer)
     except (ValueError,OSError,TimeoutError):
-        mark("unknown" if rejected is None else "rejected")
+        mark(["unknown" if rejected is None else "rejected"]*len(keys))
         raise ValueError("tumblr_filter_readback_unavailable") from None
-    if actual!=desired:
-        mark("unknown" if rejected is None else "rejected")
-        raise ValueError("tumblr_filter_readback_mismatch")
-    mark("verified")
+    states=["verified" if (value in actual)==desired else "unknown" if rejected is None else "rejected" for value in values]
+    mark(states)
+    if any(state!="verified" for state in states):raise ValueError("tumblr_filter_readback_mismatch")
     return {"verified":True,"external":True,
             "summary":"Tumblrのフィルター状態を公式APIで確認しました。"+("既に希望状態です。" if rejected else "変更後の状態を照合済みです。"),
             "view":{"kind":"records","status":"connected","title":"フィルター確認結果",
-                    "columns":["name","value"],"rows":[{"name":value,"value":"登録済み" if desired else "解除済み"}],"total":1}}
+                    "columns":["name","value"],"rows":[{"name":value,"value":"登録済み" if desired else "解除済み"} for value in values],"total":len(values)}}
