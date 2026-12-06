@@ -481,7 +481,6 @@ class Assistant:
                 rows=None
             if not rows:
                 return self._pack("failed","保存済みの取得結果を復元できません。外部操作は行っていません。",False)
-            view=compose_results(rows,[{"op":"candidates","actions":["view"]}])
             rows=[dict(row,result_index=i) for i,row in enumerate(rows,1)]
             view=compose_results(rows,[{"op":"candidates","actions":["view"]}])
             view["title"]="前回の取得済み結果"
@@ -1214,7 +1213,7 @@ class Assistant:
                     response["state"]="guidance"
                     response["recovery"]=True
                     response["remaining_operations"]=len(self.dialog["queue"])
-                    response["text"]+="\n残り "+str(len(self.dialog["queue"]))+"件を保持しました。失敗した操作は再送しません。「続ける」で残りの独立操作へ進めます。"
+                    response["text"]+="\n残り "+str(len(self.dialog["queue"]))+"件を保持しました。失敗した操作は再送しません。依存関係を確認し、続行可能な場合だけ「続ける」と指示してください。" 
                 break
             executed = executed or response["executed"] is True
             texts.append(response["text"])
@@ -1899,7 +1898,7 @@ class Assistant:
                 response["state"]="guidance"
                 response["recovery"]=True
                 response["remaining_operations"]=len(self.dialog["queue"])
-                response["text"]+="\n残り "+str(len(self.dialog["queue"]))+"件を保持しました。失敗した操作は再送しません。「続ける」で残りの独立操作へ進めます。"
+                response["text"]+="\n残り "+str(len(self.dialog["queue"]))+"件を保持しました。失敗した操作は再送しません。依存関係を確認し、続行可能な場合だけ「続ける」と指示してください。"
             return response
         self.dialog["current"] = None
         self.dialog["fields"] = {}
