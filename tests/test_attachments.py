@@ -165,3 +165,32 @@ class ChatMediaPublishTests(unittest.TestCase):
         self.assertIsNone(proposal([item],"この画像を投稿する方法",None,False))
         with self.assertRaises(ValueError):
             proposal([{"id":"b"*32,"media_type":"text/plain"}],"投稿して",None,False)
+
+
+class LargeMediaUploadTests(unittest.TestCase):
+    def test_raw_media_larger_than_existing_json_limit_and_exact_bytes(self):
+        from tests.assistant_acceptance_support import app, request as turn
+        from tests.test_official_post_write import PostFixture
+        from tests.test_app_serve import TOKEN
+        fixture=PostFixture()
+        with app(adapters={"tumblr":fixture.adapter()}) as (server,root,oauth):
+            def upload(name,data,auth=True):
+                conn=http.client.HTTPConnection("127.0.0.1",server.port,timeout=10)
+                headers={"Content-Type":"application/octet-stream","Origin":"https://tumblr.hentaigay.org"}
+                if auth:headers["Authorization"]="Bearer "+TOKEN
+                conn.request("POST","/attachments/media?name="+name,body=data,headers=headers)
+                response=conn.getresponse();status=response.status;raw=response.read();conn.close()
+                return status,json.loads(raw) if status in (200,201,400) else None
+            media=b"\x00\x00\x00\x18ftypmp42"+b"a"*(MAX_ATTACHMENT_BYTES+1)
+            self.assertEqual(upload("private.mp4",media,False)[0],401)
+            self.assertEqual(upload("memo.txt",b"hello")[0],400)
+            status,record=upload("phone.mp4",media)
+            self.assertEqual(status,201)
+            self.assertEqual(record["size"],len(media))
+            self.assertEqual(server.httpd.attachment_store.describe([record["id"]]),[record])
+            first=turn(server,message="この動画を投稿して",attachments=[record["id"]])
+            self.assertEqual(first["state"],"confirmation_required",first)
+            self.assertFalse(fixture.calls)
+            done=turn(server,confirm=True,request_id=first["request_id"],timeout=15)
+            self.assertEqual(done["state"],"completed",done)
+            self.assertEqual(fixture.uploads[0][2],media)

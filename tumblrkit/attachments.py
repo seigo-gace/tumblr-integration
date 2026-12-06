@@ -7,6 +7,8 @@ import time
 import uuid
 
 MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+MAX_CHAT_MEDIA_BYTES = 64 * 1024 * 1024
+MAX_CHAT_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_NAME_CHARS = 120
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 OFFICE_TYPES = {
@@ -72,8 +74,9 @@ class AttachmentStore:
         db.commit()
         return db
 
-    def save(self, name, data):
-        if not isinstance(data, bytes) or not data or len(data) > MAX_ATTACHMENT_BYTES:
+    def save(self, name, data, media_only=False):
+        limit=MAX_CHAT_MEDIA_BYTES if media_only else MAX_ATTACHMENT_BYTES
+        if not isinstance(data, bytes) or not data or len(data) > limit:
             raise AttachmentError("INVALID_FILE_SIZE")
         if not isinstance(name, str):
             raise AttachmentError("INVALID_FILENAME")
@@ -81,8 +84,10 @@ class AttachmentStore:
         if not name or len(name) > MAX_NAME_CHARS or any(ord(c) < 32 for c in name):
             raise AttachmentError("INVALID_FILENAME")
         media_type = sniff_type(data, name)
-        if media_type not in ALLOWED_TYPES:
+        if media_type not in ALLOWED_TYPES or (media_only and not media_type.startswith(("image/","audio/","video/"))):
             raise AttachmentError("UNSUPPORTED_FILE_TYPE")
+        if media_type.startswith("image/") and len(data)>MAX_CHAT_IMAGE_BYTES:
+            raise AttachmentError("INVALID_FILE_SIZE")
         ident = uuid.uuid4().hex
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         filepath = self.root / ident
@@ -102,7 +107,7 @@ class AttachmentStore:
         return {"id": ident, "name": name, "media_type": media_type,
                 "size": len(data)}
 
-    def get(self, ident):
+    def get(self, ident, metadata_only=False):
         if not isinstance(ident, str) or ID_RE.fullmatch(ident) is None:
             raise AttachmentError("INVALID_ATTACHMENT_ID")
         with self._connect() as db:
@@ -117,8 +122,9 @@ class AttachmentStore:
         name, media_type, size = row
         if path.stat().st_size != size:
             return None
-        return {"id": ident, "name": name, "media_type": media_type,
-                "size": size, "data": path.read_bytes()}
+        record={"id": ident, "name": name, "media_type": media_type,"size": size}
+        if not metadata_only:record["data"]=path.read_bytes()
+        return record
 
     def delete(self, ident):
         if not isinstance(ident, str) or ID_RE.fullmatch(ident) is None:
@@ -134,7 +140,7 @@ class AttachmentStore:
             raise AttachmentError("INVALID_ATTACHMENT_IDS")
         records = []
         for ident in ids:
-            record = self.get(ident)
+            record = self.get(ident,metadata_only=True)
             if record is None:
                 raise AttachmentError("UNKNOWN_ATTACHMENT")
             records.append({key: record[key] for key in ("id", "name", "media_type", "size")})
