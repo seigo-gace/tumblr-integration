@@ -458,53 +458,65 @@
     await render();
   }
   const followSelection=new Set();
+  const followScopes=new WeakMap();
+  let activeFollowSelection=followSelection;
   const followName=value=>typeof value==="string"&&/^[a-z0-9][a-z0-9-]{0,62}$/.test(value);
   function updateFollowSelection(){
     document.querySelectorAll(".follow-choice input").forEach(input=>{
-      input.checked=followSelection.has(input.value);
+      input.checked=(followScopes.get(input)||followSelection).has(input.value);
     });
     document.querySelectorAll(".follow-selection").forEach(bar=>{
+      const selection=followScopes.get(bar)||followSelection;
       const count=bar.querySelector(".follow-count"),run=bar.querySelector(".bulk-follow");
-      if(count)count.textContent=followSelection.size+"ブログ選択中（最大50件）";
-      if(run)run.disabled=followSelection.size===0;
+      if(count)count.textContent=selection.size+"ブログ選択中（最大50件）";
+      if(run)run.disabled=selection.size===0;
     });
   }
-  function followChoice(blog){
+  function removeFollowTarget(blog){
+    followSelection.delete(blog);activeFollowSelection.delete(blog);
+    document.querySelectorAll('.follow-selection').forEach(bar=>followScopes.get(bar)?.delete(blog));
+    updateFollowSelection();
+  }
+  function followChoice(blog,selection=followSelection){
     const label=document.createElement("label");label.className="follow-choice";
     const input=document.createElement("input");input.type="checkbox";input.value=blog;
     input.setAttribute("aria-label",blog+"を一括フォロー対象に選択");
-    input.checked=followSelection.has(blog);
+    followScopes.set(input,selection);
+    input.checked=selection.has(blog);
     input.addEventListener("change",()=>{
+      activeFollowSelection=selection;
       if(input.checked){
-        if(followSelection.size>=50&&!followSelection.has(blog)){
+        if(selection.size>=50&&!selection.has(blog)){
           display("一度に選択できるフォロー対象は50ブログです。現在の選択を実行または解除してください。","system");
-        }else followSelection.add(blog);
-      }else followSelection.delete(blog);
+        }else selection.add(blog);
+      }else selection.delete(blog);
       updateFollowSelection();
     });
     label.append(input,document.createTextNode("選択"));return label;
   }
-  function followControls(parent,visibleBlogs){
-    const bar=document.createElement("div");bar.className="follow-selection";
+  function followControls(parent,visibleBlogs,selection=followSelection){
+    const bar=document.createElement("div");bar.className="follow-selection";followScopes.set(bar,selection);
     const count=document.createElement("span");count.className="follow-count";count.setAttribute("role","status");
     const select=document.createElement("button");select.type="button";select.textContent="表示中を全選択";
     select.addEventListener("click",()=>{
+      activeFollowSelection=selection;
       const names=[...new Set(visibleBlogs().filter(followName))];
-      const extra=names.filter(name=>!followSelection.has(name));
-      if(followSelection.size+extra.length>50){
+      const extra=names.filter(name=>!selection.has(name));
+      if(selection.size+extra.length>50){
         display("選択が50ブログを超えます。現在の選択を解除するか、対象を個別に選んでください。","system");return;
       }
-      names.forEach(name=>followSelection.add(name));updateFollowSelection();
+      names.forEach(name=>selection.add(name));updateFollowSelection();
     });
     const clear=document.createElement("button");clear.type="button";clear.textContent="選択解除";
-    clear.addEventListener("click",()=>{followSelection.clear();updateFollowSelection();});
+    clear.addEventListener("click",()=>{activeFollowSelection=selection;selection.clear();updateFollowSelection();});
     const run=document.createElement("button");run.type="button";run.className="bulk-follow";run.textContent="選択したブログを一括フォロー";
     run.addEventListener("click",()=>{
-      if(!followSelection.size)return;
-      const names=[...followSelection];
+      activeFollowSelection=selection;
+      if(!selection.size)return;
+      const names=[...selection];
       post({message:"一括フォロー\n"+names.join("\n")},false,true);
     });
-    count.textContent=followSelection.size+"ブログ選択中（最大50件）";run.disabled=!followSelection.size;
+    count.textContent=selection.size+"ブログ選択中（最大50件）";run.disabled=!selection.size;
     bar.append(count,select,clear,run);parent.appendChild(bar);
   }
   async function showFollowCandidates(offset=0,oldPanel=null,saved=null){
@@ -1115,8 +1127,12 @@
     const pageSize=view.action==="tumblr.discover"?50:25;let pageIndex=prior?Math.min(Number(prior.section.dataset.pageIndex)||0,Math.max(0,Math.ceil(rows.length/pageSize)-1)):0;
     const visibleRows=()=>rows.slice(pageIndex*pageSize,(pageIndex+1)*pageSize);
     const candidateActions=view.candidate_selection===true&&Array.isArray(view.candidate_actions)?new Set(view.candidate_actions):null;
-    const canSelect=!candidateActions&&view.action==="tumblr.discover"&&rows.some(r=>followName(r.blog));
-    if(canSelect)followControls(section,()=>visibleRows().map(r=>r.blog));
+    const canSelect=(!candidateActions||candidateActions.has("follow"))&&view.action==="tumblr.discover"&&rows.some(r=>followName(r.blog));
+    const selection=candidateActions?new Set():followSelection;
+    if(canSelect){
+      if(candidateActions)activeFollowSelection=selection;
+      followControls(section,()=>visibleRows().map(r=>r.blog),selection);
+    }
     if(Array.isArray(view.metrics)&&view.metrics.length){
       const summary=document.createElement("div");summary.className="result-metrics";
       for(const metric of view.metrics){
@@ -1142,7 +1158,7 @@
       body.replaceChildren();
       visibleRows().forEach(function(record){
         const tr=document.createElement("tr");
-        if(canSelect){const cell=document.createElement("td");cell.dataset.label="選択";if(followName(record.blog))cell.appendChild(followChoice(record.blog));tr.appendChild(cell);}
+        if(canSelect){const cell=document.createElement("td");cell.dataset.label="選択";if(followName(record.blog))cell.appendChild(followChoice(record.blog,selection));tr.appendChild(cell);}
         columns.forEach(function(key){
           const td=document.createElement("td"),value=String(record[key]??"");
           td.dataset.label=labels[key]||key;
@@ -1196,7 +1212,7 @@
                       body:JSON.stringify({blog:record.blog})
                     });
                     if(!response.ok)throw new Error("exclude_failed");
-                    followSelection.delete(record.blog);updateFollowSelection();tr.remove();
+                    removeFollowTarget(record.blog);tr.remove();
                     display("候補を除外しました。Tumblr側のアカウント操作はしていません。","system");
                   }catch(error){
                     display("候補の除外に失敗しました。変更していません。","system");
@@ -1758,7 +1774,7 @@
     rememberSnapshot(turn);
     const previousScroll=messages.scrollTop;
     const atBottom=messages.scrollHeight-(messages.clientHeight||0)-previousScroll<=100;
-    if(typeof turn.bulk_follow_finished_target==="string"){followSelection.delete(turn.bulk_follow_finished_target);updateFollowSelection();}
+    if(typeof turn.bulk_follow_finished_target==="string")removeFollowTarget(turn.bulk_follow_finished_target);
     let summary=turn.text||"応答を表示できません。実行していません。";
     // A full draft is rendered in its own card, not duplicated in the chat bubble.
     for(const view of (Array.isArray(turn.views)&&turn.views.length?turn.views:[turn.view])){
@@ -1916,8 +1932,8 @@
       // Keep the natural instruction visible; send the exact owner-selected snapshot
       // through the existing one-confirmation batch route, not a new provider action.
       const selectedFollow=/^(?:(?:選択(?:済み|中|した)|選んだ)(?:の)?(?:ブログ|候補|投稿|もの|対象)?(?:を|は)\s*(?:一括(?:で)?|まとめて)?|一括(?:で)?|まとめて)フォロ(?:ー)?(?:して(?:ください|くれ|ほしい)?|しろ|お願い(?:します)?|する)?[。！!]*$/u;
-      const selectedMessage=selectedFollow.test(message)&&followSelection.size&&!uploaded.length
-        ? "一括フォロー\n"+[...followSelection].join("\n") : message;
+      const selectedMessage=selectedFollow.test(message)&&activeFollowSelection.size&&!uploaded.length
+        ? "一括フォロー\n"+[...activeFollowSelection].join("\n") : message;
       const payload={message:selectedMessage,goals:goals,attachments:uploaded.map(function(item){return item.id;})};
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
       else if(pendingState==="confirmation_required"&&pending)payload.request_id=pending;
