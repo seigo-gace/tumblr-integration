@@ -937,6 +937,8 @@ class Assistant:
                 response=self._pack("invalid_response","依存計画の操作・参照・入力が不正です。実行していません。",False,recovery=True,provider=provider_name)
                 code=str(exc)
                 response["diagnostic"]=code if code in ("plan_length_invalid","plan_step_invalid","plan_reference_invalid","plan_explicit_input_conflict","plan_field_invalid") else "plan_invalid"
+                if isinstance(exc,dependent_plan.PlanReferenceError):
+                    response["diagnostic_detail"]=exc.detail
                 return response
             self.dialog=blank_dialog()
             dependent_plan.initialize(self.dialog,commands)
@@ -1083,12 +1085,11 @@ class Assistant:
             "questionが必要な場合は実行を指示しない。権利承諾は利用者本人だけが入力する。"
             + ("" if compose else "。複数の独立した依頼を一緒に実行する場合はactionを空にし、operationsに実行順で最大8件の"
                "オブジェクト（各actionは上に列挙した登録済み操作ID、fieldsは対応する入力）を入れる。単一操作と混在させない。"
-               "単一操作の場合はoperationsキーを出さない。依存計画ではaction,target,questionは空文字、fieldsは空オブジェクト、operationsは省略。前の操作で初めて判明するIDは推測しない。"
-               "依存する計画はoperationsの代わりにdependent_operationsを返す。各段はid,action,fields,depends_onだけ。"
-               "idは一意、depends_onは先行段IDの配列。先行段の実行結果のdraft_id、campaign_id、schedule_idを使う場合は"
-               "同じ名前の入力に {\\\"from\\\":\\\"先行段ID\\\",\\\"key\\\":\\\"draft_id\\\"} のような参照を設定する。"
-               "不明な対象や権利承諾を作らない。依存段の成功と出力確認がない場合は後続段は実行されない。"
-               "複合応答の例: {\\\"operations\\\":[{\\\"action\\\":\\\"library.03\\\",\\\"fields\\\":{\\\"candidate_id\\\":\\\"example:1\\\"}},{\\\"action\\\":\\\"library.01\\\",\\\"fields\\\":{}}]}。例のIDは使わない。")
+               "単一操作の場合はoperationsキーを出さない。前の操作で初めて判明するIDは推測しない。"
+               +dependent_plan.prompt_contract()
+               +"。独立した複合操作JSON例: "
+               +json.dumps({"operations":[{"action":"library.03","fields":{"candidate_id":"example:1"}},{"action":"library.01","fields":{}}]},ensure_ascii=False,separators=(",",":"))
+               +"。例の対象IDは使わない。")
             + "。選択目的: " + "・".join(goals or [])
             + "。複数の目的は必ず考慮するが、未接続操作は実行済みと主張しない。"
             + ("。今回は投稿下書きの文章生成だけを行う。完成した本文をfields.textに入れ、"

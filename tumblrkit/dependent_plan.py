@@ -3,6 +3,7 @@
 Only verified result fields may feed a dependent step. No dynamic code, raw
 network requests, inferred consent, or automatic retry of uncertain effects.
 """
+import json
 import re
 
 STEP_ID=re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}")
@@ -33,6 +34,35 @@ OUTPUTS={
 }
 
 
+class PlanReferenceError(ValueError):
+    """Stable public error code with fixed, non-sensitive failure detail."""
+    def __init__(self,detail):
+        super().__init__("plan_reference_invalid")
+        self.detail=detail
+
+
+def prompt_contract():
+    """Generate model-facing output contract from the actual result registry."""
+    example={"action":"","target":"","question":"","reply":"","fields":{},
+             "dependent_operations":[
+                 {"id":"s1","action":"publisher.01","fields":{"text":"利用者指定本文"},"depends_on":[]},
+                 {"id":"s2","action":"publisher.06","fields":{"draft_id":{"from":"s1","key":"draft_id"}},"depends_on":["s1"]}]}
+    outputs={action:sorted(keys) for action,keys in sorted(OUTPUTS.items())}
+    return (
+        "依存計画ではdependent_operationsのみを使い、action,target,questionは空文字、fieldsは空オブジェクト。"
+        "operationsとresult_stepsは含めない。各段はid,action,fields,depends_onの4キーだけ。"
+        "idは英字で始まる32文字以内の英数字・アンダースコアで、段ごとに一意。depends_onは先行段idの配列。"
+        "未生成のIDは文字列で作らない。参照は入力欄の名前をkeyに指定し、fromには先行段のidだけを入れる。"
+        "fromの段idを必ず同じ段のdepends_onにも入れる。fromは操作名ではない。"
+        "参照元操作が生成できる値は次の一覧だけ。別名や架空の出力名は使わない。\n"
+        "参照可能出力="+json.dumps(outputs,ensure_ascii=False,separators=(",",":"))+"\n"
+        "完全な依存計画JSON例（下書き保存後、その同じ下書きの表示）：\n"
+        +json.dumps(example,ensure_ascii=False,separators=(",",":"))+"\n"
+        "上の本文は例示。実際の本文と対象は利用者の入力を使う。実行済みと推測しない。"
+        "依存段の成功と出力確認がない場合は後続段は実行されない。"
+    )
+
+
 def normalize(items,schemas,explicit):
     if not isinstance(items,list) or not 1<=len(items)<=8:
         raise ValueError("plan_length_invalid")
@@ -53,11 +83,18 @@ def normalize(items,schemas,explicit):
             if key=="rights":
                 continue  # Only the live owner answer can grant saving rights.
             if isinstance(val,dict):
-                if (set(val)!={"from","key"} or not isinstance(val["from"],str)
-                        or val["from"] not in deps or val["key"]!=key
-                        or key not in OUTPUTS.get(known[val["from"]],())
-                        or key in explicit):
-                    raise ValueError("plan_reference_invalid")
+                if set(val)!={"from","key"}:
+                    raise PlanReferenceError("reference_shape")
+                if not isinstance(val["from"],str) or val["from"] not in known:
+                    raise PlanReferenceError("reference_source")
+                if val["from"] not in deps:
+                    raise PlanReferenceError("reference_not_dependency")
+                if val["key"]!=key:
+                    raise PlanReferenceError("reference_field_mismatch")
+                if key not in OUTPUTS.get(known[val["from"]],()):
+                    raise PlanReferenceError("reference_output_unsupported")
+                if key in explicit:
+                    raise PlanReferenceError("reference_explicit_conflict")
                 accepted[key]=dict(val)
             elif type(val) in (str,int) and 0<len(str(val))<=2000:
                 if key in explicit and str(val)!=explicit[key]:
