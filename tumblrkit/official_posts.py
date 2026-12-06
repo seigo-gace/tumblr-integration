@@ -103,14 +103,16 @@ def result(data,target,args,params,store=None):
     next_fields=None;partial=False
     total=data.get("total_posts")
     total=total if type(total) is int and total>=0 else None
-    if "id" not in params and len(posts)==params["limit"]:
-        if "offset" in params and (total is None or params["offset"]+len(posts)<total) and params["offset"]+len(posts)<=10**12:
-            next_fields={**args,"offset":str(params["offset"]+len(posts))}
+    if "id" not in params:
+        if "offset" in params:
+            following=params["offset"]+len(posts)
+            partial=following<total if total is not None else len(posts)==params["limit"]
+            if partial and posts and following<=10**12:
+                next_fields={**args,"offset":str(following)}
+            if partial and not posts:raise ValueError("tumblr_api_response_unverified")
         elif "before" in params:
-            # Timestamp cursors may omit equal-time posts. Do not claim full
-            # coverage or silently advance; an explicit boundary can be supplied.
-            partial=True
-    if total is not None and "offset" in params and params["offset"]+len(posts)<total and next_fields is None:partial=True
+            # Timestamp boundaries may omit equal-time posts; no invented cursor.
+            partial=len(posts)==params["limit"]
     view={"kind":"records","status":"connected","title":"指定ブログの投稿取得結果","columns":["name","title","type","date","status","value","thumbnail_url","url"],"rows":rows,"total":len(rows),"api_page":True,"operation_id":"tumblr_api.blog_posts","next_fields":next_fields,"partial":partial}
     if store:
         view["action"]="tumblr.discover"
