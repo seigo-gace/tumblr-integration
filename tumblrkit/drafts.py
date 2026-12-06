@@ -264,11 +264,21 @@ class DraftStore:
 
     def reuse(self, ident):
         """Copy one saved draft into a new unlocked draft. Does not publish."""
-        current=self.get(ident)
-        saved=self.save(current["text"])
-        meta={"catalog":"publisher.03","source_draft_id":ident}
-        self.set_meta(saved["id"],saved["text"],meta)
-        return {"id":saved["id"],"text":saved["text"],
+        self._validated_id(ident)
+        new_id=uuid.uuid4().hex
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT text,meta FROM operation_drafts WHERE id=?",
+                           (ident,)).fetchone()
+            if row is None:
+                raise ValueError("DRAFT_NOT_FOUND")
+            text,raw=row
+            meta={**self._authoring(raw),"catalog":"publisher.03",
+                  "source_draft_id":ident}
+            db.execute("INSERT INTO operation_drafts(id,text,updated,meta) VALUES(?,?,?,?)",
+                       (new_id,text,int(time.time()),
+                        json.dumps(meta,ensure_ascii=False,separators=(",",":"),sort_keys=True)))
+        return {"id":new_id,"text":text,
                 "source_draft_id":ident,"published":False}
 
     def delete(self, ident):
