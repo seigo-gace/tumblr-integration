@@ -17,39 +17,90 @@ def _db(drafts):
     # Existing receipts may have no start time; never invent one.
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if "started" not in {row[1] for row in db.execute("PRAGMA table_info(tumblr_management_receipts)")}:
+        columns={row[1] for row in db.execute("PRAGMA table_info(tumblr_management_receipts)")}
+        if "started" not in columns:
             db.execute("ALTER TABLE tumblr_management_receipts ADD COLUMN started INTEGER")
+        if "community_uuid" not in columns:
+            db.execute("ALTER TABLE tumblr_management_receipts ADD COLUMN community_uuid TEXT")
     return db
 
 
-def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type,ack_result=None,observe_started=False):
+def _community_scope_tail(scope):
+    if scope=="community:rename":return "rename"
+    parts=scope.split(":",2)
+    return parts[2] if len(parts)==3 and parts[0]=="community" else None
+
+
+def _uncertain_aliases(db,owner,scope):
+    tail=_community_scope_tail(scope)
+    if tail is None:return []
+    return [(old,uuid) for old,uuid in db.execute(
+        "SELECT scope,community_uuid FROM tumblr_management_receipts WHERE owner=? AND state IN ('reserved','unknown')",
+        (owner,)) if _community_scope_tail(old)==tail]
+
+
+def _assert_aliases(db,owner,scope,community_uuid,canonicalizer):
+    if not canonicalizer:return
+    for old,known in _uncertain_aliases(db,owner,scope):
+        if old==scope:
+            if community_uuid and known and community_uuid!=known:
+                raise ValueError("management_unknown_write_no_replay")
+        elif community_uuid:
+            # A legacy unknown handle may have been renamed. Without a stable
+            # identity do not assume it is a different community.
+            if known is None or known==community_uuid:
+                raise ValueError("management_unknown_write_no_replay")
+        elif known:
+            # An alias became uncertain after preflight; no unverified write.
+            raise ValueError("management_unknown_write_no_replay")
+
+
+def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,rejected_type,ack_result=None,observe_started=False,canonicalizer=None):
     path,method,body,status,scope=route
     token=getattr(getattr(adapter,"publisher",None),"token_provider",None)
     if not callable(token):raise ValueError("tumblr_write_not_connected")
     budget=getattr(adapter.transport,"budget",None)
     if not callable(getattr(budget,"reserve",None)):raise ValueError("tumblr_budget_unavailable")
     observe=observer is not None
+    resolved=False
+    community_uuid=None
+    observation_fields=fields
+    # Resolve opaque UUIDs, or a named request that may alias an uncertain UUID
+    # receipt. All identity/read/write calls share one atomic quota reservation.
+    if canonicalizer:
+        with closing(_db(drafts)) as db:
+            needs_resolution=fields["target"].startswith("t:") or any(
+                known for _,known in _uncertain_aliases(db,owner,scope))
+        if needs_resolution:
+            budget.reserve(4 if observe else 3)
+            bearer=token()
+            _owner_identity(adapter,bearer)
+            fields,desc,route,observation_fields,community_uuid=canonicalizer(adapter,owner,action,fields,desc,bearer)
+            path,method,body,status,scope=route
+            resolved=True
     # A join is the same desired membership effect regardless of credential.
     # Never persist the invite secret, even indirectly as a guessable digest.
     identity_fields={k:v for k,v in fields.items() if k!="invite_hash"} if action=="tumblr_api.community_join" else fields
     digest=hashlib.sha256(json.dumps([action,identity_fields],sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
     key=(owner,scope)
     with closing(_db(drafts)) as db:
+        _assert_aliases(db,owner,scope,community_uuid,canonicalizer)
         previous=db.execute("SELECT digest,state,started FROM tumblr_management_receipts WHERE owner=? AND scope=?",key).fetchone()
     recovery=previous is not None and previous[1] in ("reserved","unknown")
     if recovery and (previous[0]!=digest or not observe):
         raise ValueError("management_unknown_write_no_replay")
-    budget.reserve(2 if recovery or not observe else 3)
-    bearer=token()
-    _owner_identity(adapter,bearer)
+    if not resolved:
+        budget.reserve(2 if recovery or not observe else 3)
+        bearer=token()
+        _owner_identity(adapter,bearer)
     def mark(state):
         with closing(_db(drafts)) as db,db:
             db.execute("UPDATE tumblr_management_receipts SET state=?,updated=? WHERE owner=? AND scope=? AND digest=?",
                        (state,int(time.time()),*key,digest))
     def readback(started):
         if observe_started:
-            return observer(adapter,owner,action,fields,bearer,started)
-        return observer(adapter,owner,action,fields,bearer)
+            return observer(adapter,owner,action,observation_fields,bearer,started)
+        return observer(adapter,owner,action,observation_fields,bearer)
     if recovery:
         try:actual=readback(previous[2])
         except (ValueError,OSError,TimeoutError):
@@ -60,12 +111,13 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
         return {"verified":True,"external":True,"summary":"前回の操作結果を照合しました。再送していません。"}
     with closing(_db(drafts)) as db,db:
         db.execute("BEGIN IMMEDIATE")
+        _assert_aliases(db,owner,scope,community_uuid,canonicalizer)
         row=db.execute("SELECT state FROM tumblr_management_receipts WHERE owner=? AND scope=?",key).fetchone()
         if row and row[0] in ("reserved","unknown"):raise ValueError("management_unknown_write_no_replay")
         started=int(time.time())
-        db.execute("INSERT INTO tumblr_management_receipts(owner,scope,digest,state,updated,started) VALUES(?,?,?,?,?,?) "
-                   "ON CONFLICT(owner,scope) DO UPDATE SET digest=excluded.digest,state=excluded.state,updated=excluded.updated,started=excluded.started",
-                   (*key,digest,"reserved",started,started))
+        db.execute("INSERT INTO tumblr_management_receipts(owner,scope,digest,state,updated,started,community_uuid) VALUES(?,?,?,?,?,?,?) "
+                   "ON CONFLICT(owner,scope) DO UPDATE SET digest=excluded.digest,state=excluded.state,updated=excluded.updated,started=excluded.started,community_uuid=excluded.community_uuid",
+                   (*key,digest,"reserved",started,started,community_uuid))
     try:
         written=writer.send(path,method,body,status,bearer,budget)
     except rejected_type:
