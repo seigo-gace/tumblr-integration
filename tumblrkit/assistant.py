@@ -1762,6 +1762,19 @@ class Assistant:
             self.dialog["current"]=kind
             self.dialog["fields"]={"target":selected}
             return self._drain([])
+        if kind in ("engagement.01","engagement.03") and chosen is None:
+            from tumblrkit.conversation import explicit_post_target
+            candidate=explicit_post_target(target)
+            if candidate:
+                action="engagement.like" if kind=="engagement.01" else "engagement.reblog"
+                if self.bridge.adapters.get("engagement") is None:
+                    return self._pack("not_connected","Tumblrの交流操作に接続できません。実行していません。",False,recovery=True,action=action,provider="conversation")
+                request_id=uuid.uuid4().hex
+                self.pending[request_id]={"kind":"explicit_engagement","action":action,"target":candidate}
+                self.dialog["paused"]=True
+                label="いいね" if kind=="engagement.01" else "リブログ"
+                blog,post_id=candidate.split(":")
+                return self._pack("confirmation_required",label+"の対象： "+candidate+"\nhttps://"+blog+".tumblr.com/post/"+post_id+"\n承認後、公式APIで公開状態と対象を確認してから実行します。まだ送信していません。",False,request_id=request_id,action=action,provider="conversation")
         if kind in OPERATION_FIELDS:
             candidate=chosen.get("candidate_id") if chosen else None
             if not candidate:
@@ -2375,6 +2388,9 @@ class Assistant:
             self.dialog["bulk_follow_done"]=[]
             self.dialog["bulk_follow_failed"]=[]
             return self._run_bulk_follow()
+        if isinstance(item,dict) and item.get("kind")=="explicit_engagement":
+            result=self.bridge.dispatch(ActionRequest(request_id,item["action"],item["target"],payload={"explicit_target":True},confirmed=True))
+            return self._from_bridge(result,"confirmed",confirmed=True,target=item["target"])
         if isinstance(item, dict) and item.get("kind") == "catalog":
             return self._execute_owner(item["action"], item["payload"])
         if not item:

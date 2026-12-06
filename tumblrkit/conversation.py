@@ -663,6 +663,12 @@ def single_owner_request(text):
     m=re.fullmatch(r"(?:(.+?)の)?(?:本投稿|元の投稿|元投稿|オリジナル投稿)(?:の本文)?(?:を)?(見せて|開いて|見たい|表示して|参照して|取得して|読んで)[。！!]*",text)
     if m:
         return ("original" if m.group(2)=="開いて" else "original_read"),(m.group(1) or "").strip()
+    for pattern,action in ((r"(?:いいね|スキ)(?:を)?","engagement.01"),(r"リブログ","engagement.03")):
+        m=re.fullmatch(r"(?:(.+?)\s*を\s*)?"+pattern+end,text)
+        if m:
+            target=(m.group(1) or "").strip()
+            if not target or explicit_post_target(target):
+                return action,target
     # Exact numbered-post requests use the existing catalog rather than
     # asking the model to invent a candidate ID.
     m=re.fullmatch(r"((?:第)?[0-9]+(?:番目|番|件目))(?:の投稿)?[をの](.+?)[。！!]*",text)

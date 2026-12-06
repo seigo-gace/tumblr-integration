@@ -23,7 +23,7 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T17 | GET | `/v2/blog/{blog-identifier}/notifications` | R notifications | [L1929](https://github.com/tumblr/docs/blob/master/api.md#L1929) |
 | T18 | POST | `/v2/blog/{blog-identifier}/post` | A legacy create replaced by NPF T21 | [L1995](https://github.com/tumblr/docs/blob/master/api.md#L1995) |
 | T19 | POST | `/v2/blog/{blog-identifier}/post/edit` | A legacy edit replaced by NPF T23 | [L2088](https://github.com/tumblr/docs/blob/master/api.md#L2088) |
-| T20 | POST | `/v2/blog/{blog-identifier}/post/reblog` | E engagement.03 | [L2114](https://github.com/tumblr/docs/blob/master/api.md#L2114) |
+| T20 | POST | `/v2/blog/{blog-identifier}/post/reblog` | E engagement.03; explicit first-party URL or saved candidate | [L2114](https://github.com/tumblr/docs/blob/master/api.md#L2114) |
 | T21 | POST | `/v2/blog/{blog-identifier}/posts` | E publisher.07/08 | [L2157](https://github.com/tumblr/docs/blob/master/api.md#L2157) |
 | T22 | GET | `/v2/blog/{blog-identifier}/posts/{post-id}` | R post; existing publisher/engagement readback | [L2321](https://github.com/tumblr/docs/blob/master/api.md#L2321) |
 | T23 | PUT | `/v2/blog/{blog-identifier}/posts/{post-id}` | E publisher.10 | [L2373](https://github.com/tumblr/docs/blob/master/api.md#L2373) |
@@ -38,7 +38,7 @@ Source: [Tumblr official API](https://github.com/tumblr/docs/blob/master/api.md)
 | T32 | GET | `/v2/user/following` | E discovery.03 | [L2750](https://github.com/tumblr/docs/blob/master/api.md#L2750) |
 | T33 | POST | `/v2/user/follow` | E engagement.05 | [L2816](https://github.com/tumblr/docs/blob/master/api.md#L2816) |
 | T34 | POST | `/v2/user/unfollow` | E engagement.07 + W tumblr_api.unfollow; explicit owner target and readback | [L2839](https://github.com/tumblr/docs/blob/master/api.md#L2839) |
-| T35 | POST | `/v2/user/like` | E engagement.01 | [L2857](https://github.com/tumblr/docs/blob/master/api.md#L2857) |
+| T35 | POST | `/v2/user/like` | E engagement.01; explicit first-party URL or saved candidate | [L2857](https://github.com/tumblr/docs/blob/master/api.md#L2857) |
 | T36 | POST | `/v2/user/unlike` | E engagement.07 + W tumblr_api.unlike; explicit owner target and readback | [L2876](https://github.com/tumblr/docs/blob/master/api.md#L2876) |
 | T37 | GET | `/v2/user/filtered_tags` | R filtered_tags | [L2899](https://github.com/tumblr/docs/blob/master/api.md#L2899) |
 | T38 | POST | `/v2/user/filtered_tags` | W filter_tag_add | [L2900](https://github.com/tumblr/docs/blob/master/api.md#L2900) |
