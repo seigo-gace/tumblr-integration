@@ -91,3 +91,9 @@ class OfficialPostWriteTests(unittest.TestCase):
                      {"type":"video","embed":"https://example.org/v"}):
             fields,_=prepare("tumblr_api.post_legacy_create",{"post_spec":json.dumps(spec)})
             self.assertEqual(json.loads(fields["post_spec"])["type"],spec["type"])
+
+    def test_edit_needs_explicit_state_and_queue_time(self):
+        for body in ({"content":[{"type":"text","text":"a"}]},
+                     {"content":[{"type":"text","text":"a"}],"state":"queue"}):
+            with self.assertRaises(ValueError):
+                prepare("tumblr_api.post_npf_edit",{"target":"123","post_spec":json.dumps(body)})

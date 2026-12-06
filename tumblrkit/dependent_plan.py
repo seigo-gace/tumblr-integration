@@ -97,7 +97,7 @@ def normalize(items,schemas,explicit):
                 if key in explicit:
                     raise PlanReferenceError("reference_explicit_conflict")
                 accepted[key]=dict(val)
-            elif type(val) in (str,int) and 0<len(str(val))<=2000:
+            elif type(val) in (str,int) and 0<len(str(val))<=(16000 if key=="post_spec" and action.startswith("tumblr_api.post_") else 2000):
                 if key in explicit and str(val)!=explicit[key]:
                     raise ValueError("plan_explicit_input_conflict")
                 accepted[key]=val

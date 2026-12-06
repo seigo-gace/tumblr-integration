@@ -107,7 +107,7 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
         try:result=response_observer(adapter,owner,fields,previous[3],bearer)
         except (ValueError,OSError,TimeoutError):
             mark("unknown");raise ValueError("management_readback_unavailable") from None
-        mark("verified")
+        mark("acknowledged" if result.get("effect_verification")=="acknowledged" else "verified")
         return {"verified":True,"external":True,"summary":"前回の操作結果を照合しました。再送していません。",**result}
     if recovery:
         try:actual=readback(previous[2])
@@ -138,6 +138,8 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
         try:
             raw=written.get("response") if isinstance(written,dict) else None
             ident=raw.get("id") if isinstance(raw,dict) else None
+            if ident is None and action=="tumblr_api.post_legacy_edit":
+                ident=fields["target"]
             ident=str(ident) if type(ident) in (str,int) else ""
             if not ident.isascii() or not ident.isdecimal() or not 1<=len(ident)<=25 or ident.startswith("0"):
                 raise ValueError("management_post_id_invalid")
@@ -146,7 +148,7 @@ def execute(adapter,owner,action,fields,desc,route,observer,drafts,writer,reject
             result=response_observer(adapter,owner,fields,ident,bearer)
         except (ValueError,OSError,TimeoutError):
             mark("unknown");raise ValueError("management_readback_unavailable") from None
-        mark("verified")
+        mark("acknowledged" if result.get("effect_verification")=="acknowledged" else "verified")
         return {"verified":True,"external":True,"summary":desc+"公式APIの状態を照合しました。",**result}
     if observe:
         try:actual=readback(started)

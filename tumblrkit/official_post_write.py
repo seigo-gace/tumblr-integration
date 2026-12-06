@@ -124,7 +124,7 @@ def time_value(value,future=False):
     try:
         stamp=datetime.fromisoformat(text(value,64).replace("Z","+00:00"))
         if stamp.tzinfo is None:invalid()
-        if (stamp>datetime.now(timezone.utc))!=future:invalid()
+        if not future and stamp>datetime.now(timezone.utc):invalid()
     except (TypeError,ValueError,OverflowError):invalid()
 
 def parse(action,raw):
@@ -173,7 +173,10 @@ def parse(action,raw):
     for k in ("tags","slug","tweet"):
         if k in body:text(body[k],4096)
     if "date" in body:time_value(body["date"])
-    if not action.endswith("_edit"):body.setdefault("state","published")
+    if action.endswith("_edit"):
+        if "state" not in body:invalid()
+        if npf and body["state"]=="queue" and "publish_on" not in body:invalid()
+    else:body.setdefault("state","published")
     return body
 
 def prepare(action,payload):
@@ -205,6 +208,8 @@ def _post(adapter,blog,ident,bearer,fmt="npf"):
     return data
 
 def preflight(adapter,owner,action,fields,body,bearer):
+    if "publish_on" in body and datetime.fromisoformat(body["publish_on"].replace("Z","+00:00"))<=datetime.now(timezone.utc):
+        invalid()
     if action.endswith("_reblog"):
         blog,ident=fields["target"].split(":")
         parent=_post(adapter,blog,ident,bearer)
@@ -283,5 +288,5 @@ def perform(adapter,action,payload,drafts,writer,rejected_type):
             return True
         return execute(adapter,owner,action,fields,desc,(path,method,body,status,scope),observe,drafts,writer,rejected_type,wire_preflight=preflight)
     return execute(adapter,owner,action,fields,desc,(path,method,body,status,scope),None,drafts,writer,rejected_type,
-                   wire_preflight=preflight if edit or reblog else None,
+                   wire_preflight=preflight if edit or reblog or "publish_on" in body else None,
                    response_observer=lambda a,o,f,i,b:verify(a,o,action,f,i,b))
