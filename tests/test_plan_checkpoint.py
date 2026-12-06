@@ -103,3 +103,30 @@ class PlanCheckpointTests(unittest.TestCase):
             self.assertEqual(seen,[("publisher.01",{"text":"fixture"}),("tumblr_api.limits",{}),
                 ("tumblr_api.limits",{}),("publisher.06",{"draft_id":"a"*32})])
             self.assertEqual([x["state"] for x in final["execution_steps"]],["SUCCEEDED"]*3)
+
+    def test_cancel_rate_wait_remains_cancelled_on_restart(self):
+        from tumblrkit.api_safety import TumblrBudgetCooldown
+        with tempfile.TemporaryDirectory() as root:
+            store=PlanCheckpoint(DraftStore(Path(root)/"owner.sqlite3"),"owner")
+            seen=[]
+            def owner(action,fields):
+                seen.append(action)
+                if action=="tumblr_api.limits":raise TumblrBudgetCooldown(20)
+                return {"verified":True,"summary":"完了","draft_id":"a"*32}
+            model=ScriptedProvider("openrouter",{"dependent_operations":[
+                plan_step("draft","publisher.01",{"text":"fixture"}),
+                plan_step("limits","tumblr_api.limits",{},["draft"]),
+                plan_step("preview","publisher.06",{"draft_id":{"from":"draft","key":"draft_id"}},["limits","draft"])]},paid=False)
+            engine=Assistant(providers=[model],catalog_perform=owner)
+            engine.plan_checkpoint=store
+            first=engine.turn("文章を準備して利用上限と内容を確認したい",session_id="owner")
+            self.assertEqual([x["state"] for x in first["execution_steps"]],["SUCCEEDED","RATE_WAIT","PLANNED"])
+            cancelled=engine.turn(abort=True,session_id="owner",request_id=first["request_id"])
+            self.assertEqual(cancelled["state"],"aborted",cancelled)
+            self.assertEqual([x["state"] for x in cancelled["execution_steps"]],["SUCCEEDED","CANCELLED","CANCELLED"])
+            other=Assistant(providers=[],catalog_perform=owner)
+            other.plan_checkpoint=store
+            restored=other.restore_plan("owner",first["resume_plan"])
+            self.assertEqual(restored["state"],"aborted",restored)
+            self.assertEqual([x["state"] for x in restored["execution_steps"]],["SUCCEEDED","CANCELLED","CANCELLED"])
+            self.assertEqual(seen,["publisher.01","tumblr_api.limits"])
