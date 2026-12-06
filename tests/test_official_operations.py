@@ -41,6 +41,12 @@ class Transport:
             result={"name":"sample","title":"test","member_count":4}
         elif path.startswith("/v2/blog/source.tumblr.com/likes?") or path.startswith("/v2/user/likes?"):
             result={"liked_posts":[{"id_string":"123","summary":"liked","type":"text"}]}
+        elif path.startswith("/v2/blog/source.tumblr.com/followers?"):
+            result={"total_users":1,"users":[{"name":"other","following":True,"updated":100}]}
+        elif path.startswith("/v2/user/following?"):
+            result={"total_blogs":1,"blogs":[{"name":"other","title":"other blog","updated":100}]}
+        elif path.startswith("/v2/tagged?"):
+            result=[{"id_string":"123","blog_name":"source","summary":"fixture","type":"text","state":"published","timestamp":100}]
         elif path.startswith("/v2/blog/source.tumblr.com/following?"):
             result={"blogs":[{"name":"other","title":"other blog"}]}
         elif path=="/v2/blog/owner.tumblr.com/followed_by?query=source":
@@ -81,7 +87,7 @@ class OfficialOperationTests(unittest.TestCase):
                     self.assertTrue(response["view"]["rows"])
                     self.assertNotIn("private@example.com",str(response))
                     self.assertNotIn("reblog_key",str(response))
-            self.assertEqual(len(OPERATIONS),25)
+            self.assertEqual(len(OPERATIONS),28)
             self.assertEqual(len(transport.calls),2*(len(OPERATIONS)-1)-1)
             self.assertEqual(transport.reservations,[1])
 
@@ -332,3 +338,72 @@ class DocumentedReadOptionTests(unittest.TestCase):
         self.assertNotIn("reblog_key",str(result))
         result=perform(a,"tumblr_api.notes",{"target":"source:123","notes_mode":"reblogs_with_tags"})
         self.assertEqual(result["view"]["rows"][0]["title"],"tag-a, tag-b")
+
+
+class ExplicitRelationshipAndTagTests(unittest.TestCase):
+    def reader(self,t):
+        return TumblrReadAdapter("owner","unused",transport=t,token_provider=lambda:"fixture-token")
+
+    def test_relationship_exact_offset_and_provider_total(self):
+        from urllib.parse import urlsplit,parse_qs
+        class Pages(Transport):
+            def get(self,path,bearer):
+                if path=="/v2/user/info":return super().get(path,bearer)
+                self.calls.append(path)
+                key="users" if "/followers?" in path else "blogs"
+                return {"meta":{"status":200},"response":{"total_"+key:5,key:[{"name":"other","updated":100}]}}
+        t=Pages();a=self.reader(t)
+        for action,args in (("tumblr_api.blog_followers",{"target":"source"}),("tumblr_api.user_following",{})):
+            fields={**args,"offset":"2","limit":"1"}
+            v=perform(a,action,fields)["view"]
+            self.assertEqual(parse_qs(urlsplit(t.calls[-1]).query),{"offset":["2"],"limit":["1"]})
+            self.assertEqual(v["next_fields"],{**fields,"offset":"3"})
+            self.assertTrue(v["partial"])
+            self.assertEqual(v["provider_total"],5)
+            self.assertEqual(v["rows"][0]["name"],"other")
+        before=list(t.calls)
+        with self.assertRaises(ValueError):perform(a,"tumblr_api.user_following",{"limit":"21"})
+        self.assertEqual(t.calls,before)
+
+    def test_tag_conditions_candidate_scope_and_featured_boundary(self):
+        from urllib.parse import urlsplit,parse_qs
+        class Tags(Transport):
+            def get(self,path,bearer):
+                if path=="/v2/user/info":return super().get(path,bearer)
+                self.calls.append(path)
+                return {"meta":{"status":200},"response":[
+                    {"id_string":"123","blog_name":"source","state":"published","type":"text","timestamp":100,"featured_timestamp":800,"summary":"public","reblog_key":"never-show"},
+                    {"id_string":"124","blog_name":"source","state":"private","type":"text","timestamp":90,"featured_timestamp":700,"summary":"private"}]}
+        t=Tags();a=self.reader(t)
+        with app(adapters={"tumblr":a}) as (server,root,oauth):
+            fields={"target":"art","before":"1000","limit":"2","post_filter":"raw"}
+            v=perform(a,"tumblr_api.tagged",fields,server.httpd.discovery_store)["view"]
+            self.assertEqual(parse_qs(urlsplit(t.calls[-1]).query),{"tag":["art"],"before":["1000"],"limit":["2"],"filter":["raw"]})
+            self.assertEqual(v["next_fields"],{**fields,"before":"700"})
+            self.assertTrue(v["partial"])
+            self.assertEqual(v["rows"][0]["candidate_id"],"source:123")
+            self.assertNotIn("candidate_id",v["rows"][1])
+            self.assertNotIn("never-show",str(v))
+            self.assertEqual(server.httpd.discovery_store.candidate("source:123")["state"],"visible")
+        before=list(t.calls)
+        for fields in ({"target":"a\nb"},{"target":"art","limit":"21"},{"target":"art","post_filter":"html"}):
+            with self.assertRaises(ValueError):perform(a,"tumblr_api.tagged",fields)
+        self.assertEqual(t.calls,before)
+
+    def test_invite_recipient_must_belong_to_current_user(self):
+        class Multi(Transport):
+            def get(self,path,bearer):
+                if path=="/v2/user/info":
+                    self.calls.append(path)
+                    return {"meta":{"status":200},"response":{"user":{"blogs":[{"name":"owner"},{"name":"secondary"}]}}}
+                if path=="/v2/communities/sample/invitations/secondary.tumblr.com":
+                    self.calls.append(path)
+                    return {"meta":{"status":200},"response":{"sender":{"name":"source"}}}
+                return super().get(path,bearer)
+        t=Multi();a=self.reader(t)
+        r=perform(a,"tumblr_api.community_invite_status",{"target":"sample","member_blog":"secondary"})
+        self.assertIn("secondary",str(r))
+        self.assertEqual(t.calls[-1],"/v2/communities/sample/invitations/secondary.tumblr.com")
+        with self.assertRaisesRegex(ValueError,"oauth_owner_not_verified"):
+            perform(a,"tumblr_api.community_invite_status",{"target":"sample","member_blog":"stranger"})
+        self.assertEqual(t.calls[-1],"/v2/user/info")

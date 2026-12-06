@@ -8,7 +8,7 @@ from tumblrkit.official_posts import number, boolean, TYPES
 
 LIKES=frozenset(("tumblr_api.blog_likes","tumblr_api.user_likes"))
 NOTES="tumblr_api.notes"
-OFFSET_LIMIT=LIKES|frozenset(("tumblr_api.queue","tumblr_api.blocks","tumblr_api.blog_following","tumblr_api.dashboard"))
+OFFSET_LIMIT=LIKES|frozenset(("tumblr_api.queue","tumblr_api.blocks","tumblr_api.blog_following","tumblr_api.dashboard","tumblr_api.blog_followers","tumblr_api.user_following"))
 NOTE_MODES=frozenset(("all","likes","conversation","rollup","reblogs_with_tags"))
 NOTIFICATION_TYPES=frozenset(("like","reply","follow","mention_in_reply","mention_in_post","reblog_naked","reblog_with_content","ask","answered_ask","new_group_blog_member","post_attribution","post_flagged","post_appeal_accepted","post_appeal_rejected","what_you_missed","conversational_note"))
 
