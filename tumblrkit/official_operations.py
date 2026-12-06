@@ -18,9 +18,10 @@ class Operation:
     fields: tuple = ()
     optional: tuple = ()
     response_key: str = ""
+    confirmation: bool = False
 
 
-OPERATIONS = {
+READ_OPERATIONS = {
     "tumblr_api.user_info": Operation("Tumblrのアカウント情報を見る", "/v2/user/info"),
     "tumblr_api.limits": Operation("TumblrのAPI利用上限を見る", "/v2/user/limits"),
     "tumblr_api.blog_info": Operation("ブログの詳細情報を見る", "/v2/blog/{blog}/info", ("target",)),
@@ -44,6 +45,13 @@ OPERATIONS = {
     "tumblr_api.community_invites": Operation("コミュニティの保留中の招待を見る", "/v2/communities/{community}/invitations", ("target","before"), ("before",), "invitations"),
     "tumblr_api.community_invite_status": Operation("自分へのコミュニティ招待を確認する", "/v2/communities/{community}/invitations/{owner}", ("target",)),
 }
+MUTATION_OPERATIONS={
+    "tumblr_api.filter_tag_add":Operation("Tumblrのタグフィルターを追加","/v2/user/filtered_tags",("target",),confirmation=True),
+    "tumblr_api.filter_tag_remove":Operation("Tumblrのタグフィルターを解除","/v2/user/filtered_tags/{tag}",("target",),confirmation=True),
+    "tumblr_api.filter_content_add":Operation("Tumblrの内容フィルターを追加","/v2/user/filtered_content",("target",),confirmation=True),
+    "tumblr_api.filter_content_remove":Operation("Tumblrの内容フィルターを解除","/v2/user/filtered_content",("target",),confirmation=True),
+}
+OPERATIONS={**READ_OPERATIONS,**MUTATION_OPERATIONS}
 FIELDS = {key: op.fields for key, op in OPERATIONS.items()}
 
 
@@ -91,7 +99,7 @@ def _owner_identity(adapter, bearer):
 
 
 def perform(adapter, action, payload):
-    spec=OPERATIONS.get(action)
+    spec=READ_OPERATIONS.get(action)
     if spec is None or not isinstance(payload,dict) or set(payload)-set(spec.fields) or any(
             k not in payload for k in spec.fields if k not in spec.optional):
         raise ValueError("tumblr_api_input_invalid")
