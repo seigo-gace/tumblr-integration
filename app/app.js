@@ -1678,7 +1678,30 @@
     }
     if(nav.children.length>1)messages.appendChild(nav);
   }
+  const resumeKey="tgtumbler-read-snapshot-v1";
+  function rememberSnapshot(turn){
+    try{
+      if(turn.state==="aborted")sessionStorage.removeItem(resumeKey);
+      else if(typeof turn.resume_snapshot==="string"&&/^[0-9a-f]{32}$/.test(turn.resume_snapshot))sessionStorage.setItem(resumeKey,turn.resume_snapshot);
+    }catch(error){/* Browser storage is optional, never needed for execution. */}
+  }
+  function offerSnapshotRestore(){
+    let token;
+    try{token=sessionStorage.getItem(resumeKey);}catch(error){return;}
+    if(!/^[0-9a-f]{32}$/.test(token||""))return;
+    const card=document.createElement("div");
+    card.className="assistant-card";
+    const button=document.createElement("button");
+    button.type="button";button.textContent="前回の取得結果を復元";
+    button.addEventListener("click",async()=>{
+      if(assistantBusy||pending){display("現在の操作を終了してから読取結果を復元してください。","system");return;}
+      button.disabled=true;
+      try{await post({resume_snapshot:token});}finally{card.remove();}
+    });
+    card.appendChild(button);messages.appendChild(card);
+  }
   function apply(turn){
+    rememberSnapshot(turn);
     const previousScroll=messages.scrollTop;
     const atBottom=messages.scrollHeight-(messages.clientHeight||0)-previousScroll<=100;
     if(typeof turn.bulk_follow_finished_target==="string"){followSelection.delete(turn.bulk_follow_finished_target);updateFollowSelection();}
@@ -1732,7 +1755,7 @@
       display("先の操作を継続中です。回答・確認または中断を行ってから、新しい操作を開始してください。今回の操作は送信していません。","system");
       return;
     }
-    if(contextual||independentSelected||(!pending&&!payload.request_id&&!payload.draft&&!payload.abort&&!payload.confirm)){
+    if(!payload.resume_snapshot&&(contextual||independentSelected||(!pending&&!payload.request_id&&!payload.draft&&!payload.abort&&!payload.confirm))){
       payload={...payload};
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
       else if(conversationContext)payload.request_id=conversationContext;
@@ -2619,4 +2642,5 @@
   adminSelect.addEventListener("change",renderAdmin);
   // A single owner workspace, with independent data loading.
   refreshAdmin();
+  offerSnapshotRestore();
 })();
