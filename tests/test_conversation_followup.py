@@ -348,7 +348,7 @@ function harness() {
     form: node("form"), confirm: node("confirm"), assist: node("assist"),
     connection: node("connection"), instruction: node("instruction"),
     sendButton: node("send"),
-    pendingFiles: [], display: text => notices.push(text),
+    pendingFiles: [], revisionUploads:new Map(), display: text => notices.push(text),
     renderView() {}, renderPlan() {}, resetDraftEdit() {},
     refreshAttachmentList() {}, displayAttachments() {},
     uploadAttachment() { throw Error("unexpected attachment"); },
@@ -363,7 +363,7 @@ function harness() {
     }
   });
   const names = ["sending", "lastText", "pending", "pendingState", "tagImportPending",
-                 "assistantBusy", "lastRequest"];
+                 "assistantBusy", "lastRequest", "explicitMediaPost", "recentChatMedia"];
   const declarations = names.map(name => {
     const line = source.split("\n").find(line => line.trimStart().startsWith("let " + name + "="));
     assert.ok(line, "missing production state: " + name);

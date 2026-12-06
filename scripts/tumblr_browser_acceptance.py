@@ -162,6 +162,28 @@ def main():
                     page.locator("#admin-refresh").click()
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
                     print("CHROMIUM_UNIFIED_DASHBOARD_ENTRY_AND_CONTINUATION=PASS",flush=True)
+                    # Real authenticated upload and actual assistant proposal, not mocked HTTP.
+                    page.set_viewport_size({"width":390,"height":844})
+                    page.locator("#attach-open").scroll_into_view_if_needed()
+                    expect(page.locator("#attach-open")).to_be_visible()
+                    with page.expect_file_chooser() as chooser:
+                        page.locator("#attach-open").click()
+                    chooser.value.set_files({"name":"phone.png","mimeType":"image/png","buffer":pixel})
+                    expect(page.locator("#attachment-list")).to_contain_text("phone.png")
+                    expect(page.locator("#chat-media-post")).to_be_visible()
+                    page.locator("#instruction").fill("この画像を投稿して")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as reply:
+                        page.locator("#send").click()
+                    data=reply.value.json()
+                    assert data["state"]=="confirmation_required" and data["action"]=="tumblr_api.post_npf_create",data
+                    assert data["executed"] is False
+                    expect(page.locator("#messages")).to_contain_text("phone.png")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as aborted:
+                        page.locator("#abort").click()
+                    assert aborted.value.json()["state"]=="aborted"
+                    expect(page.locator("#send")).to_be_enabled()
+                    page.set_viewport_size({"width":1280,"height":900})
+                    print("CHROMIUM_MOBILE_ATTACHMENT_TO_POST_PROPOSAL=PASS",flush=True)
                     # An API acknowledgement does not establish its actual effect.
                     def acknowledge(route):
                         import json

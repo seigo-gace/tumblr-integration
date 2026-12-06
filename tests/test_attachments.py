@@ -123,3 +123,75 @@ class UploadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChatMediaPublishTests(unittest.TestCase):
+    def test_chat_upload_caption_and_confirm_reuses_real_npf_owner(self):
+        from tests.assistant_acceptance_support import app, request as turn
+        from tests.test_official_post_write import PostFixture
+        fixture=PostFixture()
+        adapter=fixture.adapter()
+        with app(adapters={"tumblr":adapter}) as (server,root,oauth):
+            adapter.publisher.attachments=server.httpd.attachment_store
+            adapter.publisher.media=None
+            files=[server.httpd.attachment_store.save("a.png",b"\x89PNG\r\n\x1a\nfixture"),
+                   server.httpd.attachment_store.save("b.mp4",b"\x00\x00\x00\x18ftypmp42fixture"),
+                   server.httpd.attachment_store.save("c.mp3",b"ID3\x04\x00\x00fixture")]
+            ids=[f["id"] for f in files]
+            proposal=turn(server,message="このメディアを投稿して",attachments=ids,
+                media_post={"caption":"本文そのまま","state":"draft","tags":"art,night"})
+            self.assertEqual(proposal["state"],"confirmation_required",proposal)
+            self.assertEqual(fixture.calls,[])
+            self.assertEqual(proposal["action"],"tumblr_api.post_npf_create")
+            done=turn(server,confirm=True,request_id=proposal["request_id"])
+            self.assertEqual(done["state"],"completed",done)
+            self.assertEqual([x[1] for x in fixture.uploads],["image/png","video/mp4","audio/mpeg"])
+            write=[x for x in fixture.calls if x[0]=="write"][0][3]
+            self.assertEqual(write["state"],"draft")
+            self.assertEqual(write["content"][0],{"type":"text","text":"本文そのまま"})
+            self.assertEqual(write["tags"],"art,night")
+            self.assertEqual(len([x for x in fixture.calls if x[0]=="write"]),1)
+
+    def test_natural_post_and_nonpost_attachment_do_not_confuse_intent(self):
+        from tumblrkit.chat_media_post import proposal
+        item={"id":"a"*32,"media_type":"image/png","name":"a.png"}
+        f=proposal([item],"この画像を投稿して\n本文: こんにちは\nタグ: art",None,False)
+        spec=json.loads(f["post_spec"])
+        self.assertEqual(spec["state"],"published")
+        self.assertEqual(spec["content"][0]["text"],"こんにちは")
+        self.assertEqual(spec["content"][1]["media"],[{"attachment_id":"a"*32}])
+        self.assertIsNone(proposal([item],"この画像を投稿しないで",None,False))
+        self.assertIsNone(proposal([item],"この画像を確認",None,False))
+        self.assertIsNone(proposal([item],"この画像を投稿する方法",None,False))
+        with self.assertRaises(ValueError):
+            proposal([{"id":"b"*32,"media_type":"text/plain"}],"投稿して",None,False)
+
+
+class LargeMediaUploadTests(unittest.TestCase):
+    def test_raw_media_larger_than_existing_json_limit_and_exact_bytes(self):
+        from tests.assistant_acceptance_support import app, request as turn
+        from tests.test_official_post_write import PostFixture
+        from tests.test_app_serve import TOKEN
+        fixture=PostFixture()
+        with app(adapters={"tumblr":fixture.adapter()}) as (server,root,oauth):
+            def upload(name,data,auth=True):
+                conn=http.client.HTTPConnection("127.0.0.1",server.port,timeout=10)
+                headers={"Content-Type":"application/octet-stream","Origin":"https://tumblr.hentaigay.org"}
+                if auth:headers["Authorization"]="Bearer "+TOKEN
+                conn.request("POST","/attachments/media?name="+name,body=data,headers=headers)
+                response=conn.getresponse();status=response.status;raw=response.read();conn.close()
+                return status,json.loads(raw) if status in (200,201,400) else None
+            media=b"\x00\x00\x00\x18ftypmp42"+b"a"*(MAX_ATTACHMENT_BYTES+1)
+            # Rejected clients can be disconnected before their body is sent.
+            self.assertEqual(upload("private.mp4",media[:32],False)[0],401)
+            self.assertEqual(upload("memo.txt",b"hello")[0],400)
+            status,record=upload("phone.mp4",media)
+            self.assertEqual(status,201)
+            self.assertEqual(record["size"],len(media))
+            self.assertEqual(server.httpd.attachment_store.describe([record["id"]]),[record])
+            first=turn(server,message="この動画を投稿して",attachments=[record["id"]])
+            self.assertEqual(first["state"],"confirmation_required",first)
+            self.assertFalse(fixture.calls)
+            done=turn(server,confirm=True,request_id=first["request_id"],timeout=15)
+            self.assertEqual(done["state"],"completed",done)
+            self.assertEqual(fixture.uploads[0][2],media)

@@ -32,7 +32,7 @@ from tumblrkit.plan_checkpoint import PlanCheckpoint, CheckpointError
 from tumblrkit.discovery_store import DiscoveryStore
 from tumblrkit.library import Library
 from tumblrkit.media_save import MediaSave, MediaError, Transcoder
-from tumblrkit.attachments import AttachmentStore, AttachmentError, MAX_ATTACHMENT_BYTES, IMAGE_TYPES
+from tumblrkit.attachments import AttachmentStore, AttachmentError, MAX_ATTACHMENT_BYTES, MAX_CHAT_MEDIA_BYTES, IMAGE_TYPES
 
 COMMIT_MARK = "__TUMBLR_COMMIT__"
 COMMIT_RE = re.compile(r"[0-9a-f]{7,40}\Z")
@@ -908,7 +908,7 @@ class _Handler(BaseHTTPRequestHandler):
         from tumblrkit.campaign_participant import handle_post
         if handle_post(self,parts,_same_origin):
             return
-        if parts.query:
+        if parts.query and parts.path!="/attachments/media":
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
         if parts.path == "/analytics/followers":
@@ -1359,7 +1359,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"authorize_url": url})
             return
-        if parts.path == "/attachments":
+        if parts.path in ("/attachments","/attachments/media"):
             if not _authorized(self):
                 self._unauthorized()
                 return
@@ -1368,16 +1368,25 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(403, "origin rejected\n", "text/plain; charset=utf-8")
                 return
             try:
-                if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
-                    raise AttachmentError("INVALID_CONTENT_TYPE")
-                payload = json.loads(self._read_body(11 * 1024 * 1024).decode("utf-8"))
-                if not isinstance(payload, dict) or set(payload) != {"name", "data"}:
-                    raise AttachmentError("INVALID_ATTACHMENT_PAYLOAD")
-                encoded = payload["data"]
-                if not isinstance(encoded, str) or len(encoded) > (MAX_ATTACHMENT_BYTES * 4 // 3) + 8:
-                    raise AttachmentError("INVALID_FILE_SIZE")
-                binary = base64.b64decode(encoded, validate=True)
-                record = self.server.attachment_store.save(payload["name"], binary)
+                kind=self.headers.get("Content-Type","").split(";",1)[0].strip().lower()
+                if parts.path=="/attachments/media":
+                    fields=parse_qs(parts.query,keep_blank_values=True)
+                    if kind!="application/octet-stream" or set(fields)!={"name"} or len(fields["name"])!=1:
+                        raise AttachmentError("INVALID_ATTACHMENT_PAYLOAD")
+                    binary=self._read_body(MAX_CHAT_MEDIA_BYTES)
+                    if len(binary)!=int(self.headers.get("Content-Length","0")):
+                        raise AttachmentError("INVALID_FILE_SIZE")
+                    record=self.server.attachment_store.save(fields["name"][0],binary,media_only=True)
+                else:
+                    if kind!="application/json":raise AttachmentError("INVALID_CONTENT_TYPE")
+                    payload = json.loads(self._read_body(11 * 1024 * 1024).decode("utf-8"))
+                    if not isinstance(payload, dict) or set(payload) != {"name", "data"}:
+                        raise AttachmentError("INVALID_ATTACHMENT_PAYLOAD")
+                    encoded = payload["data"]
+                    if not isinstance(encoded, str) or len(encoded) > (MAX_ATTACHMENT_BYTES * 4 // 3) + 8:
+                        raise AttachmentError("INVALID_FILE_SIZE")
+                    binary = base64.b64decode(encoded, validate=True)
+                    record = self.server.attachment_store.save(payload["name"], binary)
             except (AttachmentError, ValueError, UnicodeError, TypeError, binascii.Error, json.JSONDecodeError):
                 self._json(400, {"error": "invalid_attachment"})
                 return
@@ -1611,6 +1620,23 @@ class _Handler(BaseHTTPRequestHandler):
         except (AttachmentError, OSError, sqlite3.Error, TypeError):
             self._json(400, {"error": "invalid_attachment_reference"})
             return
+        if records or "media_post" in payload:
+            from tumblrkit.chat_media_post import proposal
+            try:
+                fields=proposal(records,message,payload.get("media_post"),"media_post" in payload)
+            except ValueError:
+                self._json(200,{**self.server.assistant._pack("attachments_received",
+                    "投稿指定を確認できません。添付は保存済みです。投稿本文・タグ・公開状態を指定してやり直してください。",False),"attachments":records})
+                return
+            if fields is not None:
+                if any(payload.get(k) for k in ("confirm","abort","draft","catalog_action","selected_action")):
+                    self._json(400,{"error":"media_post_conflicting_action"})
+                    return
+                result=self.server.assistant.turn(session_id=session_id,request_id=request_id,
+                    catalog_action="tumblr_api.post_npf_create",catalog_payload=fields)
+                result["attachments"]=records
+                self._json(200,result)
+                return
         # Owner-only CM commands reuse the existing private drafts SQLite.
         # Preview/management never sends a Telegram message.
         if message.strip().startswith(("CM一覧", "CMを追加", "このCMを停止",
@@ -1639,7 +1665,7 @@ class _Handler(BaseHTTPRequestHandler):
             result = self.server.assistant._pack(
                 "attachments_received",
                 str(len(records)) + "件の写真・ファイルを受け取りました。"
-                "現在はAIの画像・文書解析が未接続のため、内容を解析・公開していません。",
+                "投稿するには「この画像を投稿して」などの指示、または添付の投稿ボタンを使ってください。AIによる画像・文書解析は未接続です。公開はしていません。",
                 False,
             )
             result["attachments"] = records

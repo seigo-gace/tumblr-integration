@@ -29,7 +29,7 @@ def has_uploads(body):
     return False
 
 def read_ref(publisher,ref):
-    from tumblrkit.attachments import MAX_ATTACHMENT_BYTES,sniff_type
+    from tumblrkit.attachments import MAX_CHAT_MEDIA_BYTES,MAX_CHAT_IMAGE_BYTES,sniff_type
     from tumblrkit.media_save import MAX_OUTPUT_BYTES,MAX_IMAGE_BYTES
     from tumblrkit.publisher_runtime import MIME_EXT
     key,ident=ref
@@ -38,7 +38,8 @@ def read_ref(publisher,ref):
         item=publisher.attachments.get(ident)
         if not item:raise ValueError("tumblr_publish_media_missing")
         mime,data=item["media_type"],item["data"]
-        if not isinstance(data,bytes) or not 0<len(data)<=MAX_ATTACHMENT_BYTES or sniff_type(data,item["name"])!=mime:
+        limit=MAX_CHAT_IMAGE_BYTES if mime.startswith("image/") else MAX_CHAT_MEDIA_BYTES
+        if not isinstance(data,bytes) or not 0<len(data)<=limit or sniff_type(data,item["name"])!=mime:
             raise ValueError("tumblr_publish_media_invalid")
     else:
         if publisher.media is None:raise ValueError("tumblr_publish_media_not_connected")

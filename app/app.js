@@ -833,6 +833,17 @@
   const attachmentList=document.getElementById("attachment-list");
   const sendButton=document.getElementById("send");
   const pendingFiles=[];
+  let recentChatMedia=[];
+  let explicitMediaPost=false;
+  const mediaTools=document.getElementById("chat-media-tools");
+  const mediaPostButton=document.getElementById("chat-media-post");
+  const isPostMedia=record=>/^(image\/|audio\/|video\/)/.test(record.media_type||record.type||"")||(!record.media_type&&!record.type&&/\.(png|jpe?g|gif|webp|mp4|mp3)$/i.test(record.name||""));
+  document.getElementById("attach-open").addEventListener("click",()=>attachmentPicker.click());
+  mediaPostButton.addEventListener("click",()=>{
+    if(sending||assistantBusy||pending){display("現在の操作を終了してから投稿してください。添付は保持しています。","system");return;}
+    explicitMediaPost=true;
+    form.requestSubmit();
+  });
   const pendingRevisionJobs=[];
   const revisionUploads=new Map();
   let revisionStage=null;
@@ -873,15 +884,25 @@
       remove.addEventListener("click",function(){if(sending||assistantBusy){display("先の操作を処理中です。今回の変更は行っていません。","system");return;}pendingRevisionJobs.splice(index,1);refreshAttachmentList();});
       chip.append(title,remove);attachmentList.appendChild(chip);
     });
-    instruction.required=pendingFiles.length===0;
+    if(!pendingFiles.length)recentChatMedia.forEach((record,index)=>{
+      const chip=document.createElement("div");chip.className="attachment-chip";
+      const name=document.createElement("span");name.textContent="投稿用: "+record.name;
+      const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label",record.name+"を投稿対象から外す");
+      remove.addEventListener("click",()=>{if(sending||assistantBusy)return;recentChatMedia.splice(index,1);refreshAttachmentList();});
+      chip.append(name,remove);attachmentList.appendChild(chip);
+    });
+    mediaTools.hidden=!(pendingFiles.some(isPostMedia)||recentChatMedia.length);
+    mediaPostButton.disabled=!pendingFiles.length&&!recentChatMedia.length;
+    instruction.required=pendingFiles.length===0&&recentChatMedia.length===0;
   }
   attachmentPicker.addEventListener("change",function(){
     if(sending||assistantBusy){attachmentPicker.value="";display("処理中のため追加添付は受け付けていません。処理後に選択してください。","system");return;}
     const chosen=Array.from(attachmentPicker.files||[]);
     for(const file of chosen){
       if(pendingFiles.length+pendingRevisionJobs.length>=5){display("添付は一度に5件までです。","system");break;}
-      if(file.size===0||file.size>8*1024*1024){
-        display(file.name+"：添付できるサイズは1件8MBまでです。","system");
+      const limit=isPostMedia(file)?(/^image\//.test(file.type)||/\.(png|jpe?g|gif|webp)$/i.test(file.name)?32:64):8;
+      if(file.size===0||file.size>limit*1024*1024){
+        display(file.name+"：添付できるサイズは1件"+limit+"MBまでです。","system");
         continue;
       }
       if(file.name.length>120){
@@ -906,6 +927,12 @@
     });
   }
   async function uploadAttachment(file){
+    if(isPostMedia(file)&&file.size>8*1024*1024){
+      const response=await fetch("/attachments/media?"+new URLSearchParams({name:file.name}),{
+        method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/octet-stream"},body:file});
+      if(!response.ok)throw new Error("upload_failed");
+      return response.json();
+    }
     const encoded=await fileBase64(file);
     const response=await fetch("/attachments",{
       method:"POST",
@@ -934,8 +961,8 @@
       row.appendChild(text);
       if(/^(image\/|audio\/|video\/)/.test(record.media_type)&&/^[0-9a-f]{32}$/.test(record.id)){
         const ref=document.createElement("button");
-        ref.type="button";ref.textContent="投稿用添付ID";
-        ref.addEventListener("click",()=>{const input=document.getElementById("instruction");input.value+=(input.value?"\n":"")+"添付ID: "+record.id;input.focus();});
+        ref.type="button";ref.textContent="このメディアを投稿に使う";
+        ref.addEventListener("click",()=>{recentChatMedia=[record];refreshAttachmentList();instruction.focus();});
         row.appendChild(ref);
       }
       bubble.appendChild(row);
@@ -1875,7 +1902,7 @@
     sendButton.disabled=true;
     const previousStatus=document.getElementById("operation-status").textContent;
     document.getElementById("operation-status").textContent="AI応答を処理中";
-    let sent=JSON.parse(JSON.stringify(payload));
+    let sent=JSON.parse(JSON.stringify(payload)),lastTurn=null;
     const continued=new Set();
     try{
       while(true){
@@ -1890,6 +1917,7 @@
     });
     if(!response.ok) throw new Error("http");
     const turn=await response.json();
+      lastTurn=turn;
       // A completed HTTP response supersedes the previous request. Never
       // replay an answered input as the next question's answer.
       lastRequest=null;
@@ -1926,25 +1954,39 @@
       continued.add(turn.request_id);
       sent={message:"続ける",request_id:turn.request_id};
       }
-    }catch(error){fail();}
+    return lastTurn;
+    }catch(error){fail();return null;}
     finally{assistantBusy=false;if(!sending)sendButton.disabled=false;}
   }
   form.addEventListener("submit",async function(event){
     event.preventDefault();
     if(sending||assistantBusy){display("先の操作を処理中です。入力は保持しています。","system");return;}
+    const mediaButton=explicitMediaPost;
+    explicitMediaPost=false;
     const text=instruction.value.trim();
+    const reuseMedia=!pendingFiles.length&&recentChatMedia.length&&(mediaButton||/^(?:この|その|添付した|添付の|さっきの)(?:画像|写真|動画|音声|メディア|ファイル)(?:を|で)/.test(text));
+    if((mediaButton||pendingFiles.length||reuseMedia)&&pending){display("進行中の操作を終了してから添付を送信してください。入力と添付は保持しています。","system");return;}
     const longTagInput=tagImportPending||/^(?:登録タグ|タグ|Tumblrのフォロー中タグ|下記|以下|次の|これらの)/.test(text)||/^#[^\n]+を登録/.test(text);
     const maxLength=longTagInput?16064:2000;
     if(Array.from(text).length>maxLength){display("入力が長すぎます。切り捨てず、入力欄に保持しました。"+(longTagInput?"タグ一覧を分けて送信してください。":"タグ一覧の場合は「登録タグを追加」と送信してから入力してください。"),"system");return;}
     const goals=[];
     const files=pendingFiles.slice();
-    if(!text&&!goals.length&&!files.length)return;
+    if(!text&&!goals.length&&!files.length&&!mediaButton)return;
     const message=text;
     sending=true;
     sendButton.disabled=true;
     try{
       const uploaded=[];
-      for(const file of files)uploaded.push(await uploadAttachment(file));
+      for(const file of files){
+        let record=revisionUploads.get(file);
+        if(!record){record=await uploadAttachment(file);revisionUploads.set(file,record);}
+        uploaded.push(record);
+      }
+      if(uploaded.length)recentChatMedia=uploaded.filter(isPostMedia);
+      const selectedMedia=reuseMedia?recentChatMedia:uploaded;
+      if(mediaButton&&(!selectedMedia.length||selectedMedia.some(record=>!isPostMedia(record)))){
+        display("投稿できる画像・動画・音声だけを選択してください。入力と添付は保持しています。","system");return;
+      }
       if(message){
         const visible=message.replace(/(https?:\/\/(?:www\.)?tumblr\.com\/join\/)[^/?#\s<>]+/gi,"$1[非表示]")
           .replace(/([?&]invite_hash=)[^&#\s<>]+/gi,"$1[非表示]")
@@ -1961,11 +2003,20 @@
       const selectedFollow=/^(?:(?:選択(?:済み|中|した)|選んだ)(?:の)?(?:ブログ|候補|投稿|もの|対象)?(?:を|は)\s*(?:一括(?:で)?|まとめて)?|一括(?:で)?|まとめて)フォロ(?:ー)?(?:して(?:ください|くれ|ほしい)?|しろ|お願い(?:します)?|する)?[。！!]*$/u;
       const selectedMessage=selectedFollow.test(message)&&activeFollowSelection.size&&!uploaded.length
         ? "一括フォロー\n"+[...activeFollowSelection].join("\n") : message;
-      const payload={message:selectedMessage,goals:goals,attachments:uploaded.map(function(item){return item.id;})};
+      const payload={message:selectedMessage,goals:goals,attachments:selectedMedia.map(function(item){return item.id;})};
+      if(mediaButton)payload.media_post={caption:message,state:document.getElementById("chat-media-state").value,tags:document.getElementById("chat-media-tags").value};
       if(pendingState==="input_required"&&pending)payload.request_id=pending;
       else if(pendingState==="confirmation_required"&&pending)payload.request_id=pending;
       else if(conversationContext)payload.request_id=conversationContext;
-      await post(payload,true);
+      const answer=await post(payload,true);
+      if(answer&&answer.state==="confirmation_required"&&answer.action==="tumblr_api.post_npf_create"){
+        recentChatMedia=[];refreshAttachmentList();
+      }else if(!answer&&(files.length||reuseMedia||mediaButton)){
+        instruction.value=message;
+        // The uploaded references are retained, but do not automatically replay an uncertain request.
+        refreshAttachmentList();
+      }
+      for(const file of files)revisionUploads.delete(file);
     }catch(error){
       display("添付の送信に失敗しました。選択したファイルと入力文は残しています。","system");
     }finally{
