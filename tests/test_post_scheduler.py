@@ -109,6 +109,23 @@ class ScheduledPublisherTests(unittest.TestCase):
         self.assertEqual(self.drafts.update(
             self.draft["id"],"編集後",self.draft["text"])["text"],"編集後")
 
+    def test_delete_cancelled_draft_preserves_schedule_foreign_keys(self):
+        import sqlite3
+        item=self.owner.queue(self.draft["id"],1200,self.digest)
+        other=self.drafts.save("別の予約")
+        other_digest=hashlib.sha256(other["text"].encode("utf-8")).hexdigest()
+        other_item=self.owner.queue(other["id"],1300,other_digest)
+        self.assertTrue(self.owner.cancel(item["schedule_id"]))
+        self.assertTrue(self.drafts.delete(self.draft["id"]))
+        self.assertEqual([x["schedule_id"] for x in self.owner.list()],[other_item["schedule_id"]])
+        with sqlite3.connect(str(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(),[])
+        self.now=1301
+        self.assertEqual(self.owner.dispatch_due()["state"],"verified")
+        self.assertEqual(len(self.remote.calls),1)
+        with self.assertRaisesRegex(ValueError,"DRAFT_PUBLISH_LOCKED"):
+            self.drafts.delete(other["id"])
+
     def test_unexpected_draft_change_at_due_time_cancels_without_posting(self):
         import sqlite3
         item=self.owner.queue(self.draft["id"],1200,self.digest)
