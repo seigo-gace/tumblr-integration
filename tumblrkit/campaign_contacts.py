@@ -434,7 +434,7 @@ def neutral_message(db,campaign):
     from tumblrkit.campaign_participant import ORIGIN,_public_link
     from urllib.parse import urlencode
     title=db.execute("SELECT name FROM campaigns WHERE id=?",(campaign,)).fetchone()[0]
-    return "企画「"+title+"」の抽選結果を確認できます。\nTumblrで本人認証して結果をご確認ください。\n"+ORIGIN+"/participate?"+urlencode({"link":_public_link(db,campaign)})
+    return "企画「"+title+"」の抽選結果を確認できます。\nTumblrにログインして、抽選結果をご確認ください。\n"+ORIGIN+"/participate?"+urlencode({"link":_public_link(db,campaign)})
 
 class EmailResultNotice:
     def __init__(self,db,mail,address):
