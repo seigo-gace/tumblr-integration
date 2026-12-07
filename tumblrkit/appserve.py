@@ -1098,6 +1098,12 @@ class _Handler(BaseHTTPRequestHandler):
                         from tumblrkit.campaign_retention import delete_shipping
                         owner._ident(data["campaign_id"]);owner._ident(data["applicant_id"])
                         response=delete_shipping(db,data["campaign_id"],data["applicant_id"],data["submitted_at"])
+                    elif action=="result_announcement_preview" and set(data)=={"action","campaign_id"}:
+                        from tumblrkit.campaign_publication import result_announcement_preview
+                        response={"announcement":result_announcement_preview(db,data["campaign_id"])}
+                    elif action=="publish_result_announcement" and set(data)=={"action","campaign_id","expected_digest"}:
+                        from tumblrkit.campaign_publication import publish_result_announcement
+                        response=publish_result_announcement(db,self.server.draft_store,self.server.assistant.bridge.adapters.get("tumblr"),data["campaign_id"],data["expected_digest"])
                     elif action=="notification_complete" and set(data)=={"action","campaign_id"}:
                         from tumblrkit.campaign_retention import complete_manually
                         owner._ident(data["campaign_id"])

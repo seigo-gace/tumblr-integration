@@ -814,18 +814,18 @@ class CampaignContest:
             (campaign_id,"result" if result_mode(self.db,campaign_id)=="self_check" else "winner")).fetchall()
         selectable=[]
         progress=[]
-        from tumblrkit.campaign_contacts import for_applicant,SMTPMail,quota_available_at
+        from tumblrkit.campaign_contacts import for_applicant,SMTPMail,quota_available_at,uses_contact_choice
         mail=mail if mail is not None else SMTPMail()
         mail_ready=None
         mail_retry_at=quota_available_at(self.db,now)
         for event,user,state,approved,checked,status,deadline,contest_state in rows:
             contact=None
-            if channels.terms(self.db,campaign_id) and user.startswith("tumblr:"):
+            if channels.terms(self.db,campaign_id) and uses_contact_choice(self.db,campaign_id,user):
                 contact=for_applicant(self.db,campaign_id,user)
                 if state!="verified" and contact and contact["method"]=="email" and mail_ready is None:
                     mail_ready=mail.ready()
                 if state!="verified" and (not contact or contact["verified_at"] is None or (contact["method"]=="email" and not mail_ready) or result_mode(self.db,campaign_id)!="self_check"):
-                    label=("メール送信基盤未接続" if contact and contact["method"]=="email" and not mail_ready else "通知先未登録・未確認")
+                    label=("メール送信基盤未接続" if contact and contact["method"]=="email" and not mail_ready else "通知先未登録・未確認（Tumblrから結果確認可能）")
                     progress.append({"event_id":event,"applicant_id":user,"state":state,"label":label,"selectable":False})
                     continue
             active=(contest_state=="drawn" if result_mode(self.db,campaign_id)=="self_check" else
@@ -885,7 +885,7 @@ class CampaignContest:
                 "WHERE c.state='drawn' AND (o.state='result' OR (o.state='winner' AND e.status='winner' AND e.claim_deadline>?)) "
                 "AND (a.checked_at=0 OR a.checked_at<=?) "
                 "AND (n.state IN ('pending','sending') OR (n.state='needs_reconcile' AND a.checked_at=0)) "
-                "AND (? OR n.state!='pending' OR o.applicant_id NOT LIKE 'tumblr:%' OR NOT EXISTS (SELECT 1 FROM campaign_channel_evidence v "
+                "AND (? OR n.state!='pending' OR (o.applicant_id NOT LIKE 'tumblr:%' AND NOT EXISTS(SELECT 1 FROM campaign_channel_draw_modes m JOIN campaign_result_modes rm ON rm.campaign_id=m.campaign_id WHERE m.campaign_id=o.campaign_id AND m.mode='channel_bonus' AND rm.mode='self_check')) OR NOT EXISTS (SELECT 1 FROM campaign_channel_evidence v "
                 "JOIN campaign_notice_contacts k ON k.campaign_id=v.campaign_id AND k.subject=v.subject "
                 "WHERE v.campaign_id=o.campaign_id AND v.applicant_id=o.applicant_id AND v.channel='tumblr' AND k.method='email')) "
                 "ORDER BY a.checked_at,a.authorized_at,n.event_id LIMIT 1",(now,now-60,mail_available)).fetchone()

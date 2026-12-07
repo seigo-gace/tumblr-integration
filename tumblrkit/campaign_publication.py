@@ -243,3 +243,89 @@ def bind_original_post(db,draft_id,post_id,owner_blog):
     changed=db.execute("UPDATE campaign_reblog_terms SET target_post_id=? WHERE campaign_id=? AND target_post_id='pending'",(post_id,campaign)).rowcount
     if changed!=1:
         raise ValueError("campaign_original_post_conflict")
+
+
+RESULT_LINK_LABEL="🎁 抽選結果を確認する"
+
+
+def result_announcement_meta(campaign,url):
+    return json.dumps({"campaign_result_announcement":{"campaign_id":campaign,"url":url}},ensure_ascii=False,sort_keys=True,separators=(",",":"))
+
+
+def result_announcement_formatting(text,meta):
+    """Only the fixed public result draft gains a native NPF hyperlink."""
+    data=meta.get("campaign_result_announcement")
+    if data is None:return []
+    from tumblrkit.campaign_participant import ORIGIN
+    import re
+    url=data.get("url") if isinstance(data,dict) else None
+    if not isinstance(url,str) or not re.fullmatch(re.escape(ORIGIN)+r"/participate\?link=[A-Za-z0-9_-]{24}",url) or text.count(RESULT_LINK_LABEL)!=1 or ("\n"+RESULT_LINK_LABEL+"\n"+url+"\n") not in text:
+        raise ValueError("campaign_result_announcement_invalid")
+    start=text.index(RESULT_LINK_LABEL)
+    return [{"type":"link","start":start,"end":start+len(RESULT_LINK_LABEL),"url":url}]
+
+
+def validate_result_publication(db,draft_id,text,raw_meta,owner_blog):
+    meta=json.loads(raw_meta or "{}")
+    if not isinstance(meta,dict) or "campaign_result_announcement" not in meta:return
+    data=meta["campaign_result_announcement"]
+    campaign=data.get("campaign_id") if isinstance(data,dict) else None
+    from tumblrkit.campaign_channels import terms
+    allocation=terms(db,campaign)
+    preview=result_announcement_preview(db,campaign)
+    if not allocation or allocation["owner_blog"]!=owner_blog or not preview or preview["text"]!=text or preview["meta"]!=raw_meta or draft_id!=hashlib.sha256(("campaign-result-announcement-v1:"+campaign).encode()).hexdigest()[:32]:
+        raise ValueError("campaign_result_announcement_changed")
+    result_announcement_formatting(text,meta)
+
+
+def result_announcement_preview(db,campaign):
+    """Public notice is a fixed drawn-campaign link, never individual outcomes."""
+    from tumblrkit.campaign_channels import confirmed_flow
+    from tumblrkit.campaign_participant import ORIGIN,_public_link
+    from urllib.parse import urlencode
+    if not confirmed_flow(db,campaign):return None
+    row=db.execute("SELECT a.name,c.state FROM campaigns a JOIN campaign_contests c ON c.campaign_id=a.id WHERE a.id=?",(campaign,)).fetchone()
+    if not row or row[1]!="drawn":return None
+    receipt=db.execute("SELECT post_id FROM campaign_result_announcements WHERE campaign_id=?",(campaign,)).fetchone()
+    if receipt:return None
+    url=ORIGIN+"/participate?"+urlencode({"link":_public_link(db,campaign)})
+    text=("🎁 "+row[0]+"｜抽選結果発表！\n\nたくさんのご応募ありがとうございました！\n抽選結果が確定しました。\n\n下のリンクから、ご自身の抽選結果をご確認ください。\n"+RESULT_LINK_LABEL+"\n"+url+"\n\n応募したTumblrアカウントで確認できます。\n運営")
+    if len(text)>2000 or redact(text)!=text:raise ValueError("campaign_result_announcement_invalid")
+    from tumblrkit.drafts import DraftStore
+    meta=result_announcement_meta(campaign,url)
+    return {"text":text,"digest":DraftStore.publication_digest(text,meta),"meta":meta}
+
+
+def publish_result_announcement(db,drafts,adapter,campaign,expected_digest):
+    """Explicit owner authorization, same draft receipt on every retry.
+    No new announcement if already verified; an uncertain POST is not resent.
+    """
+    from tumblrkit.campaign_channels import terms,confirmed_flow
+    prior=db.execute("SELECT post_id FROM campaign_result_announcements WHERE campaign_id=?",(campaign,)).fetchone()
+    if prior:return {"verified":True,"post_id":prior[0],"already_published":True}
+    preview=result_announcement_preview(db,campaign)
+    if not preview or preview["digest"]!=expected_digest:
+        raise ValueError("campaign_result_announcement_changed")
+    allocation=terms(db,campaign)
+    publisher=getattr(adapter,"publisher",None)
+    if not publisher or getattr(adapter,"blog",None)!=allocation["owner_blog"] or drafts is None:
+        raise ValueError("campaign_result_announcement_not_connected")
+    ident=hashlib.sha256(("campaign-result-announcement-v1:"+campaign).encode()).hexdigest()[:32]
+    with closing(drafts._connect()) as store:
+        with store:
+            store.execute("BEGIN IMMEDIATE")
+            store.execute("INSERT OR IGNORE INTO operation_drafts(id,text,updated,meta) VALUES(?,?,?,?)",(ident,preview["text"],int(time.time()),preview["meta"]))
+            if store.execute("SELECT text,meta FROM operation_drafts WHERE id=?",(ident,)).fetchone()!=(preview["text"],preview["meta"]):
+                raise ValueError("campaign_result_announcement_changed")
+    outcome=publisher.perform("tumblr.publish_draft",ident,{"expected_digest":expected_digest})
+    post=outcome.get("provider_post_id")
+    from tumblrkit.campaign_channels import reblog_target
+    if outcome.get("verified") is not True or not isinstance(post,str) or reblog_target(post)!=post or post==allocation.get("reblog_post_id"):
+        raise ValueError("campaign_result_announcement_unverified")
+    with db:
+        if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+        # Persist only a successful provider readback, not a draft or queue.
+        db.execute("INSERT OR IGNORE INTO campaign_result_announcements VALUES(?,?,?,?)",(campaign,ident,post,int(time.time())))
+        if db.execute("SELECT draft_id,post_id FROM campaign_result_announcements WHERE campaign_id=?",(campaign,)).fetchone()!=(ident,post):
+            raise ValueError("campaign_result_announcement_conflict")
+    return {"verified":True,"post_id":post,"already_published":False}

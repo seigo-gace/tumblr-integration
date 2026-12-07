@@ -1699,7 +1699,10 @@ class Assistant:
                                           for x in ids) or len(set(ids))!=len(ids)):
             return self._pack("failed","結果案内の対象を確認できません。送信していません。",
                               False,recovery=True,action="campaign.08",provider=provider)
-        if not ids:
+        announcement=result.get("result_announcement")
+        if announcement is not None and (not isinstance(announcement,dict) or not isinstance(announcement.get("text"),str) or not re.fullmatch(r"[0-9a-f]{64}",str(announcement.get("digest","")))):
+            return self._pack("failed","公開告知の内容を確認できません。送信していません。",False,recovery=True,action="campaign.08",provider=provider)
+        if not ids and not announcement:
             self.dialog["current"]=None
             self.dialog["fields"]={}
             response=self._pack("completed","新たに送信または照合する結果案内はありません。送信待ち: "+
@@ -1711,11 +1714,13 @@ class Assistant:
                 response["next_context"]={"campaign_id":campaign_id}
         else:
             request_id=uuid.uuid4().hex
-            self.pending[request_id]={"kind":"catalog","action":"campaign.08",
-                                      "payload":{"campaign_id":fields["campaign_id"],"notice_ids":list(ids)}}
+            payload={"campaign_id":fields["campaign_id"],"notice_ids":list(ids)}
+            if announcement:payload["announcement_digest"]=announcement["digest"]
+            self.pending[request_id]={"kind":"catalog","action":"campaign.08","payload":payload}
             self.dialog["paused"]=True
-            response=self._pack("confirmation_required","企画 "+fields["campaign_id"]+" の結果案内 "+
-                                str(len(ids))+"件を送信・照合します。確認を押すまで送信しません。",
+            message="企画 "+fields["campaign_id"]+" の結果案内 "+str(len(ids))+"件を送信・照合します。"
+            if announcement:message+="\nTumblr公開告知：\n"+announcement["text"]
+            response=self._pack("confirmation_required",message+"\n確認を押すまで送信しません。",
                                 False,request_id=request_id,action="campaign.08",provider=provider)
         if isinstance(result.get("view"),dict):
             response["view"]=result["view"]

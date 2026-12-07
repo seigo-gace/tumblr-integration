@@ -898,17 +898,29 @@ def perform(action, payload, services):
     if action == "campaign.winner_notice_preview":
         if not isinstance(payload,dict) or set(payload)!={"campaign_id"}:
             raise ValueError("campaign_notice_selection_invalid")
-        preview=_contest(services).winner_notice_preview(payload["campaign_id"])
-        return _done("現在の結果案内を確認しました。", notice_ids=preview["notice_ids"],
+        contest=_contest(services)
+        preview=contest.winner_notice_preview(payload["campaign_id"])
+        from tumblrkit.campaign_publication import result_announcement_preview
+        announcement=result_announcement_preview(contest.db,payload["campaign_id"])
+        return _done("現在の結果案内を確認しました。", notice_ids=preview["notice_ids"],result_announcement=announcement,
                      queued_count=preview["queued"], verified_count=preview["verified"],
                      view=_records_view("結果案内",["name","status"],[
                          {"name":x["applicant_id"],"status":x["label"]} for x in preview["items"]]))
     if action == "campaign.08" and isinstance(payload,dict) and "notice_ids" in payload:
-        if set(payload)!={"campaign_id","notice_ids"}:
+        if set(payload) not in ({"campaign_id","notice_ids"},{"campaign_id","notice_ids","announcement_digest"}):
             raise ValueError("campaign_notice_selection_invalid")
-        count=_contest(services).authorize_winner_notices(payload["campaign_id"],payload["notice_ids"])
-        return _done(str(count)+"件の結果確認案内を送信待ちに登録しました。メール受付・Telegram送信状況は企画結果で確認できます。まだ送信完了ではありません。",
-                     queued=True,queued_count=count)
+        contest=_contest(services)
+        campaign=payload["campaign_id"]
+        if contest.winner_notice_preview(campaign)["notice_ids"]!=payload["notice_ids"]:
+            raise ValueError("campaign_notice_selection_changed")
+        announcement=None
+        if "announcement_digest" in payload:
+            from tumblrkit.campaign_publication import publish_result_announcement
+            announcement=publish_result_announcement(contest.db,services.get("drafts"),services.get("tumblr"),campaign,payload["announcement_digest"])
+        if not payload["notice_ids"] and announcement is None:raise ValueError("campaign_notice_selection_invalid")
+        count=contest.authorize_winner_notices(campaign,payload["notice_ids"]) if payload["notice_ids"] else 0
+        text=("Tumblrの抽選結果発表を公開・読み戻し確認しました。\n" if announcement else "")+str(count)+"件の結果確認案内を送信待ちに登録しました。個別通知はまだ送信完了ではありません。"
+        return _done(text,queued=bool(count),queued_count=count,public_result=announcement,external=bool(announcement))
     if action == "discovery.registered_tags":
         return _registered_tags(services, payload if isinstance(payload, dict) else {})
     handler = HANDLERS.get(action)

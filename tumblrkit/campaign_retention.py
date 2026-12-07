@@ -11,6 +11,12 @@ CREATE TABLE IF NOT EXISTS campaign_retention(
  shipped_count INTEGER NOT NULL DEFAULT 0,
  entrants_count INTEGER, winners_count INTEGER, claims_count INTEGER
 );
+CREATE TABLE IF NOT EXISTS campaign_result_announcements(
+ campaign_id TEXT PRIMARY KEY REFERENCES campaign_contests(campaign_id),
+ draft_id TEXT NOT NULL,
+ post_id TEXT NOT NULL,
+ verified_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS campaign_bridge_retirements(
  campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
  topic_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('link','operation')),
@@ -46,9 +52,19 @@ def _completion(db,campaign,now,manual=False):
     if row is None or row[0] is not None:return False
     state=db.execute("SELECT c.state FROM campaign_contests c JOIN campaign_result_modes m ON m.campaign_id=c.campaign_id JOIN campaign_channel_terms t ON t.campaign_id=c.campaign_id WHERE c.campaign_id=? AND m.mode='self_check'",(campaign,)).fetchone()
     if not state or state[0]!="drawn":return False
-    if db.execute("SELECT 1 FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id LEFT JOIN campaign_notification_authorizations a ON a.event_id=n.event_id WHERE o.campaign_id=? AND o.state='result' AND n.state!='verified' AND (a.event_id IS NOT NULL OR o.applicant_id NOT LIKE 'tumblr:%' OR EXISTS(SELECT 1 FROM campaign_channel_evidence v JOIN campaign_notice_contacts k ON k.campaign_id=v.campaign_id AND k.subject=v.subject WHERE v.campaign_id=o.campaign_id AND v.applicant_id=o.applicant_id AND v.channel='tumblr' AND k.verified_at IS NOT NULL)) LIMIT 1",(campaign,)).fetchone():return False
-    if db.execute("SELECT 1 FROM campaign_notice_contacts k LEFT JOIN campaign_email_wait w ON w.campaign_id=k.campaign_id AND w.subject=k.subject WHERE k.campaign_id=? AND k.verified_at IS NULL AND (w.subject IS NOT NULL OR k.expires_at>?) AND EXISTS(SELECT 1 FROM campaign_channel_evidence v WHERE v.campaign_id=k.campaign_id AND v.subject=k.subject AND v.channel='tumblr' AND v.applicant_id LIKE 'tumblr:%') LIMIT 1",(campaign,now)).fetchone():return False
+    from tumblrkit.campaign_contacts import uses_contact_choice,for_applicant
+    pending=db.execute("SELECT o.applicant_id,a.event_id FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id LEFT JOIN campaign_notification_authorizations a ON a.event_id=n.event_id WHERE o.campaign_id=? AND o.state='result' AND n.state!='verified'",(campaign,)).fetchall()
+    for applicant,authorized in pending:
+        if authorized is not None or not uses_contact_choice(db,campaign,applicant):return False
+        contact=for_applicant(db,campaign,applicant)
+        if contact and contact["verified_at"] is not None:return False
+        if contact and (contact["expires_at"] is not None and contact["expires_at"]>now or db.execute("SELECT 1 FROM campaign_email_wait w JOIN campaign_channel_evidence v ON v.campaign_id=w.campaign_id AND v.subject=w.subject WHERE w.campaign_id=? AND v.applicant_id=? AND v.channel='tumblr'",(campaign,applicant)).fetchone()):return False
     last=db.execute("SELECT MAX(n.updated_at) FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id WHERE o.campaign_id=? AND o.state='result' AND n.state='verified'",(campaign,)).fetchone()[0]
+    from tumblrkit.campaign_channels import confirmed_flow
+    if confirmed_flow(db,campaign):
+        public=db.execute("SELECT verified_at FROM campaign_result_announcements WHERE campaign_id=?",(campaign,)).fetchone()
+        if not public:return False
+        last=max(last or 0,public[0])
     if last is None and not manual:return False
     # A late timer/restart cannot extend retention beyond the final actual
     # recorded submission. For a no-recipient contest use the owner action.
@@ -73,6 +89,11 @@ def status(db,campaign):
     result["supported"]=bool(db.execute("SELECT 1 FROM campaign_contests c JOIN campaign_result_modes m ON m.campaign_id=c.campaign_id JOIN campaign_channel_terms t ON t.campaign_id=c.campaign_id WHERE c.campaign_id=? AND m.mode='self_check'",(campaign,)).fetchone())
     result["claims"]=[{"applicant_id":r[0],"submitted_at":r[1],"quantity":r[2]} for r in db.execute("SELECT s.applicant_id,s.submitted_at,COALESCE(a.quantity,1) FROM campaign_shipping_claims s LEFT JOIN campaign_channel_awards a ON a.campaign_id=s.campaign_id AND a.applicant_id=s.applicant_id WHERE s.campaign_id=? ORDER BY s.submitted_at,s.applicant_id",(campaign,))]
     result["pending_units"]=sum(r["quantity"] for r in result["claims"])
+    from tumblrkit.campaign_channels import confirmed_flow
+    result["public_result_required"]=confirmed_flow(db,campaign)
+    public=db.execute("SELECT post_id,verified_at FROM campaign_result_announcements WHERE campaign_id=?",(campaign,)).fetchone()
+    result["public_result_post_id"]=public[0] if public else None
+    result["public_result_verified_at"]=public[1] if public else None
     result["bridge_cleanup_pending"]=db.execute("SELECT COUNT(*) FROM campaign_bridge_retirements WHERE campaign_id=? AND ready=1",(campaign,)).fetchone()[0]
     if result.get("purged_at") is not None:
         result["unshipped_count_at_purge"]=max(0,(result["claims_count"] or 0)-result["shipped_count"])
@@ -137,8 +158,8 @@ def _purge(db,campaign,now):
     addresses={hashlib.sha256(r[0].casefold().encode()).hexdigest() for r in db.execute("SELECT email FROM campaign_notice_contacts WHERE campaign_id=? AND email IS NOT NULL",(campaign,))}
     db.execute("UPDATE campaign_contests SET state='closed' WHERE campaign_id=?",(campaign,))
     db.execute("UPDATE campaigns SET active=0 WHERE id=?",(campaign,))
-    for table in ("campaign_email_wait","campaign_notice_contacts","campaign_shipping_claims","campaign_claim_tickets","campaign_result_access","campaign_draw_slots","campaign_channel_awards","campaign_reblog_evidence","campaign_channel_evidence","campaign_reverse_sessions","campaign_participant_oauth","campaign_session_reblog","campaign_participant_status","campaign_participant_sessions","campaign_reverse_links","campaign_channel_links"):
-        if table in ("campaign_reverse_sessions","campaign_participant_oauth","campaign_session_reblog","campaign_participant_status"):
+    for table in ("campaign_email_wait","campaign_notice_contacts","campaign_shipping_claims","campaign_claim_tickets","campaign_result_access","campaign_draw_slots","campaign_channel_awards","campaign_reblog_evidence","campaign_channel_evidence","campaign_reverse_sessions","campaign_participant_oauth","campaign_session_reblog","campaign_pending_tumblr","campaign_participant_status","campaign_participant_sessions","campaign_reverse_links","campaign_channel_links"):
+        if table in ("campaign_reverse_sessions","campaign_participant_oauth","campaign_session_reblog","campaign_pending_tumblr","campaign_participant_status"):
             db.execute("DELETE FROM "+table+" WHERE session_digest IN (SELECT session_digest FROM campaign_participant_sessions WHERE campaign_id=?)",(campaign,))
         else:db.execute("DELETE FROM "+table+" WHERE campaign_id=?",(campaign,))
     for table in ("campaign_mail_receipts","campaign_notification_authorizations","campaign_notifications"):
