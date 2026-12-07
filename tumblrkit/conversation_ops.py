@@ -920,7 +920,7 @@ def perform(action, payload, services):
         if not payload["notice_ids"] and announcement is None:raise ValueError("campaign_notice_selection_invalid")
         count=contest.authorize_winner_notices(campaign,payload["notice_ids"]) if payload["notice_ids"] else 0
         text=("Tumblrの抽選結果発表を公開・読み戻し確認しました。\n" if announcement else "")+str(count)+"件の結果確認案内を送信待ちに登録しました。個別通知はまだ送信完了ではありません。"
-        return _done(text,queued=bool(count),queued_count=count,public_result=announcement)
+        return _done(text,queued=bool(count),queued_count=count,public_result=announcement,external=bool(announcement))
     if action == "discovery.registered_tags":
         return _registered_tags(services, payload if isinstance(payload, dict) else {})
     handler = HANDLERS.get(action)

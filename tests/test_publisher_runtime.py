@@ -44,7 +44,7 @@ class OfflinePost:
             "blog_name":"wrong" if self.mismatch else self.blog,
             "state":"published",
             "date":"2026-11-11",
-            "content":[{"type":"text","text":self.posts[0][2]["content"][0]["text"]}],
+            "content":[dict(self.posts[0][2]["content"][0])],
         }}
 
 
@@ -94,6 +94,10 @@ class PublisherRuntimeTests(unittest.TestCase):
         self.assertTrue(result["verified"])
         self.assertEqual(result["post_id"],self.provider.id)
         self.assertEqual(len(self.provider.posts),1)
+        block=self.provider.posts[0][2]["content"][0]
+        fmt=block["formatting"][0]
+        self.assertEqual(block["text"][fmt["start"]:fmt["end"]],"🎁 抽選結果を確認する")
+        self.assertEqual(fmt["url"],link)
         self.assertTrue(publish_result_announcement(db,self.drafts,adapter,"result-post",preview["digest"])["already_published"])
         self.assertEqual(len(self.provider.posts),1)
         self.assertIsNone(result_announcement_preview(db,"result-post"))

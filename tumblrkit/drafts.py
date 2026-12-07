@@ -117,6 +117,8 @@ class DraftStore:
         if isinstance(meta,dict) and meta.get("campaign_original") is True:
             authoring["campaign_original"]={k:meta.get(k) for k in
                 ("campaign_id","source_draft_id","destination","buttons")}
+        if isinstance(meta,dict) and "campaign_result_announcement" in meta:
+            authoring["campaign_result_announcement"]=meta["campaign_result_announcement"]
         if not any(authoring.values()):
             return hashlib.sha256(text.encode("utf-8")).hexdigest()
         body=json.dumps([text,authoring],ensure_ascii=False,sort_keys=True,separators=(",",":"))

@@ -184,8 +184,9 @@ class PublisherAdapter:
                                     (draft_id,)).fetchone()
                 if not original or DraftStore.publication_digest(*original)!=digest:
                     raise ValueError("tumblr_publish_draft_changed")
-                from tumblrkit.campaign_publication import validate_original_publication
+                from tumblrkit.campaign_publication import validate_original_publication,validate_result_publication
                 validate_original_publication(db,draft_id,original[0],original[1],self.blog)
+                validate_result_publication(db,draft_id,original[0],original[1],self.blog)
                 row=db.execute("SELECT digest,state,post_id FROM tumblr_publish_receipts "
                                "WHERE draft_id=?",(draft_id,)).fetchone()
                 if not row:
@@ -295,7 +296,7 @@ class PublisherAdapter:
             assets.append([block["type"],entries[0]["url"]])
         return {"assets":assets,"tags":sorted(set(tags))}
 
-    def _readback(self,post_id,text,bearer,tags=(),kinds=()):
+    def _readback(self,post_id,text,bearer,tags=(),kinds=(),formatting=()):
         if not isinstance(post_id,str) or not POST_ID.fullmatch(post_id):
             raise ValueError("tumblr_publish_post_id_invalid")
         raw=self.reader.get(
@@ -317,6 +318,21 @@ class PublisherAdapter:
                 or not blocks or not isinstance(blocks[0],dict)
                 or blocks[0].get("type")!="text" or blocks[0].get("text")!=text):
             raise ValueError("tumblr_publish_readback_unverified")
+        # NPF permits a provider security redirect. Accept only the exact
+        # known destination or its href.li wrapper; never follow a remote URL.
+        if formatting:
+            from urllib.parse import urlsplit,unquote
+            actual=blocks[0].get("formatting",[])
+            if not isinstance(actual,list):raise ValueError("tumblr_publish_readback_unverified")
+            def matches(item,expected):
+                if not isinstance(item,dict) or any(item.get(k)!=expected[k] for k in ("type","start","end")):return False
+                url=item.get("url")
+                if url==expected["url"]:return True
+                if not isinstance(url,str):return False
+                parts=urlsplit(url)
+                return parts.scheme=="https" and parts.netloc=="href.li" and parts.path=="/" and not parts.fragment and unquote(parts.query)==expected["url"]
+            if not all(any(matches(item,expected) for item in actual) for expected in formatting):
+                raise ValueError("tumblr_publish_readback_unverified")
         signature=self.media_signature(post)
         if (signature["tags"]!=sorted(set(tags)) or
                 [asset[0] for asset in signature["assets"]]!=list(kinds)):
@@ -351,7 +367,9 @@ class PublisherAdapter:
         self.budget.reserve(1)
         bearer=self.token_provider()
         blocks,_=self._media_parts(draft)
-        result=self._readback(post_id,draft["text"],bearer,draft["tags"],[b["type"] for b in blocks])
+        from tumblrkit.campaign_publication import result_announcement_formatting
+        formatting=result_announcement_formatting(draft["text"],self.drafts.meta_of(draft_id))
+        result=self._readback(post_id,draft["text"],bearer,draft["tags"],[b["type"] for b in blocks],formatting)
         self._set_state(draft_id,"verified",post_id,result["media_signature"])
         return result
 
@@ -367,7 +385,8 @@ class PublisherAdapter:
                 or not re.fullmatch(r"[0-9a-f]{64}",approved_digest)):
             raise ValueError("tumblr_publish_payload_unsupported")
         draft=self.drafts.preview(target)
-        if self.drafts.meta_of(target).get("destination")=="telegram":
+        meta=self.drafts.meta_of(target)
+        if meta.get("destination")=="telegram":
             raise ValueError("tumblr_publish_wrong_destination")
         content=draft["text"]
         if not content or len(content)>2000:
@@ -377,6 +396,8 @@ class PublisherAdapter:
             raise ValueError("tumblr_publish_draft_changed")
         if any("," in tag or "\n" in tag or "\r" in tag for tag in draft["tags"]):
             raise ValueError("tumblr_publish_tags_invalid")
+        from tumblrkit.campaign_publication import result_announcement_formatting
+        formatting=result_announcement_formatting(content,meta)
         blocks,files=self._media_parts(draft)
         if files and not callable(getattr(self.writer,"post_media",None)):
             raise ValueError("tumblr_publish_media_not_connected")
@@ -392,8 +413,9 @@ class PublisherAdapter:
         if state=="reserved":
             raise ValueError("tumblr_publish_reconcile_required")
         if state=="reserved_new":
-            body={"state":"published","content":[{"type":"text","text":content}]+blocks,
-                  "send_to_twitter":False}
+            text_block={"type":"text","text":content}
+            if formatting:text_block["formatting"]=formatting
+            body={"state":"published","content":[text_block]+blocks,"send_to_twitter":False}
             if draft["tags"]:
                 body["tags"]=",".join(draft["tags"])
             try:
@@ -418,6 +440,6 @@ class PublisherAdapter:
                     or not isinstance(post_id,str) or not POST_ID.fullmatch(post_id)):
                 raise ValueError("tumblr_publish_uncertain")
             self._set_state(target,"sent",post_id)
-        outcome=self._readback(post_id,content,bearer,draft["tags"],[b["type"] for b in blocks])
+        outcome=self._readback(post_id,content,bearer,draft["tags"],[b["type"] for b in blocks],formatting)
         self._set_state(target,"verified",post_id,outcome["media_signature"])
         return outcome
