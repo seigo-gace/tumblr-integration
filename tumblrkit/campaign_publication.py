@@ -25,7 +25,7 @@ def telegram_campaign_copy(row, gate, member, *, intro="", source_text=None):
     body=(heading+"\n\n"+(intro.strip()+"\n\n" if intro.strip() else "")+
           f"{row['prize']}をプレゼント！\n\n"
           f"🎁 Telegramから応募\n抽選で{counts['telegram']}名様（当選時{qty['telegram']}個）\n"
-          "キャンペーン期間中にTelegramグループへ新規参加し、下の応募ボタンから応募できます。\n\n"
+          "下の応募ボタンから進み、キャンペーン期間中にTelegramグループへの新規参加を完了すると応募できます。\n\n"
           "──────────\n\n"
           f"🎁 ダブルチャンス！ Tumblrでも応募\n抽選で{counts['tumblr']}名様（当選時{qty['tumblr']}個）\n"
           f"応募条件：{condition}\n"
