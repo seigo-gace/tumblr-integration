@@ -168,7 +168,7 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertIn("フォロー済み",result["text"])
         self.assertIn("リブログ",result["text"])
         for copy in (result["text"],result["telegram_text"]):
-            self.assertTrue("片方だけでも応募" in copy or "片方だけの応募でも有効" in copy)
+            self.assertNotIn("ダブルチャンス",copy)
             self.assertNotIn("新規フォロー",copy)
         self.assertIn("フォロー済み",result["text"])
         self.assertNotIn("新規参加",result["telegram_text"])
@@ -285,7 +285,10 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(drafts.get(original["id"])["text"],original["text"])
         self.assertNotEqual(result["text"],result["telegram_text"])
         notice=result["telegram_text"]
-        self.assertLess(notice.index("Telegram応募枠"),notice.index("ダブルチャンス"))
+        self.assertIn("下のボタンからご応募ください。",notice)
+        self.assertIn("賞品を抽選で1名様",notice)
+        self.assertNotIn("ダブルチャンス",notice)
+        self.assertNotIn("Tumblr",notice)
         self.assertNotIn("本人認証",notice)
         self.assertNotIn("本人確認",notice)
         self.assertNotIn("https://",notice)
@@ -296,6 +299,7 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(drafts.count(),4)
         self.assertNotIn("本人認証",result["tumblr_revision_text"])
         self.assertNotIn("https://t.me/",result["tumblr_revision_text"])
+        self.assertNotIn("ダブルチャンス",result["tumblr_revision_text"])
         self.assertEqual(result,perform("campaign.02",fields,drafts=drafts,campaign_db=self.db,telegram=self.tg,author=no_ai))
         ident=result["draft_id"]
         PublisherAdapter.ensure_schema(self.db)
@@ -329,7 +333,7 @@ class IntegratedChannelTests(unittest.TestCase):
         def transport(p):
             if p["action"]=="campaign_capabilities":
                 return {"verified":True,"contract":"tumblr-gate-v1","account_link":True,"campaign_status":True}
-            if p["action"]=="campaign_status_dm":
+            if p["action"] in ("campaign_status_dm","campaign_link_dm"):
                 sent[p["operation_key"]]=p
                 return {"verified":True,"message_id":"90"}
             return original(p)
@@ -338,8 +342,12 @@ class IntegratedChannelTests(unittest.TestCase):
         result=perform("campaign.02",{"campaign_id":"portable"},drafts=drafts,campaign_db=self.db,telegram=self.tg)
         self.assertTrue(result["ready_for_release"])
         self.assertIn("春の企画",result["text"])
-        self.assertIn("Tumblr応募完了後",result["text"])
-        self.assertIn("Telegram応募完了後",result["telegram_text"])
+        self.assertIn("Tumblr応募ページ",result["text"])
+        self.assertIn("下のボタンからご応募ください。",result["telegram_text"])
+        self.assertNotIn("ダブルチャンス",result["text"])
+        self.assertNotIn("ダブルチャンス",result["telegram_text"])
+        self.assertNotIn("Telegram",result["text"])
+        self.assertNotIn("Tumblr",result["telegram_text"])
         self.assertNotEqual(result["draft_id"],result["telegram_draft_id"])
         self.assertEqual(drafts.meta_of(result["telegram_draft_id"])["destination"],"telegram")
         gate=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id='portable' AND source_post_id='campaign-apply'").fetchone()[0]
@@ -350,6 +358,12 @@ class IntegratedChannelTests(unittest.TestCase):
         self.sync._receive(gate,"100",0)
         self.sync._admit((gate,1,"55","100",None,"portable"),self.now)
         self.assertEqual(c.cohort(self.db,"portable","55"),"telegram")
+        self.sync._offer_reverse_link(self.now)
+        dm=next(p for p in sent.values() if p["action"]=="campaign_link_dm")
+        self.assertEqual(dm["user_id"],"55")
+        self.assertIn("ダブルチャンス",dm["notice"])
+        self.assertIn("合計3個",dm["notice"])
+        self.assertTrue(dm["text"].startswith("https://tumblr.hentaigay.org/participate?reverse="))
         self.sync._admit((gate,2,"56","100",None,"portable"),self.now)
         self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=? AND user_id='56'",(gate,)).fetchone(),("pending",))
         self.join["56"]=("unrelated",self.now)

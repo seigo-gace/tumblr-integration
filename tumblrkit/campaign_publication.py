@@ -13,23 +13,17 @@ from tumblrkit.gate_entry_runtime import GateEntry
 LINK_MARKER = "※応募リンクは公開前に確定します。"
 
 def telegram_campaign_copy(row, gate, share, *, intro="", source_text=None):
-    """Public notice only: the optional cross-account application is private."""
+    """Public Telegram notice; cross-account bonus details are private after entry."""
     from datetime import datetime, timezone, timedelta
     title=row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")
-    counts=row["channel_counts"];qty=row["channel_quantities"]
+    counts=row["channel_counts"]
     when=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
-    age="\n※18歳以上の方が対象です。" if source_text and "※18歳以上の方が対象です。" in source_text else ""
+    age="\n\n※18歳以上の方が対象です。" if source_text and "※18歳以上の方が対象です。" in source_text else ""
     heading=source_text.splitlines()[0] if source_text else f"🎁 {title}"
     body=(heading+"\n\n"+(intro.strip()+"\n\n" if intro.strip() else "")+
-          f"日頃の感謝を込めて、{row['prize']}をプレゼント！\n\n"
-          f"🎁 Telegram応募枠：抽選で{counts['telegram']}名様\n\n"
-          f"🎁 Tumblr応募枠：抽選で{counts['tumblr']}名様\n\n──────────\n\n"
-          "🎊 さらにダブルチャンス！\n\nTelegramだけでなく、Tumblrでも応募できます！\n\n"
-          f"両方の応募条件を達成して当選した場合は、プレゼントは合計{qty['both']}個！\n\n"
-          "Tumblrをお持ちでない方も、新規登録から応募できます。\n\n"
-          "詳しい追加応募方法は、Telegram応募完了後にご案内します。\n\n"
-          "片方だけの応募でも有効です。\n\n──────────\n\n"
-          f"📅 応募締切：{when}"+age+"\n\n※重複当選はありません。\n\n運営")
+          f"{row['prize']}を抽選で{counts['telegram']}名様にプレゼント！\n\n"
+          "下のボタンからご応募ください。\n\n"
+          f"📅 応募締切：{when}"+age+"\n\n運営")
     buttons=[]
     if gate:buttons.append([{"text":"🎁 Telegramから応募する","url":gate}])
     if share:buttons.append([{"text":"📢 キャンペーンを紹介する","url":share}])
@@ -38,23 +32,16 @@ def telegram_campaign_copy(row, gate, share, *, intro="", source_text=None):
 def tumblr_campaign_copy(row,apply,*,intro="",source_text=None):
     from datetime import datetime,timezone,timedelta
     from tumblrkit.campaign_channels import tumblr_condition
-    counts=row["channel_counts"];qty=row["channel_quantities"]
+    counts=row["channel_counts"]
     title=row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")
     heading=source_text.splitlines()[0] if source_text else "🎁 "+title
-    age="\n※18歳以上の方が対象です。" if source_text and "※18歳以上の方が対象です。" in source_text else ""
+    age="\n\n※18歳以上の方が対象です。" if source_text and "※18歳以上の方が対象です。" in source_text else ""
     when=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
     return (heading+"\n\n"+(intro.strip()+"\n\n" if intro.strip() else "")+
-            f"日頃の感謝を込めて、{row['prize']}をプレゼント！\n\n"
-            f"🎁 Tumblr応募枠：抽選で{counts['tumblr']}名様\n"
+            f"{row['prize']}を抽選で{counts['tumblr']}名様にプレゼント！\n\n"
             f"応募条件：{tumblr_condition(row,'この告知投稿のリブログ')}\n"
-            "Tumblr応募ページ："+apply+"\n\n──────────\n\n"
-            f"🎁 Telegram応募枠：抽選で{counts['telegram']}名様\n\n"
-            "🎊 さらにダブルチャンス！\nTumblrだけでなく、Telegramでも応募できます！\n"
-            f"両方の応募条件を達成して当選した場合は、プレゼントは合計{qty['both']}個！\n"
-            "Telegramをお持ちでない方も、新規登録から応募できます。\n"
-            "詳しい追加応募方法は、Tumblr応募完了後にご案内します。\n"
-            "片方だけの応募でも有効です。\n\n"
-            f"📅 応募締切：{when}"+age+"\n\n※重複当選はありません。\n\n運営")
+            "Tumblr応募ページ："+apply+"\n\n"
+            f"📅 応募締切：{when}"+age+"\n\n運営")
 
 def prepare_telegram_notice(db,row,telegram,*,intro="",source_text=None):
     campaign=row["campaign_id"]
