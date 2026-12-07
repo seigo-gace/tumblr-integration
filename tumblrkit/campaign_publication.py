@@ -97,15 +97,15 @@ def prepare_original(db, drafts, row, source, telegram):
             if drafts._has_publish_receipt(store,source):
                 raise ValueError("campaign_original_draft_locked")
             for destination in ("tumblr","telegram","tumblr_revision"):
-                version="v1" if destination=="tumblr" else "v3"
+                version={"tumblr":"v1","telegram":"v3","tumblr_revision":"v4"}[destination]
                 ident=hashlib.sha256(("campaign-original-"+version+":"+campaign+":"+source+":"+destination).encode()).hexdigest()[:32]
                 prepared_body=body if destination=="tumblr" else corrected_tumblr if destination=="tumblr_revision" else telegram_body
                 meta={"catalog":"campaign.02","campaign_id":campaign,"source_draft_id":source,
                       "destination":"tumblr" if destination=="tumblr_revision" else destination,"authoring":"owner_original","campaign_original":True}
                 if destination=="tumblr_revision":meta["revision_only"]=True
-                if destination in ("tumblr","tumblr_revision"):
+                if destination=="tumblr":
                     meta.update({k:source_meta[k] for k in ("attachment_ids","media_job_ids","tags") if k in source_meta})
-                else:
+                elif destination=="telegram":
                     meta["buttons"]=buttons
                 raw=json.dumps(meta,ensure_ascii=False,sort_keys=True,separators=(",",":"))
                 prior=store.execute("SELECT text,meta FROM operation_drafts WHERE id=?",(ident,)).fetchone()

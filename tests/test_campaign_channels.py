@@ -275,6 +275,7 @@ class IntegratedChannelTests(unittest.TestCase):
                           channel_draw_mode="channel_bonus",reblog_post_id="pending")
         drafts=DraftStore(Path(self.tmp.name)/"private.sqlite")
         original=drafts.save("承認済みの原稿\n"+LINK_MARKER+"\n運営")
+        drafts.set_meta(original["id"],original["text"],{"attachment_ids":["1"*32],"tags":["募集"]})
         fields={"campaign_id":"original","source_draft_id":original["id"]}
         def no_ai(*args):
             raise AssertionError("original must not be rewritten")
@@ -297,6 +298,13 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertTrue(result["text"].endswith("\n運営"))
         self.assertNotIn(LINK_MARKER,result["text"])
         self.assertEqual(drafts.count(),4)
+        self.assertEqual(drafts.preview(result["draft_id"])["attachment_ids"],["1"*32])
+        self.assertEqual(drafts.preview(result["draft_id"])["tags"],["募集"])
+        revision=drafts.preview(result["tumblr_revision_draft_id"])
+        self.assertEqual(revision["attachment_ids"],[])
+        self.assertEqual(revision["media_job_ids"],[])
+        self.assertEqual(revision["tags"],[])
+        self.assertTrue(drafts.meta_of(result["tumblr_revision_draft_id"])["revision_only"])
         self.assertNotIn("本人認証",result["tumblr_revision_text"])
         self.assertNotIn("https://t.me/",result["tumblr_revision_text"])
         self.assertNotIn("ダブルチャンス",result["tumblr_revision_text"])
