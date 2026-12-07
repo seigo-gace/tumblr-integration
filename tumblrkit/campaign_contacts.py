@@ -392,6 +392,8 @@ def choose_telegram(db,campaign,subject,now,telegram):
             if old and now-old["requested_at"]<60:raise ValueError("campaign_contact_rate_limit")
             link=secrets.token_urlsafe(18)
             db.execute("INSERT INTO campaign_notice_contacts(campaign_id,subject,method,telegram_link,expires_at,requested_at) VALUES(?,?,'telegram',?,?,?) ON CONFLICT(campaign_id,subject) DO UPDATE SET method='telegram',email=NULL,telegram_user=NULL,telegram_link=excluded.telegram_link,verified_at=NULL,challenge=NULL,expires_at=excluded.expires_at,attempts=0,requested_at=excluded.requested_at",(campaign,subject,link,now+600,now))
+        from tumblrkit.campaign_retention import remember_bridge_link
+        remember_bridge_link(db,campaign,topic,link)
     if not callable(getattr(telegram,"supports_notification_contact",None)) or not telegram.supports_notification_contact(topic):return ""
     reply=telegram.prepare_notification(topic,link)
     url="https://t.me/GayBBS_bot?start=tc_"+link

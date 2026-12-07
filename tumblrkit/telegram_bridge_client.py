@@ -47,6 +47,9 @@ class LocalTelegramOwner:
         result=self.transport({"action":"campaign_capabilities","destination":topic})
         return isinstance(result,dict) and result.get("verified") is True and result.get("notification_contact") is True
 
+    def retire_campaign(self,topic,links,operations):
+        return self.transport({"action":"campaign_retire","destination":topic,"link_ids":links,"operation_keys":operations})
+
     def prepare_notification(self,topic,link):
         return self.transport({"action":"notification_link","destination":topic,"link_id":link})
 

@@ -486,3 +486,31 @@ class ContactTests(unittest.TestCase):
         self.assertEqual(self.owner.entries("test"),[])
         self.assertEqual(self.owner.close("test"),"already_closed")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
+
+    def test_bridge_retirement_survives_offline_and_checks_receipt(self):
+        from tumblrkit import campaign_retention as retention
+        tg=TelegramFixture()
+        subject=self.subjects[0]
+        contacts.choose_telegram(self.db,"test",subject,1001,tg)
+        link=tg.link
+        self.assertIsNotNone(link)
+        self.now=1101
+        self.owner.draw("test")
+        # Expired, unverified contact is not a notification recipient.
+        end=retention.complete_manually(self.db,"test",2000)["expires_at"]
+        self.assertTrue(retention.tick(self.db,end))
+        self.assertGreater(retention.status(self.db,"test")["bridge_cleanup_pending"],0)
+        self.assertFalse(retention.deliver_bridge_retirement(self.db,None))
+        class Bridge:
+            def __init__(self):self.calls=[];self.ok=False
+            def retire_campaign(self,topic,links,operations):
+                self.calls.append((topic,links,operations))
+                return {"verified":self.ok,"retired_links":len(links),"retired_operations":len(operations)}
+        bridge=Bridge()
+        self.assertFalse(retention.deliver_bridge_retirement(self.db,bridge))
+        bridge.ok=True
+        self.assertTrue(retention.deliver_bridge_retirement(self.db,bridge))
+        self.assertEqual(bridge.calls[0],bridge.calls[1])
+        self.assertIn(link,bridge.calls[1][1])
+        self.assertEqual(retention.status(self.db,"test")["bridge_cleanup_pending"],0)
+        self.assertFalse(retention.deliver_bridge_retirement(self.db,bridge))
