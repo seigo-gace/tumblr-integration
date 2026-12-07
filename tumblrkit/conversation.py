@@ -40,7 +40,7 @@ FIELDS = {
     "publisher.10": ("target",), "publisher.11": ("target",),
     "publisher.12": ("target",),
     "campaign.01": ("campaign_id", "prize", "deadline", "winners", "claim_seconds", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities", "reblog_post_id", "channel_draw_mode", "campaign_title", "result_mode"),
-    "campaign.02": ("campaign_id",),
+    "campaign.02": ("campaign_id", "source_draft_id"),
     "campaign.03": ("campaign_id", "deadline", "winners", "claim_seconds", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities", "reblog_post_id", "channel_draw_mode", "campaign_title", "result_mode"),
     "campaign.04": ("campaign_id",), "campaign.05": ("campaign_id",),
     "campaign.06": ("campaign_id", "deadline"), "campaign.07": ("campaign_id",),
@@ -77,6 +77,7 @@ QUESTIONS = {
     "text": "本文を書いてください。",
     "expected_text": "現在の本文を書いてください。",
     "draft_id": "下書きIDを書いてください。",
+    "source_draft_id": "承認済み原稿の下書きIDを書いてください。",
     "target": "対象を書いてください。",
     "filter_values": "追加するフィルターをJSON文字列配列で指定してください。",
     "post_spec": "投稿内容と状態・タグ等をJSONオブジェクトで指定してください。NPFはcontent、旧形式はtypeと種類別の本文を指定します。",
@@ -153,7 +154,7 @@ QUESTIONS = {
     "apply": "付けるタグをカンマ区切りで書くか、提案だけなら「なし」と書いてください。",
 }
 LABELS = (
-    ("結果発表方式", "result_mode"), ("企画名", "campaign_title"), ("抽選方式", "channel_draw_mode"), ("リブログ対象投稿ID", "reblog_post_id"), ("条件別賞品個数", "channel_quantities"), ("条件別当選人数", "channel_counts"), ("応募条件", "entry_mode"), ("現在の本文", "expected_text"), ("下書きID", "draft_id"),
+    ("原稿ID", "source_draft_id"), ("結果発表方式", "result_mode"), ("企画名", "campaign_title"), ("抽選方式", "channel_draw_mode"), ("リブログ対象投稿ID", "reblog_post_id"), ("条件別賞品個数", "channel_quantities"), ("条件別当選人数", "channel_counts"), ("応募条件", "entry_mode"), ("現在の本文", "expected_text"), ("下書きID", "draft_id"),
     ("画像サイズ", "size"), ("一覧種類", "timeline_type"), ("コミュニティ取得方式", "community_context"), ("メンバー絞り込み", "member_filter"),
     ("移動先投稿ID", "insert_after"), ("ミュート秒数", "mute_seconds"),
     ("コミュニティ投稿ID", "community_post_id"), ("リアクション形式", "reaction_kind"), ("リアクション", "reaction"),
@@ -271,6 +272,7 @@ def _required(action,fields=None):
     multi=action in ("campaign.01","campaign.03") and fields.get("entry_mode") in ("channels","Tumblr・Telegramの条件別")
     return tuple(field for field in _wanted(action)
                  if not (action=="campaign.08" and field=="event_id")
+                 and not (action=="campaign.02" and field=="source_draft_id")
                  and field not in ("entry_mode","channel_quantities","reblog_post_id","channel_draw_mode","campaign_title","result_mode")
                  and not (field=="channel_counts" and not multi)
                  and not (field=="winners" and multi))
