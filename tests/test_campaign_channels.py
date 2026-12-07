@@ -119,6 +119,52 @@ class IntegratedChannelTests(unittest.TestCase):
         with self.assertRaises(ValueError):c.reblog_input("https://example.com/post/456")
         with self.assertRaises(ValueError):self.owner.configure_entry_terms("reblog",deadline=self.deadline,winners=3,claim_seconds=60,gate_topic_id="100",reblog_post_id="124")
 
+    def test_automatic_reblog_lookup_paginates_and_admits_only_verified_subject(self):
+        self.owner.create("automatic","賞品",deadline=self.deadline,winners=3,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,
+                          reblog_post_id="123")
+        self.now+=3
+        now=self.now
+        class AutoProvider(Provider):
+            def get(inner,path,bearer):
+                if "/notes?" in path:
+                    inner.calls.append((path,bearer))
+                    if "before_timestamp=" not in path:
+                        return {"meta":{"status":200},"response":{"notes":[
+                            {"type":"reblog","blog_uuid":UUIDS[1],"post_id":"999","timestamp":now-1}],
+                            "_links":{"next":{"query_params":{"before_timestamp":now-1}}}}}
+                    if getattr(inner,"broken",False):
+                        return {"meta":{"status":200},"response":{"notes":[],
+                            "_links":{"next":{"query_params":{"before_timestamp":now-1}}}}}
+                    return {"meta":{"status":200},"response":{"notes":[
+                        {"type":"reblog","blog_uuid":UUIDS[0],"post_id":"455","timestamp":self.start-1},
+                        {"type":"reblog","blog_uuid":UUIDS[0],"post_id":"456","timestamp":now-2}]}}
+                if "/posts?" in path:
+                    inner.calls.append((path,bearer))
+                    self.assertIn("/v2/blog/"+UUIDS[0]+"/posts?",path)
+                    self.assertIn("id=456",path)
+                    return {"meta":{"status":200},"response":{"blog":{"uuid":UUIDS[0]},"posts":[{
+                        "id_string":"456","state":getattr(inner,"state","published")}]}}
+                return super(AutoProvider,inner).get(path,bearer)
+        provider=AutoProvider()
+        def verify():
+            return c.read_tumblr_identity(provider,"test","owner",clock=lambda:now,target_post_id="123",starts_at=self.start)
+        provider.broken=True
+        self.assertEqual(c.record_tumblr(self.db,"automatic",verify(),now)["reason"],"campaign_reblog_check_unavailable")
+        provider.broken=False
+        provider.state="draft"
+        self.assertEqual(c.record_tumblr(self.db,"automatic",verify(),now)["reason"],"campaign_reblog_not_verified")
+        self.assertEqual(self.owner.entries("automatic"),[])
+        provider.state="published"
+        self.assertTrue(c.record_tumblr(self.db,"automatic",verify(),now)["qualified"])
+        self.assertTrue(c.record_tumblr(self.db,"automatic",verify(),now)["qualified"])
+        self.assertEqual(len(self.owner.entries("automatic")),1)
+        self.assertEqual(self.db.execute("SELECT target_post_id,reblog_id FROM campaign_reblog_evidence WHERE campaign_id='automatic'").fetchone(),("123","456"))
+        provider.followed=False
+        provider.calls.clear()
+        self.assertEqual(c.record_tumblr(self.db,"automatic",verify(),now)["reason"],"follow_missing")
+        self.assertEqual(len(provider.calls),2)
+
     def test_current_follower_reblog_admission_and_legacy_isolation(self):
         self.owner.create("current","賞品",deadline=self.deadline,winners=3,gate_topic_id="100",
                           entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,reblog_post_id="123")

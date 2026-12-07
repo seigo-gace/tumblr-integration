@@ -356,18 +356,75 @@ def read_tumblr_subject(transport,token):
         transport.budget.reserve(1)
     return _read_primary(transport,token)["uuid"]
 
-def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_post_id=None,reblog_id=None):
+def _auto_reblog(transport,token,owner,target,subject,starts_at):
+    """Discover the applicant's reblog from the official target-specific notes.
+    UUID and post ID are provider evidence, not user-supplied values.
+    Check the actual published post before recording a qualifying reblog.
+    """
+    before=None
+    while True:
+        params={"id":target,"mode":"reblogs_with_tags"}
+        if before is not None:params["before_timestamp"]=before
+        if isinstance(transport,OfficialTransport):transport.budget.reserve(1)
+        reply=_response(transport.get("/v2/blog/"+owner+".tumblr.com/notes?"+urlencode(params),token))
+        notes=reply.get("notes")
+        if not isinstance(notes,list) or any(not isinstance(n,dict) for n in notes):
+            raise ValueError("campaign_reblog_notes_unverified")
+        for note in notes:
+            if note.get("type")!="reblog" or note.get("blog_uuid")!=subject:continue
+            at=note.get("timestamp")
+            rid=str(note.get("post_id") or "")
+            if type(at) is not int or not POST_ID.fullmatch(rid) or rid==target:
+                raise ValueError("campaign_reblog_notes_unverified")
+            if at<starts_at:continue
+            if isinstance(transport,OfficialTransport):transport.budget.reserve(1)
+            try:
+                data=_response(transport.get("/v2/blog/"+subject+"/posts?"+urlencode({"id":rid,"npf":"true"}),token))
+            except ValueError as exc:
+                if str(exc)=="tumblr_post_unavailable":continue
+                raise
+            posts=data.get("posts")
+            if not isinstance(posts,list) or len(posts)>1:
+                raise ValueError("campaign_reblog_post_unverified")
+            if not posts:continue
+            post=posts[0]
+            if not isinstance(post,dict) or str(post.get("id_string") or post.get("id") or "")!=rid:
+                raise ValueError("campaign_reblog_post_unverified")
+            # The request uses the immutable authenticated blog UUID. Reject a
+            # conflicting UUID if returned; not all legacy responses repeat it.
+            blog=data.get("blog")
+            posting_blog=post.get("blog")
+            for identity in (blog,posting_blog):
+                if isinstance(identity,dict) and identity.get("uuid") is not None and identity["uuid"]!=subject:
+                    raise ValueError("campaign_reblog_post_unverified")
+            if post.get("tumblelog_uuid",subject)!=subject:
+                raise ValueError("campaign_reblog_post_unverified")
+            # /posts returns published posts; reject any explicit non-public state.
+            if post.get("state","published")!="published":continue
+            return rid,at
+        links=reply.get("_links",{})
+        if not isinstance(links,dict):raise ValueError("campaign_reblog_notes_unverified")
+        nxt=links.get("next")
+        if nxt is None:return None
+        query=nxt.get("query_params") if isinstance(nxt,dict) else None
+        cursor=str(query.get("before_timestamp") or "") if isinstance(query,dict) else ""
+        if not re.fullmatch(r"[1-9][0-9]{0,19}",cursor) or (before is not None and int(cursor)>=int(before)):
+            raise ValueError("campaign_reblog_notes_unverified")
+        before=cursor
+
+
+def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_post_id=None,reblog_id=None,starts_at=0):
     """Official authenticated primary blog UUID and documented follow duration.
     The username/UUID are never accepted from a form. An absent optional duration
     is UNKNOWN, not proof of a new follow. No automatic follow or token retention.
     """
     owner=normalize_blog(owner_blog)
-    verify_reblog=bool(target_post_id and target_post_id!="pending" and reblog_id)
+    verify_reblog=bool(target_post_id and target_post_id!="pending")
     if verify_reblog:
         reblog_target(target_post_id)
-        reblog_id=reblog_input(reblog_id)
+        if reblog_id:reblog_id=reblog_input(reblog_id)
     if isinstance(transport,OfficialTransport):
-        transport.budget.reserve(3 if verify_reblog else 2)
+        transport.budget.reserve(3 if verify_reblog and reblog_id else 2)
     primary=[_read_primary(transport,token)]
     # Request start time gives a conservative lower bound on follow time.
     began=int(clock())
@@ -384,7 +441,16 @@ def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_pos
         blog_name=None
     evidence={"subject":primary[0]["uuid"],"blog_name":blog_name,"followed":result.get("followed") is True,
             "earliest_follow_at":earliest,"observed_at":ended}
-    if verify_reblog and blog_name and result.get("followed") is True:
+    if verify_reblog and result.get("followed") is True and not reblog_id:
+        try:
+            match=_auto_reblog(transport,token,owner,target_post_id,evidence["subject"],starts_at)
+            if match:
+                evidence.update(reblog_target=target_post_id,reblog_id=match[0],reblog_at=match[1])
+        except (OSError,ValueError,TypeError):
+            # An unavailable/incomplete lookup is not a missing reblog.
+            evidence["reblog_check_unavailable"]=True
+        evidence["observed_at"]=int(clock())
+    elif verify_reblog and blog_name and result.get("followed") is True:
         owner_uuid=result.get("uuid")
         if not isinstance(owner_uuid,str) or not UUID.fullmatch(owner_uuid):
             raise ValueError("campaign_tumblr_blog_unverified")
@@ -452,6 +518,8 @@ def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
                 return {"qualified":False,"reason":"existing_follower"}
         evidence_at=earliest
         if target:
+            if evidence.get("reblog_check_unavailable"):
+                return {"qualified":False,"reason":"campaign_reblog_check_unavailable"}
             rid=evidence.get("reblog_id"); at=evidence.get("reblog_at")
             if (target=="pending" or evidence.get("reblog_target")!=target or not isinstance(rid,str)
                     or not POST_ID.fullmatch(rid) or rid==target or type(at) is not int or not starts<=at<=observed):
