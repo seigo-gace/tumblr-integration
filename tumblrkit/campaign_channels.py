@@ -508,7 +508,11 @@ def record_telegram(db,campaign,link,seq,user,evidence,now):
     with db:
         if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
         starts,deadline=open_window(db,campaign,now)
-        if (not isinstance(evidence,dict) or evidence.get("mode")!="new_join"
+        # Explicit application links use live existing GATE membership proof.
+        # Legacy new-join links and campaigns retain their original rule.
+        approved_member=(isinstance(evidence,dict) and evidence.get("mode")=="member"
+            and db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=? AND link_id=? AND source_post_id='campaign-apply'",(campaign,link)).fetchone())
+        if not approved_member and (not isinstance(evidence,dict) or evidence.get("mode")!="new_join"
                 or type(evidence.get("joined_at")) is not int or not starts<=evidence["joined_at"]<deadline
                 or not db.execute("SELECT 1 FROM gate_entry_inbox i JOIN campaign_links l ON l.link_id=i.link_id "
                                   "WHERE i.link_id=? AND l.campaign_id=? AND i.user_id=? AND i.opened_at<=?",
@@ -540,7 +544,7 @@ def record_telegram(db,campaign,link,seq,user,evidence,now):
                 db.execute("DELETE FROM campaign_entries WHERE campaign_id=? AND applicant_id=? AND status='entered'",(campaign,existing[0]))
             db.execute("UPDATE campaign_channel_links SET used_by=? WHERE link_id=?",(user,link))
         db.execute("INSERT OR IGNORE INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at) VALUES(?,'telegram',?,?,?,?)",
-                   (campaign,user,user,now,evidence["joined_at"]))
+                   (campaign,user,user,now,visit[0] if approved_member else evidence["joined_at"]))
         _entry(db,campaign,user,now)
 
 def cohort(db,campaign,applicant):
