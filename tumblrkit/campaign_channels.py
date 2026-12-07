@@ -501,6 +501,9 @@ def bind_link(db,campaign,link,subject,expires,now):
             raise ValueError("campaign_link_invalid")
         db.execute("INSERT INTO campaign_channel_links VALUES(?,?,?,?,NULL)",(link,campaign,subject,expires))
 
+def current_member_application(db,campaign):
+    return bool(db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=? AND source_post_id='campaign-apply'",(campaign,)).fetchone())
+
 def record_telegram(db,campaign,link,seq,user,evidence,now):
     """Called only after actual GATE new-join proof; not a browser input."""
     if not isinstance(user,str) or not USER.fullmatch(user):
@@ -511,7 +514,8 @@ def record_telegram(db,campaign,link,seq,user,evidence,now):
         # Explicit application links use live existing GATE membership proof.
         # Legacy new-join links and campaigns retain their original rule.
         approved_member=(isinstance(evidence,dict) and evidence.get("mode")=="member"
-            and db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=? AND link_id=? AND source_post_id='campaign-apply'",(campaign,link)).fetchone())
+            and current_member_application(db,campaign)
+            and db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=? AND link_id=? AND (source_post_id IN ('campaign-apply','campaign-entry','campaign-member') OR source_post_id LIKE 'consent:%')",(campaign,link)).fetchone())
         if not approved_member and (not isinstance(evidence,dict) or evidence.get("mode")!="new_join"
                 or type(evidence.get("joined_at")) is not int or not starts<=evidence["joined_at"]<deadline
                 or not db.execute("SELECT 1 FROM gate_entry_inbox i JOIN campaign_links l ON l.link_id=i.link_id "
