@@ -224,27 +224,15 @@ def _channel_campaign_copy(db,drafts,row,intro,authoring,telegram):
     when=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
     apply=public_url(db,campaign)
     gate=GateEntry(db,telegram).prepare(campaign,"campaign-entry",local_only=False)["public_url"]
-    member=GateEntry(db,telegram).prepare(campaign,"campaign-member",local_only=False)["public_url"]
-    from tumblrkit.campaign_channels import current_follow_allowed, tumblr_condition
-    condition=tumblr_condition(row,"この告知投稿のリブログ")
-    existing=("既存フォロワーの方は期間内のリブログでTumblr枠に応募できます。Telegramへの新規参加でダブルチャンス！"
-              if current_follow_allowed(row) else "既存フォロワーの方もTelegramへの新規参加で応募できます。")
-    bonus=f"両方の応募条件を達成して当選すると、賞品は合計{qty['both']}点！ 重複当選はありません。"
-    tumblr=(f"🎁 {title}\n\n{intro}\n賞品：{row['prize']}\n"
-            f"Tumblr枠：抽選で{counts['tumblr']}名（単独応募当選：{qty['tumblr']}点）\n"
-            f"応募条件：{condition}。Tumblrアカウントで応募できます。\n{apply}\n"
-            f"──────────\n🎁 ダブルチャンス！\nTelegram新規参加枠も{counts['telegram']}名（単独応募当選：{qty['telegram']}点）。\n{bonus}\n"
-            +existing+"アカウントをお持ちでない方は登録からご案内します。片方だけでも応募できます。\n"
-            +("Telegramから応募："+gate if gate else "Telegram応募リンク：未発行")+
-            f"\n締切：{when}\n運営")
+    from tumblrkit.campaign_publication import prepare_telegram_notice,tumblr_campaign_copy
+    tumblr=tumblr_campaign_copy(row,apply,intro=intro)
+    tg,buttons,application=prepare_telegram_notice(db,row,telegram,intro=intro)
     target=row.get("reblog_post_id")
     post_url=("https://"+row["owner_blog"]+".tumblr.com/post/"+target) if target and target!="pending" else None
-    from tumblrkit.campaign_publication import telegram_campaign_copy
-    tg,buttons=telegram_campaign_copy(row,gate,member)
     if row.get("result_mode")=="self_check":
         rule="\n抽選結果はご自身で確認。結果確認案内の送信完了から14日以内に受取手続きを完了しない場合は失効し、繰り上げはありません。" if row["claim_seconds"]==14*86400 else "\n抽選結果はご自身で確認。所定の受取期限までに手続きを完了してください。"
         tumblr=tumblr.removesuffix("\n運営")+rule+"\n運営"
-    if not gate or not member:tg+="\n応募リンク：GATE未接続のため未発行"
+    if not application:tg+="\n応募リンク：GATE未接続のため未発行"
     # Save two separate drafts. The Telegram draft cannot be published to Tumblr.
     saved=drafts.save(tumblr)
     drafts.set_meta(saved["id"],saved["text"],{"catalog":"campaign.02","campaign_id":campaign,"authoring":authoring,"destination":"tumblr"})
@@ -253,7 +241,7 @@ def _channel_campaign_copy(db,drafts,row,intro,authoring,telegram):
     return {"verified":True,"draft_id":saved["id"],"text":saved["text"],"telegram_draft_id":other["id"],
             "telegram_text":other["text"],"telegram_buttons":buttons,"authoring":authoring,
             "published":False,"notified":False,"public_url":gate,
-            "ready_for_release":bool(gate and member and (not target or post_url))}
+            "ready_for_release":bool(application and (not target or post_url))}
 
 def _notify(db, telegram, campaign_id, event_id):
     from tumblrkit.gate_entry_runtime import deliver_notice

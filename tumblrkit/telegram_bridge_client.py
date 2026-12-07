@@ -64,6 +64,10 @@ class LocalTelegramOwner:
         result=self.transport({"action":"campaign_capabilities","destination":topic})
         return isinstance(result,dict) and result.get("verified") is True and result.get("campaign_status") is True
 
+    def offer_campaign_bonus(self,topic,user,event,url,notice):
+        return self.transport({"action":"campaign_link_dm","destination":topic,"user_id":user,
+                               "operation_key":event,"text":url,"notice":notice})
+
     def campaign_status_dm(self,topic,user,event,text,link=None):
         payload={"action":"campaign_status_dm","destination":topic,"user_id":user,"operation_key":event,"text":text}
         if link is not None:payload["link_id"]=link

@@ -53,6 +53,7 @@ class IntegratedChannelTests(unittest.TestCase):
         a=p["action"]
         if a=="campaign_capabilities":return {"verified":True,"contract":"tumblr-gate-v1"}
         if a=="entry_link":return {"verified":True,"public_url":"https://t.me/GayBBS_bot?start=tc_"+p["link_id"]}
+        if a=="campaign_share":return {"verified":True,"public_url":"https://t.me/GayBBS_bot?start=tc_"+p["link_id"],"share_url":"https://t.me/GayBBS_bot?start=cs_"+"A"*24}
         if a=="entry_events":return {"verified":True,"events":[x for x in self.events.get(p["link_id"],[]) if int(x["seq"])>int(p["after"])]}
         if a=="member":return {"verified":p["user_id"] in self.join}
         if a=="entry_join_status":
@@ -164,13 +165,13 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertIn("フォロー済み",_reblog_field(c.terms(self.db,"copy")))
         result=perform("campaign.02",{"campaign_id":"copy"},drafts=DraftStore(Path(self.tmp.name)/"copy.sqlite"),
                        campaign_db=self.db,telegram=self.tg)
+        self.assertIn("フォロー済み",result["text"])
+        self.assertIn("リブログ",result["text"])
         for copy in (result["text"],result["telegram_text"]):
-            self.assertIn("フォロー済み",copy)
-            self.assertIn("リブログ",copy)
-            self.assertTrue("片方だけでも応募" in copy or "片方だけの応募でも有効" in copy)
+            self.assertNotIn("ダブルチャンス",copy)
             self.assertNotIn("新規フォロー",copy)
-        self.assertIn("既存フォロワー",result["text"])
-        self.assertIn("既存グループ会員",result["telegram_text"])
+        self.assertIn("フォロー済み",result["text"])
+        self.assertNotIn("新規参加",result["telegram_text"])
         # Simulate the old two-column table, with historical rows.
         self.db.execute("ALTER TABLE campaign_reblog_terms DROP COLUMN follow_policy")
         c.migrate_reblog_follow_policy(self.db)
@@ -284,15 +285,21 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(drafts.get(original["id"])["text"],original["text"])
         self.assertNotEqual(result["text"],result["telegram_text"])
         notice=result["telegram_text"]
-        self.assertLess(notice.index("Telegramから応募"),notice.index("ダブルチャンス"))
+        self.assertIn("下のボタンからご応募ください。",notice)
+        self.assertIn("賞品を抽選で1名様",notice)
+        self.assertNotIn("ダブルチャンス",notice)
+        self.assertNotIn("Tumblr",notice)
         self.assertNotIn("本人認証",notice)
         self.assertNotIn("本人確認",notice)
         self.assertNotIn("https://",notice)
-        self.assertEqual([row[0]["text"] for row in result["telegram_buttons"]],["Telegramから応募する","Tumblrでも応募する（ダブルチャンス）"])
+        self.assertEqual([row[0]["text"] for row in result["telegram_buttons"]],["🎁 Telegramから応募する","📢 キャンペーンを紹介する"])
         self.assertTrue(result["text"].startswith("承認済みの原稿\nTumblr応募・本人認証：https://"))
         self.assertTrue(result["text"].endswith("\n運営"))
         self.assertNotIn(LINK_MARKER,result["text"])
-        self.assertEqual(drafts.count(),3)
+        self.assertEqual(drafts.count(),4)
+        self.assertNotIn("本人認証",result["tumblr_revision_text"])
+        self.assertNotIn("https://t.me/",result["tumblr_revision_text"])
+        self.assertNotIn("ダブルチャンス",result["tumblr_revision_text"])
         self.assertEqual(result,perform("campaign.02",fields,drafts=drafts,campaign_db=self.db,telegram=self.tg,author=no_ai))
         ident=result["draft_id"]
         PublisherAdapter.ensure_schema(self.db)
@@ -315,16 +322,18 @@ class IntegratedChannelTests(unittest.TestCase):
         from tumblrkit.drafts import DraftStore
         from tumblrkit.campaign_participant import _view, _public_link
         import secrets
+        self.now=self.start
         self.owner.create("portable","別の景品",campaign_title="春の企画",deadline=self.deadline,winners=4,claim_seconds=60,
                           gate_topic_id="100",entry_mode="channels",owner_blog="owner",
                           channel_counts={"tumblr":2,"telegram":2,"both":0},
                           channel_quantities={"tumblr":1,"telegram":2,"both":3},channel_draw_mode="channel_bonus")
+        self.now=self.start+8
         original=self.transport
         sent={}
         def transport(p):
             if p["action"]=="campaign_capabilities":
                 return {"verified":True,"contract":"tumblr-gate-v1","account_link":True,"campaign_status":True}
-            if p["action"]=="campaign_status_dm":
+            if p["action"] in ("campaign_status_dm","campaign_link_dm"):
                 sent[p["operation_key"]]=p
                 return {"verified":True,"message_id":"90"}
             return original(p)
@@ -333,24 +342,43 @@ class IntegratedChannelTests(unittest.TestCase):
         result=perform("campaign.02",{"campaign_id":"portable"},drafts=drafts,campaign_db=self.db,telegram=self.tg)
         self.assertTrue(result["ready_for_release"])
         self.assertIn("春の企画",result["text"])
-        self.assertIn("既存フォロワー",result["text"])
-        self.assertIn("既存グループ会員",result["telegram_text"])
-        self.assertIn("当選：2点",result["text"])
+        self.assertIn("Tumblr応募ページ",result["text"])
+        self.assertIn("下のボタンからご応募ください。",result["telegram_text"])
+        self.assertNotIn("ダブルチャンス",result["text"])
+        self.assertNotIn("ダブルチャンス",result["telegram_text"])
+        self.assertNotIn("Telegram",result["text"])
+        self.assertNotIn("Tumblr",result["telegram_text"])
         self.assertNotEqual(result["draft_id"],result["telegram_draft_id"])
         self.assertEqual(drafts.meta_of(result["telegram_draft_id"])["destination"],"telegram")
-        member=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id='portable' AND source_post_id='campaign-member'").fetchone()[0]
-        gate=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id='portable' AND source_post_id='campaign-entry'").fetchone()[0]
+        gate=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id='portable' AND source_post_id='campaign-apply'").fetchone()[0]
         self.assertTrue(result["telegram_buttons"][0][0]["url"].endswith("tc_"+gate))
-        self.assertTrue(result["telegram_buttons"][1][0]["url"].endswith("tc_"+member))
-        # Existing group member is guided to Tumblr, never granted Telegram entry.
-        self.events[member]=[{"seq":"1","user_id":"55","opened_at":self.now-2,"username":"Member55"}]
+        self.assertIn("start=cs_",result["telegram_buttons"][1][0]["url"])
+        self.events[gate]=[{"seq":"1","user_id":"55","opened_at":self.now-2,"username":"Member55"},{"seq":"2","user_id":"56","opened_at":self.now-2,"username":"Member56"}]
         self.join["55"]=("unrelated",self.start-20)
-        self.sync._receive(member,"100",0)
-        self.sync._admit((member,1,"55","100",None,"portable"),self.now)
-        self.assertEqual(self.db.execute("SELECT state,reason FROM gate_entry_inbox WHERE link_id=?",(member,)).fetchone(),("rejected","campaign_existing_member"))
-        self.assertEqual(self.owner.entries("portable"),[])
-        self.assertEqual(len(sent),1)
-        self.assertIn("新規参加枠は対象外",next(iter(sent.values()))["text"])
+        self.sync._receive(gate,"100",0)
+        self.sync._admit((gate,1,"55","100",None,"portable"),self.now)
+        self.assertEqual(c.cohort(self.db,"portable","55"),"telegram")
+        self.sync._offer_reverse_link(self.now)
+        dm=next(p for p in sent.values() if p["action"]=="campaign_link_dm")
+        self.assertEqual(dm["user_id"],"55")
+        self.assertIn("ダブルチャンス",dm["notice"])
+        self.assertIn("合計3個",dm["notice"])
+        self.assertTrue(dm["text"].startswith("https://tumblr.hentaigay.org/participate?reverse="))
+        self.sync._admit((gate,2,"56","100",None,"portable"),self.now)
+        self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=? AND user_id='56'",(gate,)).fetchone(),("pending",))
+        self.join["56"]=("unrelated",self.now)
+        self.sync._admit((gate,2,"56","100",None,"portable"),self.now)
+        self.assertEqual(c.cohort(self.db,"portable","56"),"telegram")
+        # Tumblr-first existing member links only after the Tumblr evidence exists.
+        evidence=c.read_tumblr_identity(Provider(UUIDS[0]),"test","owner",clock=lambda:self.now)
+        self.assertTrue(c.record_tumblr(self.db,"portable",evidence,self.now)["qualified"])
+        consent=self.sync.prepare("portable","consent:"+"a"*32)["link_id"]
+        c.bind_link(self.db,"portable",consent,UUIDS[0],self.deadline,self.now-3)
+        self.events[consent]=[{"seq":"1","user_id":"57","opened_at":self.now-2,"username":"Member57"}]
+        self.join["57"]=("old",self.start-20)
+        self.sync._receive(consent,"100",0)
+        self.sync._admit((consent,1,"57","100",None,"portable"),self.now)
+        self.assertEqual(c.cohort(self.db,"portable","57"),"both")
         # Current follow state and missing provider time are distinct, never fabricated.
         for followed,duration,reason in ((False,2,"follow_missing"),(True,None,"follow_time_unknown"),(True,100,"existing_follower")):
             evidence=c.read_tumblr_identity(Provider(UUIDS[7],followed,duration),"test","owner",clock=lambda:self.now)
@@ -363,8 +391,8 @@ class IntegratedChannelTests(unittest.TestCase):
         _view(handler,self.db,_public_link(self.db,"portable"),self.now)
         self.assertIn("春の企画",handler.body)
         self.assertIn("Tumblrを初めて利用する方",handler.body)
-        self.assertIn("Telegramを初めて利用する方",handler.body)
-        self.assertIn("Telegramから応募する",handler.body)
+        self.assertNotIn("Telegramから応募する",handler.body)
+        self.assertNotIn("ダブルチャンスに応募する",handler.body)
 
     def test_generic_quantities_and_assistant_campaign_fixture(self):
         from tumblrkit.assistant import Assistant

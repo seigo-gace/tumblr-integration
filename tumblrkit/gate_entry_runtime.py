@@ -157,6 +157,20 @@ class GateEntry:
             self.db.execute("UPDATE campaign_reverse_links SET delivery_state='sent' "
                             "WHERE token_digest=? AND active_digest IS ? AND delivery_state IN ('sending','needs_reconcile')",(key,generation))
 
+    def _offer_bonus_dm(self,campaign,topic,user,event,url):
+        from tumblrkit import campaign_channels as c
+        send=getattr(self.telegram,"offer_campaign_bonus",None)
+        if c.current_member_application(self.db,campaign) and callable(send):
+            allocation=c.terms(self.db,campaign)
+            qty=allocation["quantities"]
+            condition=c.tumblr_condition(allocation,"対象キャンペーン投稿のリブログ")
+            notice=("🎉 応募が完了しました！\n\nTelegramキャンペーンへの応募を受け付けました。\n\n──────────\n\n"
+                    "🎁 ダブルチャンス！\n\nTumblrでも応募すると、当選時の賞品が増えるチャンス！\n\n"
+                    "応募条件\n・"+condition+"\n\n両方の応募条件を達成して当選すると、合計"+str(qty["both"])+"個プレゼント！\n\n"
+                    "Tumblrをお持ちでない方も新規登録から応募できます。\nTelegramだけの応募でも有効です。")
+            return send(topic,user,event,url,notice)
+        return self.telegram.offer_account_link(topic,user,event,url)
+
     def _offer_reverse_link(self,now):
         """One private link offer for a qualified Telegram-only applicant; never blind resend."""
         from tumblrkit import campaign_channels as c
@@ -195,7 +209,7 @@ class GateEntry:
         url=ORIGIN+"/participate?"+urlencode({"reverse":token})
         verified=False
         try:
-            result=method(topic,user,event,url)
+            result=self._offer_bonus_dm(campaign,topic,user,event,url)
             verified=isinstance(result,dict) and result.get("verified") is True
         except (OSError,ValueError,TypeError):pass
         with self.db:
@@ -232,7 +246,7 @@ class GateEntry:
                 "AND ct.state='open' AND ct.deadline>? AND a.active=1 AND e.status='entered' "
                 "AND EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=r.campaign_id AND x.applicant_id=r.telegram_user AND x.channel='telegram') "
                 "AND NOT EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=r.campaign_id AND x.applicant_id=r.telegram_user AND x.channel='tumblr')",(campaign,user,now)).fetchone()
-            eligible=(source in ("campaign-entry","campaign-member") and campaign_topic(self.db,campaign)==topic and existing and existing[1]+60<=opened<=now)
+            eligible=(source in ("campaign-entry","campaign-member","campaign-apply") and campaign_topic(self.db,campaign)==topic and existing and existing[1]+60<=opened<=now)
             if not eligible:
                 self.db.execute("UPDATE gate_entry_revisits SET state='rejected' WHERE link_id=? AND event_seq=?",(link,seq));return
             stable,_,deadline=existing
@@ -240,7 +254,7 @@ class GateEntry:
             self.db.execute("UPDATE gate_entry_revisits SET state='processed' WHERE link_id=? AND event_seq=?",(link,seq))
         verified=False
         try:
-            reply=method(topic,user,operation,ORIGIN+"/participate?"+urlencode({"reverse":token}))
+            reply=self._offer_bonus_dm(campaign,topic,user,operation,ORIGIN+"/participate?"+urlencode({"reverse":token}))
             verified=isinstance(reply,dict) and reply.get("verified") is True
         except (OSError,ValueError,TypeError):pass
         with self.db:
@@ -348,7 +362,14 @@ class GateEntry:
             group=channels.cohort(self.db,campaign,user)
             if self._entry_status_dm(campaign,topic,link,seq,user,group,now):finish("verified","campaign_status_delivered")
             return
-        evidence=GateEligibility(self.db,self.telegram).verified_evidence(campaign,user)
+        if bonus and channels.current_member_application(self.db,campaign) and source and (source[0] in ("campaign-apply","campaign-entry","campaign-member") or source[0].startswith("consent:")):
+            try:
+                proof=self.telegram.perform("telegram.check_membership",topic+":"+user,{})
+            except (OSError,ValueError,TypeError,PermissionError):return
+            evidence={"mode":"member"} if isinstance(proof,dict) and proof.get("verified") is True else None
+            if evidence is None:return  # wait for the existing approval questions and actual membership
+        else:
+            evidence=GateEligibility(self.db,self.telegram).verified_evidence(campaign,user)
         if evidence is None:
             if bonus:
                 check=getattr(self.telegram,"entry_join_status",None)
