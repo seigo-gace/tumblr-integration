@@ -232,7 +232,7 @@ class GateEntry:
                 "AND ct.state='open' AND ct.deadline>? AND a.active=1 AND e.status='entered' "
                 "AND EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=r.campaign_id AND x.applicant_id=r.telegram_user AND x.channel='telegram') "
                 "AND NOT EXISTS(SELECT 1 FROM campaign_channel_evidence x WHERE x.campaign_id=r.campaign_id AND x.applicant_id=r.telegram_user AND x.channel='tumblr')",(campaign,user,now)).fetchone()
-            eligible=(source in ("campaign-entry","campaign-member") and campaign_topic(self.db,campaign)==topic and existing and existing[1]+60<=opened<=now)
+            eligible=(source in ("campaign-entry","campaign-member","campaign-apply") and campaign_topic(self.db,campaign)==topic and existing and existing[1]+60<=opened<=now)
             if not eligible:
                 self.db.execute("UPDATE gate_entry_revisits SET state='rejected' WHERE link_id=? AND event_seq=?",(link,seq));return
             stable,_,deadline=existing
@@ -348,7 +348,14 @@ class GateEntry:
             group=channels.cohort(self.db,campaign,user)
             if self._entry_status_dm(campaign,topic,link,seq,user,group,now):finish("verified","campaign_status_delivered")
             return
-        evidence=GateEligibility(self.db,self.telegram).verified_evidence(campaign,user)
+        if bonus and source and source[0]=="campaign-apply":
+            try:
+                proof=self.telegram.perform("telegram.check_membership",topic+":"+user,{})
+            except (OSError,ValueError,TypeError,PermissionError):return
+            evidence={"mode":"member"} if isinstance(proof,dict) and proof.get("verified") is True else None
+            if evidence is None:return  # wait for the existing approval questions and actual membership
+        else:
+            evidence=GateEligibility(self.db,self.telegram).verified_evidence(campaign,user)
         if evidence is None:
             if bonus:
                 check=getattr(self.telegram,"entry_join_status",None)
