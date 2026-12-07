@@ -263,6 +263,47 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(len(promoted),2)
         self.assertEqual(self.owner.draw("bonus"),draw)
 
+    def test_owner_original_preparation_is_exact_and_idempotent(self):
+        from tumblrkit.catalog_operations import perform
+        from tumblrkit.drafts import DraftStore
+        from tumblrkit.campaign_publication import LINK_MARKER, validate_original_publication, bind_original_post
+        from tumblrkit.publisher_runtime import PublisherAdapter
+        self.owner.create("original","賞品",deadline=self.deadline,winners=2,gate_topic_id="100",
+                          entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":1,"telegram":1,"both":0},
+                          channel_draw_mode="channel_bonus",reblog_post_id="pending")
+        drafts=DraftStore(Path(self.tmp.name)/"private.sqlite")
+        original=drafts.save("承認済みの原稿\n"+LINK_MARKER+"\n運営")
+        fields={"campaign_id":"original","source_draft_id":original["id"]}
+        def no_ai(*args):
+            raise AssertionError("original must not be rewritten")
+        with self.assertRaisesRegex(ValueError,"campaign_gate_not_connected"):
+            perform("campaign.02",fields,drafts=drafts,campaign_db=self.db,telegram=None,author=no_ai)
+        self.assertEqual(drafts.count(),1)
+        result=perform("campaign.02",fields,drafts=drafts,campaign_db=self.db,telegram=self.tg,author=no_ai)
+        self.assertEqual(drafts.get(original["id"])["text"],original["text"])
+        self.assertEqual(result["text"],result["telegram_text"])
+        self.assertTrue(result["text"].startswith("承認済みの原稿\nTumblr応募・本人認証：https://"))
+        self.assertTrue(result["text"].endswith("\n運営"))
+        self.assertNotIn(LINK_MARKER,result["text"])
+        self.assertEqual(drafts.count(),3)
+        self.assertEqual(result,perform("campaign.02",fields,drafts=drafts,campaign_db=self.db,telegram=self.tg,author=no_ai))
+        ident=result["draft_id"]
+        PublisherAdapter.ensure_schema(self.db)
+        text,raw=self.db.execute("SELECT text,meta FROM operation_drafts WHERE id=?",(ident,)).fetchone()
+        validate_original_publication(self.db,ident,text,raw,"owner")
+        with self.assertRaisesRegex(ValueError,"campaign_original_publication_not_ready"):
+            validate_original_publication(self.db,ident,"リンクなし",raw,"owner")
+        with self.assertRaisesRegex(ValueError,"campaign_original_post_conflict"):
+            bind_original_post(self.db,ident,"123","different")
+        with self.db:
+            bind_original_post(self.db,ident,"123","owner")
+        self.assertEqual(c.terms(self.db,"original")["reblog_post_id"],"123")
+        self.assertEqual(c.terms(self.db,"original")["tumblr_follow_policy"],"current")
+        with self.assertRaisesRegex(ValueError,"campaign_original_post_conflict"):
+            bind_original_post(self.db,ident,"456","owner")
+        self.assertEqual(result,perform("campaign.02",fields,drafts=drafts,campaign_db=self.db,telegram=self.tg,author=no_ai))
+
     def test_reusable_entry_status_and_separate_notices(self):
         from tumblrkit.catalog_operations import perform
         from tumblrkit.drafts import DraftStore
