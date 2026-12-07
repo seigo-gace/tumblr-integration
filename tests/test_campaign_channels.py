@@ -167,7 +167,7 @@ class IntegratedChannelTests(unittest.TestCase):
         for copy in (result["text"],result["telegram_text"]):
             self.assertIn("フォロー済み",copy)
             self.assertIn("リブログ",copy)
-            self.assertIn("片方だけでも応募",copy)
+            self.assertTrue("片方だけでも応募" in copy or "片方だけの応募でも有効" in copy)
             self.assertNotIn("新規フォロー",copy)
         self.assertIn("既存フォロワー",result["text"])
         self.assertIn("既存グループ会員",result["telegram_text"])
@@ -282,7 +282,13 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(drafts.count(),1)
         result=perform("campaign.02",fields,drafts=drafts,campaign_db=self.db,telegram=self.tg,author=no_ai)
         self.assertEqual(drafts.get(original["id"])["text"],original["text"])
-        self.assertEqual(result["text"],result["telegram_text"])
+        self.assertNotEqual(result["text"],result["telegram_text"])
+        notice=result["telegram_text"]
+        self.assertLess(notice.index("Telegramから応募"),notice.index("ダブルチャンス"))
+        self.assertNotIn("本人認証",notice)
+        self.assertNotIn("本人確認",notice)
+        self.assertNotIn("https://",notice)
+        self.assertEqual([row[0]["text"] for row in result["telegram_buttons"]],["Telegramから応募する","Tumblrでも応募する（ダブルチャンス）"])
         self.assertTrue(result["text"].startswith("承認済みの原稿\nTumblr応募・本人認証：https://"))
         self.assertTrue(result["text"].endswith("\n運営"))
         self.assertNotIn(LINK_MARKER,result["text"])
@@ -333,7 +339,9 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertNotEqual(result["draft_id"],result["telegram_draft_id"])
         self.assertEqual(drafts.meta_of(result["telegram_draft_id"])["destination"],"telegram")
         member=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id='portable' AND source_post_id='campaign-member'").fetchone()[0]
-        self.assertTrue(result["telegram_buttons"][0][0]["url"].endswith("tc_"+member))
+        gate=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id='portable' AND source_post_id='campaign-entry'").fetchone()[0]
+        self.assertTrue(result["telegram_buttons"][0][0]["url"].endswith("tc_"+gate))
+        self.assertTrue(result["telegram_buttons"][1][0]["url"].endswith("tc_"+member))
         # Existing group member is guided to Tumblr, never granted Telegram entry.
         self.events[member]=[{"seq":"1","user_id":"55","opened_at":self.now-2,"username":"Member55"}]
         self.join["55"]=("unrelated",self.start-20)
