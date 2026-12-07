@@ -150,7 +150,7 @@ def validate_original_publication(db, draft_id, text, raw_meta, owner_blog):
     campaign=meta.get("campaign_id")
     allocation=terms(db,campaign)
     contest=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
-    if (meta.get("destination")!="tumblr" or not allocation or allocation["owner_blog"]!=owner_blog
+    if (meta.get("revision_only") is True or meta.get("destination")!="tumblr" or not allocation or allocation["owner_blog"]!=owner_blog
         or not contest or contest[0]!="open" or contest[1]<=int(time.time())):
         raise ValueError("campaign_original_publication_not_ready")
     from tumblrkit.campaign_participant import ORIGIN
