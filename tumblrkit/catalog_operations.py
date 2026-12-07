@@ -196,7 +196,7 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None, sourc
             text+=f"\n単独応募で当選：Tumblr {quantities['tumblr']}点／Telegram {quantities['telegram']}点。両方応募で当選：{quantities['both']}点。重複当選なし。"
         else:
             text+="\n"+"／".join(f"{labels[k]}：{counts[k]}名（{quantities[k]}点）" for k in labels if counts[k]>0)
-        text+="\nTumblr応募・両方の本人確認・結果確認："+public_url(db,campaign_id)
+        text+="\nTumblr応募・結果確認："+public_url(db,campaign_id)
     elif row["entry_mode"]=="new_join":
         text+="\n応募条件：この応募リンクから新規にGATE参加を完了すること（既存会員は対象外）。"
     from tumblrkit.gate_entry_runtime import GateEntry
@@ -232,7 +232,7 @@ def _channel_campaign_copy(db,drafts,row,intro,authoring,telegram):
     bonus=f"両方の応募条件を達成して当選すると、賞品は合計{qty['both']}点！ 重複当選はありません。"
     tumblr=(f"🎁 {title}\n\n{intro}\n賞品：{row['prize']}\n"
             f"Tumblr枠：抽選で{counts['tumblr']}名（単独応募当選：{qty['tumblr']}点）\n"
-            f"応募条件：{condition}。本人認証・応募へ。\n{apply}\n"
+            f"応募条件：{condition}。Tumblrアカウントで応募できます。\n{apply}\n"
             f"──────────\n🎁 ダブルチャンス！\nTelegram新規参加枠も{counts['telegram']}名（単独応募当選：{qty['telegram']}点）。\n{bonus}\n"
             +existing+"アカウントをお持ちでない方は登録からご案内します。片方だけでも応募できます。\n"
             +("Telegramから応募："+gate if gate else "Telegram応募リンク：未発行")+
