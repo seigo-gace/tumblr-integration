@@ -131,7 +131,6 @@ def prepare_original(db, drafts, row, source, telegram):
     if not gate or not member:
         raise ValueError("campaign_gate_not_connected")
     apply = public_url(db, campaign)
-    legacy_body = text.replace(LINK_MARKER, "Tumblr応募・本人認証："+apply+"\nTelegram新規参加："+gate)
     corrected_tumblr=tumblr_campaign_copy(row,apply,source_text=text)
     body=corrected_tumblr
     if len(body)>2000 or redact(body)!=body:

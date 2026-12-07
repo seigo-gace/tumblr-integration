@@ -168,7 +168,7 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertIn("フォロー済み",result["text"])
         self.assertIn("リブログ",result["text"])
         for copy in (result["text"],result["telegram_text"]):
-            self.assertNotIn("ダブルチャンス",copy)
+            self.assertIn("ダブルチャンス",copy)
             self.assertNotIn("新規フォロー",copy)
         self.assertIn("フォロー済み",result["text"])
         self.assertNotIn("新規参加",result["telegram_text"])
@@ -677,6 +677,20 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual([x["applicant_id"] for x in self.owner.entries("multi")],["43"])
         self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE user_id='44'").fetchone()[0],"rejected")
 
+    def test_cross_campaign_gate_visit_cannot_qualify_another_contest(self):
+        self.owner.create("other","別の賞品",deadline=self.deadline,winners=3,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC)
+        a=self.sync.prepare("multi","campaign-entry")["link_id"]
+        b=self.sync.prepare("other","campaign-entry")["link_id"]
+        self.events[a]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
+        self.events[b]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
+        self.sync._receive(a,"100",0)
+        self.sync._receive(b,"100",0)
+        with self.assertRaisesRegex(ValueError,"campaign_gate_visit_invalid"):
+            c.record_telegram(self.db,"multi",b,1,"45",{"mode":"new_join","link_id":a,"joined_at":self.now-1},self.now)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM campaign_entries WHERE campaign_id='multi' AND applicant_id='45'").fetchone())
+
+
 class ParticipantHttpTests(unittest.TestCase):
     def test_oauth_and_shipping_use_existing_app_without_owner_credentials(self):
         from tumblrkit.appserve import AppServer,build_release
@@ -810,16 +824,3 @@ class ParticipantHttpTests(unittest.TestCase):
                 self.assertIn("賞品：4点",body)
                 self.assertNotIn("participant-test-token",body)
 
-
-    def test_cross_campaign_gate_visit_cannot_qualify_another_contest(self):
-        self.owner.create("other","別の賞品",deadline=self.deadline,winners=3,
-                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC)
-        a=self.sync.prepare("multi","campaign-entry")["link_id"]
-        b=self.sync.prepare("other","campaign-entry")["link_id"]
-        self.events[a]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
-        self.events[b]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
-        self.sync._receive(a,"100",0)
-        self.sync._receive(b,"100",0)
-        with self.assertRaisesRegex(ValueError,"campaign_gate_visit_invalid"):
-            c.record_telegram(self.db,"multi",b,1,"45",{"mode":"new_join","link_id":a,"joined_at":self.now-1},self.now)
-        self.assertIsNone(self.db.execute("SELECT 1 FROM campaign_entries WHERE campaign_id='multi' AND applicant_id='45'").fetchone())

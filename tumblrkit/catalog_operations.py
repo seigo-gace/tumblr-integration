@@ -175,14 +175,18 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None, sourc
         from tumblrkit.campaign_publication import prepare_original
         return prepare_original(db,drafts,row,source_draft_id,telegram)
     if row.get("channel_draw_mode")=="channel_bonus":
-        if row.get("reblog_post_id")=="pending":
+        if row.get("reblog_post_id"):
             import hashlib,time
             from tumblrkit.campaign_publication import LINK_MARKER,prepare_original
             source=hashlib.sha256(("campaign-standard-source:"+campaign_id).encode()).hexdigest()[:32]
-            text="🎁 "+row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")+" 🎁\n"+LINK_MARKER+"\n運営"
             with drafts._connect() as store:
-                store.execute("INSERT OR IGNORE INTO operation_drafts(id,text,updated) VALUES(?,?,?)",(source,text,int(time.time())))
-            return prepare_original(db,drafts,row,source,telegram)
+                exists=store.execute("SELECT 1 FROM operation_drafts WHERE id=?",(source,)).fetchone()
+                if not exists and row.get("reblog_post_id")=="pending":
+                    text="🎁 "+row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")+" 🎁\n"+LINK_MARKER+"\n運営"
+                    import time
+                    store.execute("INSERT INTO operation_drafts(id,text,updated) VALUES(?,?,?)",(source,text,int(time.time())))
+                    exists=True
+            if exists:return prepare_original(db,drafts,row,source,telegram)
         return _channel_campaign_copy(db,drafts,row,"","fixed",telegram)
     when = datetime.fromtimestamp(row["deadline"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     intro, authoring = _author_intro(author, "campaign", {"prize":row["prize"]})
