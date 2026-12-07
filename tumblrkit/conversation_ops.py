@@ -14,7 +14,7 @@ from tumblrkit.official_controls import CONTROLS, perform as perform_control
 _BLANK = frozenset({"なし", "なし。", "ない", "-"})
 _INTS = frozenset({"deadline", "winners", "claim_seconds", "publish_at", "media_index", "threshold"})
 _LISTS = frozenset({"attachment_ids", "media_job_ids", "apply"})
-_OPTIONAL = frozenset({"apply", "destination", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities", "reblog_post_id", "channel_draw_mode", "campaign_title", "result_mode"})
+_OPTIONAL = frozenset({"source_draft_id", "apply", "destination", "gate_topic_id", "entry_mode", "channel_counts", "channel_quantities", "reblog_post_id", "channel_draw_mode", "campaign_title", "result_mode"})
 
 
 def _need(services, name):

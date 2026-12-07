@@ -58,8 +58,9 @@ def perform(action, payload, *, drafts, discovery=None, engagement=None,
         if engagement is None:
             raise ValueError("engagement_not_connected")
         return engagement.undo(payload["engagement_action"], payload["target"])
-    if action == "campaign.02" and keys == {"campaign_id"}:
-        return _campaign_copy(campaign_db, drafts, payload["campaign_id"], author=author, telegram=telegram)
+    if action == "campaign.02" and keys in ({"campaign_id"}, {"campaign_id","source_draft_id"}):
+        return _campaign_copy(campaign_db, drafts, payload["campaign_id"], author=author, telegram=telegram,
+                              source_draft_id=payload.get("source_draft_id"))
     if action == "campaign.08" and keys == {"campaign_id", "event_id"}:
         return _notify(campaign_db, telegram, payload["campaign_id"], payload["event_id"])
     if action == "referral.02" and keys == {"campaign_id", "referrer_id"}:
@@ -163,13 +164,16 @@ def _author_intro(author, kind, context):
     return text + "\n\n", "ai"
 
 
-def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None):
+def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None, source_draft_id=None):
     from tumblrkit.campaign_runtime import CampaignContest
     owner = CampaignContest(db)
     match = [row for row in owner.list_campaigns() if row["campaign_id"] == campaign_id]
     if len(match) != 1:
         raise ValueError("campaign_not_found")
     row = match[0]
+    if source_draft_id is not None:
+        from tumblrkit.campaign_publication import prepare_original
+        return prepare_original(db,drafts,row,source_draft_id,telegram)
     when = datetime.fromtimestamp(row["deadline"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     intro, authoring = _author_intro(author, "campaign", {"prize":row["prize"]})
     if row.get("channel_draw_mode")=="channel_bonus":

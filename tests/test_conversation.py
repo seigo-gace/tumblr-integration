@@ -17,6 +17,7 @@ SAMPLES = {
     "text": "本文: あいさつ",
     "expected_text": "現在の本文: 元の文",
     "draft_id": "下書きID: " + ("ab" * 16),
+    "source_draft_id": "原稿ID: " + ("cd" * 16),
     "target": "対象: demo",
     "query": "検索語: cat",
     "candidate_id": "候補ID: blog:1",
@@ -80,6 +81,8 @@ class Probe:
 
 class ConversationTests(unittest.TestCase):
     def test_campaign_result_mode_is_optional_and_new_labels_resolve(self):
+        self.assertNotIn("source_draft_id",_required("campaign.02"))
+        self.assertEqual(extract("原稿ID: "+("cd"*16)),{"source_draft_id":"cd"*16})
         self.assertNotIn("result_mode",_required("campaign.01"))
         self.assertNotIn("result_mode",_required("campaign.03"))
         self.assertEqual(extract("結果発表方式: 本人確認"),{"result_mode":"本人確認"})

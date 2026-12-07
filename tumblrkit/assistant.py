@@ -77,7 +77,7 @@ CATALOG_FIELDS = {
     "publisher.05": (frozenset({"draft_id"}), frozenset({"draft_id", "apply"})),
     "engagement.02": (frozenset({"candidate_id", "comment"}),),
     "engagement.07": (frozenset({"engagement_action", "target"}),),
-    "campaign.02": (frozenset({"campaign_id"}),),
+    "campaign.02": (frozenset({"campaign_id"}), frozenset({"campaign_id","source_draft_id"})),
     "campaign.08": (frozenset({"campaign_id"}), frozenset({"campaign_id", "event_id"})),
     "referral.02": (frozenset({"campaign_id", "referrer_id"}),),
     "referral.03": (

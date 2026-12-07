@@ -110,6 +110,13 @@ class DraftStore:
     @staticmethod
     def publication_digest(text, raw):
         authoring=DraftStore._authoring(raw)
+        try:
+            meta=json.loads(raw or "{}")
+        except (TypeError,ValueError):
+            meta={}
+        if isinstance(meta,dict) and meta.get("campaign_original") is True:
+            authoring["campaign_original"]={k:meta.get(k) for k in
+                ("campaign_id","source_draft_id","destination","buttons")}
         if not any(authoring.values()):
             return hashlib.sha256(text.encode("utf-8")).hexdigest()
         body=json.dumps([text,authoring],ensure_ascii=False,sort_keys=True,separators=(",",":"))

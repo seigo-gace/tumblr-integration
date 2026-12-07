@@ -184,6 +184,8 @@ class PublisherAdapter:
                                     (draft_id,)).fetchone()
                 if not original or DraftStore.publication_digest(*original)!=digest:
                     raise ValueError("tumblr_publish_draft_changed")
+                from tumblrkit.campaign_publication import validate_original_publication
+                validate_original_publication(db,draft_id,original[0],original[1],self.blog)
                 row=db.execute("SELECT digest,state,post_id FROM tumblr_publish_receipts "
                                "WHERE draft_id=?",(draft_id,)).fetchone()
                 if not row:
@@ -217,6 +219,9 @@ class PublisherAdapter:
                        "media_signature=COALESCE(?,media_signature) WHERE draft_id=?",
                        (state,post_id or row[0],int(time.time()),
                         json.dumps(signature,ensure_ascii=False,sort_keys=True) if signature is not None else None,draft_id))
+            if state=="verified":
+                from tumblrkit.campaign_publication import bind_original_post
+                bind_original_post(db,draft_id,post_id or row[0],self.blog)
             db.commit()
 
     def _media_parts(self,draft):
