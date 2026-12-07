@@ -19,6 +19,8 @@ def prepare_original(db, drafts, row, source, telegram):
     original = drafts.preview(source)
     if original["locked"] or drafts.meta_of(source).get("destination") == "telegram":
         raise ValueError("campaign_original_draft_locked")
+    if not row.get("reblog_post_id"):
+        raise ValueError("campaign_original_reblog_required")
     text = original["text"]
     if text.count(LINK_MARKER) != 1:
         raise ValueError("campaign_original_link_marker_required")
@@ -35,10 +37,6 @@ def prepare_original(db, drafts, row, source, telegram):
         raise ValueError("campaign_original_body_invalid")
     buttons = [[{"text":"Tumblrから応募する","url":member}],
                [{"text":"新規参加キャンペーンを紹介する","url":gate}]]
-    target = row.get("reblog_post_id")
-    if target and target!="pending":
-        buttons.insert(1,[{"text":"キャンペーン投稿を開く",
-                           "url":"https://"+row["owner_blog"]+".tumblr.com/post/"+target}])
     source_meta = drafts.meta_of(source)
     results = {}
     with closing(drafts._connect()) as store:
