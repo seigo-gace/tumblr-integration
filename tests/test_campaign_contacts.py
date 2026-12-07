@@ -368,6 +368,38 @@ class ContactTests(unittest.TestCase):
         self.assertIsNone(contacts.deliver_waiting_confirmation(self.db,mail,base+contacts.MAIL_DAY))
         self.assertEqual(mail.sent,[])
 
+    def test_dual_contact_does_not_block_telegram_notice_or_retention(self):
+        from tumblrkit import campaign_retention as retention
+        from unittest.mock import patch
+        subject=self.subjects[0]
+        mail=MailFixture()
+        self.assertEqual(contacts.choose_email(self.db,"test",subject,"fixture@example.com",1001,mail),"code_sent")
+        # Fixture models a previously saved Tumblr email and subsequent verified
+        # account merge; retain the old contact for retention/privacy accounting.
+        old="tumblr:"+subject
+        with self.db:
+            self.db.execute("INSERT INTO campaign_entries(campaign_id,applicant_id,entered_at,status) SELECT campaign_id,'45',entered_at,status FROM campaign_entries WHERE campaign_id='test' AND applicant_id=?",(old,))
+            self.db.execute("UPDATE campaign_channel_evidence SET applicant_id='45' WHERE campaign_id='test' AND subject=?",(subject,))
+            self.db.execute("INSERT INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at) VALUES('test','telegram','45','45',1002,1002)")
+            self.db.execute("DELETE FROM campaign_entries WHERE campaign_id='test' AND applicant_id=?",(old,))
+            self.db.execute("INSERT INTO campaign_email_wait VALUES('test',?,100000)",(subject,))
+        self.now=1101
+        self.owner.draw("test")
+        preview=self.owner.winner_notice_preview("test",mail=mail)
+        self.assertEqual(len(preview["notice_ids"]),1)
+        self.owner.authorize_winner_notices("test",preview["notice_ids"],mail=mail)
+        with patch("tumblrkit.campaign_contacts.quota_available_at",return_value=999999):
+            task=self.owner.next_authorized_notice()
+            self.assertIsNotNone(task)
+            self.assertIsNone(contacts.deliver_waiting_confirmation(self.db,mail,1101))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM campaign_email_wait WHERE campaign_id='test'").fetchone()[0],0)
+        with self.db:
+            self.db.execute("UPDATE campaign_notifications SET state='verified',updated_at=1102 WHERE event_id=?",(task["event_id"],))
+            # Recreate stale pre-merge wait to verify retention excludes it independently.
+            self.db.execute("INSERT INTO campaign_email_wait VALUES('test',?,999999)",(subject,))
+        retention.tick(self.db,1103)
+        self.assertEqual(retention.status(self.db,"test")["expires_at"],1102+retention.DAYS)
+
     def test_shipping_manual_delete_and_fourteen_day_campaign_retention(self):
         from tumblrkit import campaign_retention as retention
         from tumblrkit.campaign_participant import submit_shipping,_reveal

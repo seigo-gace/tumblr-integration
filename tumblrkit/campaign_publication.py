@@ -47,38 +47,54 @@ Tumblrをお持ちでない方も、新規登録から応募できます。
 
 運営"""
 
-def telegram_campaign_copy(row, gate, share, *, intro="", source_text=None):
-    """Public Telegram notice; cross-account bonus details are private after entry."""
+def _dual_notice(row, source, *, source_text=None):
+    """One channel-symmetric notice contract; no AI rewriting of the terms."""
     from datetime import datetime, timezone, timedelta
-    title=row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")
     counts=row["channel_counts"]
+    qty=row.get("channel_quantities",{"tumblr":1,"telegram":1,"both":2})
     when=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
-    age="\n\n※18歳以上の方が対象です。" if source_text and "※18歳以上の方が対象です。" in source_text else ""
-    heading=source_text.splitlines()[0] if source_text else f"🎁 {title}"
-    body=(heading+"\n\n"+(intro.strip()+"\n\n" if intro.strip() else "")+
-          f"{row['prize']}を抽選で{counts['telegram']}名様にプレゼント！\n\n"
-          "下のボタンからご応募ください。\n\n"
-          f"📅 応募締切：{when}"+age+"\n\n運営")
+    other="Tumblr" if source=="Telegram" else "Telegram"
+    key=source.lower()
+    title=row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")
+    heading=source_text.splitlines()[0] if source_text else "🎁 "+title+" 🎁"
     if row.get("campaign_id")=="newyear-2027-aroma":
-        body=APPROVED_NEWYEAR_TELEGRAM
+        heading=APPROVED_NEWYEAR_TELEGRAM.splitlines()[0]
+    extra=qty["both"]-qty[key]
+    if extra>0:
+        bonus=f"両方の応募条件を達成して当選した場合は、プレゼントをもう{extra}個追加！"
+    else:
+        bonus="両方の応募条件を達成した方も、当選は1回のみです。"
+    guide=("Tumblrをお持ちでない方も、新規登録から応募できます。" if source=="Telegram"
+           else "Telegramをお持ちでない方も、新規登録から応募できます。未参加の方は承認質問を通過してから応募できます。")
+    parts=[heading,
+           f"日頃の感謝を込めて、{row['prize']}をプレゼント！",
+           f"🎁 {source}応募枠：抽選で{counts[key]}名様",
+           f"🎁 {other}応募枠：抽選で{counts[other.lower()]}名様",
+           "──────────","🎊 さらにダブルチャンス！",
+           f"{source}だけでなく、{other}でも応募できます！",bonus,
+           f"合計{qty['both']}個プレゼントします！"]
+    if qty["telegram"]!=1 or qty["tumblr"]!=1:
+        parts.append(f"単独応募で当選した場合：Telegram {qty['telegram']}個、Tumblr {qty['tumblr']}個。")
+    parts.extend([guide,f"詳しい追加応募方法は、{source}応募完了後にご案内します。",
+                  "片方だけの応募でも有効です。","──────────",
+                  f"📅 応募締切：{when}","※18歳以上の方が対象です。","※重複当選はありません。","運営"])
+    return "\n\n".join(parts)
+
+
+def telegram_campaign_copy(row, gate, share, *, intro="", source_text=None):
+    body=_dual_notice(row,"Telegram",source_text=source_text)
     buttons=[]
     if gate:buttons.append([{"text":"🎁 Telegramから応募する","url":gate}])
     if share:buttons.append([{"text":"📢 キャンペーンを紹介する","url":share}])
     return body,buttons
 
+
 def tumblr_campaign_copy(row,apply,*,intro="",source_text=None):
-    from datetime import datetime,timezone,timedelta
     from tumblrkit.campaign_channels import tumblr_condition
-    counts=row["channel_counts"]
-    title=row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")
-    heading=source_text.splitlines()[0] if source_text else "🎁 "+title
-    age="\n\n※18歳以上の方が対象です。" if source_text and "※18歳以上の方が対象です。" in source_text else ""
-    when=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
-    return (heading+"\n\n"+(intro.strip()+"\n\n" if intro.strip() else "")+
-            f"{row['prize']}を抽選で{counts['tumblr']}名様にプレゼント！\n\n"
-            f"応募条件：{tumblr_condition(row,'この告知投稿のリブログ')}\n"
-            "Tumblr応募ページ："+apply+"\n\n"
-            f"📅 応募締切：{when}"+age+"\n\n運営")
+    body=_dual_notice(row,"Tumblr",source_text=source_text)
+    conditions="応募条件："+tumblr_condition(row,"この告知投稿のリブログ")+"\nTumblr応募ページ："+apply
+    return body.replace("\n\n運営","\n\n"+conditions+"\n\n運営")
+
 
 def prepare_telegram_notice(db,row,telegram,*,intro="",source_text=None):
     campaign=row["campaign_id"]
@@ -115,8 +131,8 @@ def prepare_original(db, drafts, row, source, telegram):
     if not gate or not member:
         raise ValueError("campaign_gate_not_connected")
     apply = public_url(db, campaign)
-    body = text.replace(LINK_MARKER, "Tumblr応募・本人認証："+apply+"\nTelegram新規参加："+gate)
     corrected_tumblr=tumblr_campaign_copy(row,apply,source_text=text)
+    body=corrected_tumblr
     if len(body)>2000 or redact(body)!=body:
         raise ValueError("campaign_original_body_invalid")
     telegram_body,buttons,application = prepare_telegram_notice(db,row,telegram,source_text=text)
@@ -134,12 +150,21 @@ def prepare_original(db, drafts, row, source, telegram):
             if drafts._has_publish_receipt(store,source):
                 raise ValueError("campaign_original_draft_locked")
             for destination in ("tumblr","telegram","tumblr_revision"):
-                version={"tumblr":"v1","telegram":"v6","tumblr_revision":"v4"}[destination]
-                ident=hashlib.sha256(("campaign-original-"+version+":"+campaign+":"+source+":"+destination).encode()).hexdigest()[:32]
+                version={"tumblr":"v7","telegram":"v7","tumblr_revision":"v7"}[destination]
+                def identity(v):return hashlib.sha256(("campaign-original-"+v+":"+campaign+":"+source+":"+destination).encode()).hexdigest()[:32]
+                if destination=="tumblr":
+                    historical=store.execute("SELECT text FROM operation_drafts WHERE id=?",(identity("v1"),)).fetchone()
+                    if historical:
+                        version="v1"
+                        body=historical[0]
+                elif destination=="telegram" and campaign=="newyear-2027-aroma" and telegram_body==APPROVED_NEWYEAR_TELEGRAM:
+                    version="v6"
+                ident=identity(version)
                 prepared_body=body if destination=="tumblr" else corrected_tumblr if destination=="tumblr_revision" else telegram_body
                 meta={"catalog":"campaign.02","campaign_id":campaign,"source_draft_id":source,
                       "destination":"tumblr" if destination=="tumblr_revision" else destination,"authoring":"owner_original","campaign_original":True}
                 if destination=="tumblr_revision":meta["revision_only"]=True
+                if destination=="tumblr" and version!="v1":meta["notice_format"]="dual_v1"
                 if destination=="tumblr":
                     meta.update({k:source_meta[k] for k in ("attachment_ids","media_job_ids","tags") if k in source_meta})
                 elif destination=="telegram":
@@ -181,8 +206,11 @@ def validate_original_publication(db, draft_id, text, raw_meta, owner_blog):
     public=db.execute("SELECT link_id FROM campaign_links WHERE campaign_id=? AND source_post_id='campaign-tumblr-entry'",(campaign,)).fetchone()
     links=db.execute("SELECT c.source_post_id,g.public_url FROM campaign_links c JOIN gate_entry_links g ON g.link_id=c.link_id WHERE c.campaign_id=? AND c.source_post_id IN ('campaign-entry','campaign-member')",(campaign,)).fetchall()
     found=dict(links)
+    standard=meta.get("notice_format")=="dual_v1"
     if (not public or ORIGIN+"/participate?link="+public[0] not in text or len(found)!=2
-        or not found.get("campaign-member") or not found.get("campaign-entry") or found["campaign-entry"] not in text
+        or not found.get("campaign-member") or not found.get("campaign-entry")
+        or (not standard and found["campaign-entry"] not in text)
+        or (standard and ("https://t.me/" in text or "詳しい追加応募方法は、Tumblr応募完了後にご案内します。" not in text))
         or LINK_MARKER in text):
         raise ValueError("campaign_original_publication_not_ready")
     receipt=db.execute("SELECT post_id FROM tumblr_publish_receipts WHERE draft_id=?",(draft_id,)).fetchone()

@@ -543,6 +543,15 @@ def _campaign_terms_view(contest,campaign_id):
 
 def _campaign_create(services, payload):
     contest=_contest(services)
+    payload=dict(payload)
+    counts=payload.get("channel_counts")
+    if (payload.get("entry_mode")=="channels" and isinstance(counts,dict)
+        and counts.get("both")==0 and counts.get("telegram",0)>0 and counts.get("tumblr",0)>0):
+        payload.setdefault("channel_draw_mode","channel_bonus")
+    if payload.get("channel_draw_mode")=="channel_bonus":
+        payload.setdefault("channel_quantities",{"tumblr":1,"telegram":1,"both":2})
+        payload.setdefault("reblog_post_id","pending")
+        payload.setdefault("result_mode","self_check")
     result = contest.create(
         payload["campaign_id"], payload["prize"], deadline=payload["deadline"],
         winners=payload["winners"], claim_seconds=payload["claim_seconds"],

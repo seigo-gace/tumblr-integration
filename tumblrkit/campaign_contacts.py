@@ -357,6 +357,10 @@ def choose_email(db,campaign,subject,email,now,mail,*,expected_wait=None):
 def deliver_waiting_confirmation(db,mail,now=None):
     """One previously requested confirmation; issue the code only at send time."""
     now=int(time.time()) if now is None else int(now)
+    # Merged applicants use their Telegram recipient. Do not send stale mail
+    # challenges or hold the retention clock for an obsolete route.
+    with db:
+        db.execute("DELETE FROM campaign_email_wait WHERE EXISTS(SELECT 1 FROM campaign_channel_evidence v WHERE v.campaign_id=campaign_email_wait.campaign_id AND v.subject=campaign_email_wait.subject AND v.channel='tumblr' AND v.applicant_id NOT LIKE 'tumblr:%')")
     if quota_available_at(db,now)>now:return None
     row=db.execute("SELECT w.campaign_id,w.subject,c.email,c.requested_at,w.retry_at FROM campaign_email_wait w JOIN campaign_notice_contacts c ON c.campaign_id=w.campaign_id AND c.subject=w.subject WHERE w.retry_at<=? AND c.method='email' AND c.verified_at IS NULL ORDER BY w.retry_at,c.requested_at,w.campaign_id,w.subject LIMIT 1",(now,)).fetchone()
     if row is None:return None
