@@ -757,7 +757,18 @@ class CampaignContest:
 
     def close(self,campaign_id):
         self._ident(campaign_id)
+        from tumblrkit import campaign_retention as retention
+        self.db.execute("PRAGMA secure_delete=ON")
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            retention.prepare(self.db,campaign_id)
+            lifecycle=retention.tracked(self.db,campaign_id)
+            if lifecycle is not None and lifecycle[2] is None:
+                now=int(self.clock())
+                if lifecycle[1] is None or now<lifecycle[1]:
+                    raise ValueError("campaign_retention_pending")
+                retention._purge(self.db,campaign_id,now)
+                return "closed"
             row=self.db.execute(
                 "UPDATE campaign_contests SET state='closed' "
                 "WHERE campaign_id=? AND state='drawn' RETURNING campaign_id",

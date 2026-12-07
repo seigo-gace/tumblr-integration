@@ -1,5 +1,6 @@
 """Campaign-only retention. No mailing, AI calls, or other campaign mutation."""
 import hashlib
+import re
 import time
 
 DAYS=14*86400
@@ -9,6 +10,12 @@ CREATE TABLE IF NOT EXISTS campaign_retention(
  completed_at INTEGER, expires_at INTEGER, purged_at INTEGER,
  shipped_count INTEGER NOT NULL DEFAULT 0,
  entrants_count INTEGER, winners_count INTEGER, claims_count INTEGER
+);
+CREATE TABLE IF NOT EXISTS campaign_bridge_retirements(
+ campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
+ topic_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('link','operation')),
+ identifier TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(campaign_id,topic_id,kind,identifier)
 );
 """
 
@@ -64,7 +71,11 @@ def status(db,campaign):
     row=db.execute("SELECT completed_at,expires_at,purged_at,shipped_count,entrants_count,winners_count,claims_count FROM campaign_retention WHERE campaign_id=?",(campaign,)).fetchone()
     result=dict(zip(("completed_at","expires_at","purged_at","shipped_count","entrants_count","winners_count","claims_count"),row)) if row else {}
     result["supported"]=bool(db.execute("SELECT 1 FROM campaign_contests c JOIN campaign_result_modes m ON m.campaign_id=c.campaign_id JOIN campaign_channel_terms t ON t.campaign_id=c.campaign_id WHERE c.campaign_id=? AND m.mode='self_check'",(campaign,)).fetchone())
-    result["claims"]=[{"applicant_id":r[0],"submitted_at":r[1]} for r in db.execute("SELECT applicant_id,submitted_at FROM campaign_shipping_claims WHERE campaign_id=? ORDER BY submitted_at,applicant_id",(campaign,))]
+    result["claims"]=[{"applicant_id":r[0],"submitted_at":r[1],"quantity":r[2]} for r in db.execute("SELECT s.applicant_id,s.submitted_at,COALESCE(a.quantity,1) FROM campaign_shipping_claims s LEFT JOIN campaign_channel_awards a ON a.campaign_id=s.campaign_id AND a.applicant_id=s.applicant_id WHERE s.campaign_id=? ORDER BY s.submitted_at,s.applicant_id",(campaign,))]
+    result["pending_units"]=sum(r["quantity"] for r in result["claims"])
+    result["bridge_cleanup_pending"]=db.execute("SELECT COUNT(*) FROM campaign_bridge_retirements WHERE campaign_id=? AND ready=1",(campaign,)).fetchone()[0]
+    if result.get("purged_at") is not None:
+        result["unshipped_count_at_purge"]=max(0,(result["claims_count"] or 0)-result["shipped_count"])
     return result
 
 def delete_shipping(db,campaign,applicant,submitted_at):
@@ -79,9 +90,49 @@ def delete_shipping(db,campaign,applicant,submitted_at):
             db.execute("UPDATE campaign_retention SET shipped_count=shipped_count+1 WHERE campaign_id=?",(campaign,))
     return {"deleted":deleted==1}
 
+def remember_bridge_link(db,campaign,topic,link):
+    if isinstance(topic,str) and re.fullmatch(r"[1-9][0-9]{0,12}",topic) and isinstance(link,str) and re.fullmatch(r"[A-Za-z0-9_-]{24}",link):
+        db.execute("INSERT OR IGNORE INTO campaign_bridge_retirements(campaign_id,topic_id,kind,identifier) VALUES(?,?,'link',?)",(campaign,topic,link))
+
+def _queue_bridge_retirement(db,campaign):
+    from tumblrkit.gate_entry_runtime import campaign_topic
+    topic=campaign_topic(db,campaign)
+    if not isinstance(topic,str) or not re.fullmatch(r"[1-9][0-9]{0,12}",topic):return
+    links=[r[0] for r in db.execute("SELECT g.link_id FROM gate_entry_links g JOIN campaign_links l ON l.link_id=g.link_id WHERE l.campaign_id=?",(campaign,))]
+    links.extend(r[0] for r in db.execute("SELECT telegram_link FROM campaign_notice_contacts WHERE campaign_id=? AND telegram_link IS NOT NULL",(campaign,)))
+    for link in links:remember_bridge_link(db,campaign,topic,link)
+    operations={r[0] for r in db.execute("SELECT n.event_id FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id WHERE o.campaign_id=?",(campaign,))}
+    digest=lambda s:hashlib.sha256(s.encode()).hexdigest()
+    for user,operation in db.execute("SELECT telegram_user,delivery_operation FROM campaign_reverse_links WHERE campaign_id=?",(campaign,)):
+        operations.add(digest("campaign-account-link:"+campaign+":"+user))
+        if operation:operations.add(operation)
+    for link,seq in db.execute("SELECT r.link_id,r.event_seq FROM gate_entry_revisits r JOIN campaign_links l ON l.link_id=r.link_id WHERE l.campaign_id=?",(campaign,)):
+        operations.add(digest(f"campaign-account-link-reissue:{link}:{seq}"))
+    for link,seq in db.execute("SELECT i.link_id,i.event_seq FROM gate_entry_inbox i JOIN campaign_links l ON l.link_id=i.link_id WHERE l.campaign_id=?",(campaign,)):
+        for kind in ("both","telegram","existing"):operations.add(digest(f"campaign-status:{link}:{seq}:{kind}"))
+    db.executemany("INSERT OR IGNORE INTO campaign_bridge_retirements(campaign_id,topic_id,kind,identifier) VALUES(?,?,'operation',?)",[(campaign,topic,op) for op in operations if isinstance(op,str) and re.fullmatch(r"[0-9a-f]{64}",op)])
+    db.execute("UPDATE campaign_bridge_retirements SET ready=1 WHERE campaign_id=?",(campaign,))
+
+def deliver_bridge_retirement(db,telegram):
+    """Local erasure never waits on Telegram. Retry opaque cleanup IDs, not DMs."""
+    send=getattr(telegram,"retire_campaign",None)
+    if not callable(send):return False
+    scope=db.execute("SELECT campaign_id,topic_id FROM campaign_bridge_retirements WHERE ready=1 ORDER BY campaign_id,topic_id LIMIT 1").fetchone()
+    if not scope:return False
+    rows=db.execute("SELECT kind,identifier FROM campaign_bridge_retirements WHERE campaign_id=? AND topic_id=? AND ready=1 ORDER BY kind,identifier LIMIT 50",scope).fetchall()
+    links=[value for kind,value in rows if kind=="link"]
+    operations=[value for kind,value in rows if kind=="operation"]
+    try:receipt=send(scope[1],links,operations)
+    except (OSError,ValueError,TypeError):return False
+    if not isinstance(receipt,dict) or receipt.get("verified") is not True or receipt.get("retired_links")!=len(links) or receipt.get("retired_operations")!=len(operations):return False
+    with db:
+        db.executemany("DELETE FROM campaign_bridge_retirements WHERE campaign_id=? AND topic_id=? AND kind=? AND identifier=? AND ready=1",[(*scope,kind,value) for kind,value in rows])
+    return True
+
 def _purge(db,campaign,now):
     # Deletion order respects the existing foreign keys; scope every statement
     # to this contest. Retain only non-personal campaign configuration/counts.
+    _queue_bridge_retirement(db,campaign)
     counts=db.execute("SELECT COUNT(*),COALESCE(SUM(status IN ('winner','claimed','expired')),0),COALESCE(SUM(status='claimed'),0) FROM campaign_entries WHERE campaign_id=?",(campaign,)).fetchone()
     addresses={hashlib.sha256(r[0].casefold().encode()).hexdigest() for r in db.execute("SELECT email FROM campaign_notice_contacts WHERE campaign_id=? AND email IS NOT NULL",(campaign,))}
     db.execute("UPDATE campaign_contests SET state='closed' WHERE campaign_id=?",(campaign,))

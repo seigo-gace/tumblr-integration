@@ -1879,11 +1879,12 @@ class AppServer:
                     pass
                 # Retention is independent of provider connectivity.
                 try:
-                    from tumblrkit.campaign_retention import tick
+                    from tumblrkit.campaign_retention import tick,deliver_bridge_retirement
                     from contextlib import closing
                     from tumblrkit.core import connect
                     with closing(connect(str(self.httpd.draft_store.path))) as db:
                         tick(db)
+                        deliver_bridge_retirement(db,self.httpd.assistant.bridge.adapters.get("telegram"))
                 except (sqlite3.Error,OSError,ValueError):
                     pass
         self.scheduler_thread=threading.Thread(target=process_schedules,daemon=True)

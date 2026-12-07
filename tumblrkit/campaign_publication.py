@@ -213,6 +213,12 @@ def validate_original_publication(db, draft_id, text, raw_meta, owner_blog):
         or (standard and ("https://t.me/" in text or "詳しい追加応募方法は、Tumblr応募完了後にご案内します。" not in text))
         or LINK_MARKER in text):
         raise ValueError("campaign_original_publication_not_ready")
+    # The existing publication reservation transaction must own the one original
+    # post per campaign, including unknown/in-flight receipts. Never repost.
+    for (other_meta,) in db.execute("SELECT d.meta FROM tumblr_publish_receipts r JOIN operation_drafts d ON d.id=r.draft_id WHERE r.draft_id<>?",(draft_id,)):
+        other=_original_meta(other_meta)
+        if other.get("campaign_id")==campaign and other.get("destination")=="tumblr" and other.get("revision_only") is not True:
+            raise ValueError("campaign_original_post_conflict")
     receipt=db.execute("SELECT post_id FROM tumblr_publish_receipts WHERE draft_id=?",(draft_id,)).fetchone()
     target=allocation.get("reblog_post_id")
     if target!="pending" and (not receipt or receipt[0]!=target):
