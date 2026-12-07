@@ -317,6 +317,7 @@ class GateEntry:
         url_link=None
         if kind=="both":
             text=f"🎊 {title}：ダブルチャンス応募完了！\n✓ Tumblr応募済み\n✓ Telegram応募済み\n当選時の賞品：合計{allocation['quantities']['both']}点。"
+            if c.confirmed_flow(self.db,campaign):text+="\n応募ページで抽選結果の通知方法（メール・Telegram）を選択してください。"
             url_link=_public_link(self.db,campaign)
         elif kind=="telegram":
             text=f"🎉 {title}：Telegram応募済みです。\nTumblrでも応募する場合は、あなた専用の応募案内DMから進んでください。紛失時は元のTelegram応募リンクを開き直してください。Telegram単独応募も有効です。"
@@ -472,8 +473,8 @@ def deliver_notice(db,telegram,campaign,event,*,mail=None):
     if item is None:raise ValueError("campaign_notification_not_pending")
     if item["state"]=="verified":
         return {"verified":True,"state":"verified","event_id":event,"message_ref":item["message_ref"]}
-    if item["applicant_id"].startswith("tumblr:"):
-        from tumblrkit.campaign_contacts import for_applicant,SMTPMail,EmailResultNotice
+    from tumblrkit.campaign_contacts import for_applicant,SMTPMail,EmailResultNotice,uses_contact_choice
+    if uses_contact_choice(db,campaign,item["applicant_id"]):
         contact=for_applicant(db,campaign,item["applicant_id"])
         if not contact or contact["verified_at"] is None or item["outcome"]!="result":raise ValueError("campaign_contact_not_connected")
         if contact["method"]=="email":
@@ -482,8 +483,12 @@ def deliver_notice(db,telegram,campaign,event,*,mail=None):
             messenger=EmailResultNotice(db,mail,contact["email"])
         else:
             topic=campaign_topic(db,campaign)
-            if not callable(getattr(telegram,"supports_notification_contact",None)) or not telegram.supports_notification_contact(topic):raise ValueError("campaign_messenger_not_connected")
-            messenger=TelegramContactNotice(telegram,topic,contact,db,item["applicant_id"])
+            if not contact["telegram_link"] and contact["telegram_user"]==item["applicant_id"] and not item["applicant_id"].startswith("tumblr:"):
+                if not capable(telegram,topic):raise ValueError("campaign_messenger_not_connected")
+                messenger=WinnerNotice(telegram,topic,item["applicant_id"],db)
+            else:
+                if not callable(getattr(telegram,"supports_notification_contact",None)) or not telegram.supports_notification_contact(topic):raise ValueError("campaign_messenger_not_connected")
+                messenger=TelegramContactNotice(telegram,topic,contact,db,item["applicant_id"])
     else:
         topic=campaign_topic(db,campaign)
         if not capable(telegram,topic):raise ValueError("campaign_messenger_not_connected")

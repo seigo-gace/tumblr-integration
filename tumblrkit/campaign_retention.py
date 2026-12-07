@@ -46,8 +46,13 @@ def _completion(db,campaign,now,manual=False):
     if row is None or row[0] is not None:return False
     state=db.execute("SELECT c.state FROM campaign_contests c JOIN campaign_result_modes m ON m.campaign_id=c.campaign_id JOIN campaign_channel_terms t ON t.campaign_id=c.campaign_id WHERE c.campaign_id=? AND m.mode='self_check'",(campaign,)).fetchone()
     if not state or state[0]!="drawn":return False
-    if db.execute("SELECT 1 FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id LEFT JOIN campaign_notification_authorizations a ON a.event_id=n.event_id WHERE o.campaign_id=? AND o.state='result' AND n.state!='verified' AND (a.event_id IS NOT NULL OR o.applicant_id NOT LIKE 'tumblr:%' OR EXISTS(SELECT 1 FROM campaign_channel_evidence v JOIN campaign_notice_contacts k ON k.campaign_id=v.campaign_id AND k.subject=v.subject WHERE v.campaign_id=o.campaign_id AND v.applicant_id=o.applicant_id AND v.channel='tumblr' AND k.verified_at IS NOT NULL)) LIMIT 1",(campaign,)).fetchone():return False
-    if db.execute("SELECT 1 FROM campaign_notice_contacts k LEFT JOIN campaign_email_wait w ON w.campaign_id=k.campaign_id AND w.subject=k.subject WHERE k.campaign_id=? AND k.verified_at IS NULL AND (w.subject IS NOT NULL OR k.expires_at>?) AND EXISTS(SELECT 1 FROM campaign_channel_evidence v WHERE v.campaign_id=k.campaign_id AND v.subject=k.subject AND v.channel='tumblr' AND v.applicant_id LIKE 'tumblr:%') LIMIT 1",(campaign,now)).fetchone():return False
+    from tumblrkit.campaign_contacts import uses_contact_choice,for_applicant
+    pending=db.execute("SELECT o.applicant_id,a.event_id FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id LEFT JOIN campaign_notification_authorizations a ON a.event_id=n.event_id WHERE o.campaign_id=? AND o.state='result' AND n.state!='verified'",(campaign,)).fetchall()
+    for applicant,authorized in pending:
+        if authorized is not None or not uses_contact_choice(db,campaign,applicant):return False
+        contact=for_applicant(db,campaign,applicant)
+        if contact and contact["verified_at"] is not None:return False
+        if contact and (contact["expires_at"] is not None and contact["expires_at"]>now or db.execute("SELECT 1 FROM campaign_email_wait w JOIN campaign_channel_evidence v ON v.campaign_id=w.campaign_id AND v.subject=w.subject WHERE w.campaign_id=? AND v.applicant_id=? AND v.channel='tumblr'",(campaign,applicant)).fetchone()):return False
     last=db.execute("SELECT MAX(n.updated_at) FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id WHERE o.campaign_id=? AND o.state='result' AND n.state='verified'",(campaign,)).fetchone()[0]
     if last is None and not manual:return False
     # A late timer/restart cannot extend retention beyond the final actual

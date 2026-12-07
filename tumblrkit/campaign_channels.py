@@ -3,6 +3,7 @@ Uses the existing contest/entry ledger. No user OAuth token is retained.
 Only the authenticated participant and the existing GATE owner supply evidence.
 """
 import hashlib
+import json
 import re
 import time
 from urllib.parse import urlencode
@@ -82,6 +83,10 @@ CREATE TABLE IF NOT EXISTS campaign_participant_sessions(
  campaign_id TEXT NOT NULL REFERENCES campaign_contests(campaign_id),
  tumblr_subject TEXT,
  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaign_pending_tumblr(
+ session_digest TEXT PRIMARY KEY REFERENCES campaign_participant_sessions(session_digest) ON DELETE CASCADE,
+ evidence TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS campaign_participant_status(
  session_digest TEXT PRIMARY KEY REFERENCES campaign_participant_sessions(session_digest) ON DELETE CASCADE,
@@ -496,7 +501,53 @@ def bind_reverse_session(db,session,key,now):
     db.execute("INSERT INTO campaign_reverse_sessions(session_digest,token_digest,generation_digest) VALUES(?,?,?)",(session,stable,key))
 
 
-def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
+def confirmed_flow(db,campaign):
+    """The adopted dual-channel self-check campaign; legacy notify rules stay intact."""
+    allocation=terms(db,campaign)
+    if not allocation or allocation.get("draw_mode")!="channel_bonus":return False
+    from tumblrkit.campaign_runtime import result_mode
+    return result_mode(db,campaign)=="self_check"
+
+
+def pending_tumblr(db,session):
+    row=db.execute("SELECT evidence FROM campaign_pending_tumblr WHERE session_digest=?",(session,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def stage_tumblr(db,campaign,session,evidence,now):
+    result=record_tumblr(db,campaign,evidence,now,preview=True)
+    with db:
+        if result["qualified"]:
+            db.execute("INSERT OR REPLACE INTO campaign_pending_tumblr VALUES(?,?)",(session,json.dumps(evidence,separators=(",",":"))))
+        else:
+            db.execute("DELETE FROM campaign_pending_tumblr WHERE session_digest=?",(session,))
+    return result
+
+
+def complete_tumblr(db,campaign,session,subject,now):
+    """Explicit browser action, session-bound proof, atomically consume candidate.
+    A failed additional-channel link never erases a completed solo entry.
+    """
+    with db:
+        if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+        stored=db.execute("SELECT campaign_id,tumblr_subject,expires_at FROM campaign_participant_sessions WHERE session_digest=?",(session,)).fetchone()
+        if not stored or stored[:2]!=(campaign,subject) or stored[2]<=now:
+            raise ValueError("campaign_identity_unverified")
+        open_window(db,campaign,now)
+        evidence=pending_tumblr(db,session)
+        if evidence is None:
+            applicant=applicant_for_tumblr(db,campaign,subject)
+            if applicant:return applicant
+            raise ValueError("campaign_entry_confirmation_required")
+        if evidence.get("subject")!=subject:raise ValueError("campaign_identity_unverified")
+        reverse=db.execute("SELECT COALESCE(generation_digest,token_digest) FROM campaign_reverse_sessions WHERE session_digest=?",(session,)).fetchone()
+        db.execute("DELETE FROM campaign_pending_tumblr WHERE session_digest=?",(session,))
+        result=record_tumblr(db,campaign,evidence,now,reverse_key=reverse[0] if reverse else None)
+        if not result["qualified"]:raise ValueError("campaign_entry_confirmation_required")
+        return applicant_for_tumblr(db,campaign,subject)
+
+
+def record_tumblr(db,campaign,evidence,now,*,reverse_key=None,preview=False):
     subject=evidence.get("subject") if isinstance(evidence,dict) else None
     if not isinstance(subject,str) or not UUID.fullmatch(subject):
         raise ValueError("campaign_tumblr_identity_unverified")
@@ -527,9 +578,11 @@ def record_tumblr(db,campaign,evidence,now,*,reverse_key=None):
             # The verified in-window reblog time is the admission evidence
             # for current-follow campaigns, not a fabricated follow start.
             if current_follow:evidence_at=at
-            db.execute("INSERT INTO campaign_reblog_evidence VALUES(?,?,?,?,?) "
+            if not preview:db.execute("INSERT INTO campaign_reblog_evidence VALUES(?,?,?,?,?) "
                        "ON CONFLICT(campaign_id,subject) DO UPDATE SET reblog_id=excluded.reblog_id,reblog_at=excluded.reblog_at",
                        (campaign,subject,target,rid,at))
+        if preview:
+            return {"qualified":True,"reason":"current_follow_and_reblog_verified" if current_follow else ("new_follow_and_reblog_verified" if target else "new_follow_verified")}
         row=db.execute("SELECT applicant_id FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND subject=?",
                        (campaign,subject)).fetchone()
         applicant=row[0] if row else "tumblr:"+subject

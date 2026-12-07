@@ -285,6 +285,13 @@ def for_applicant(db,campaign,applicant):
     row=db.execute("SELECT subject FROM campaign_channel_evidence WHERE campaign_id=? AND applicant_id=? AND channel='tumblr'",(campaign,applicant)).fetchone()
     return get(db,campaign,row[0]) if row else None
 
+def uses_contact_choice(db,campaign,applicant):
+    """Legacy Telegram applicants keep their direct DM; new duals choose."""
+    from tumblrkit import campaign_channels as c
+    if applicant.startswith("tumblr:"):return True
+    return c.confirmed_flow(db,campaign) and c.cohort(db,campaign,applicant)=="both"
+
+
 def _editable(db,campaign,subject):
     from tumblrkit import campaign_channels as c
     from tumblrkit.campaign_runtime import result_mode
@@ -292,7 +299,7 @@ def _editable(db,campaign,subject):
     if closed_for_contacts(db,campaign):raise ValueError("campaign_contact_locked")
     applicant=c.applicant_for_tumblr(db,campaign,subject)
     row=db.execute("SELECT state FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
-    if not applicant or not row or row[0]=="closed" or result_mode(db,campaign)!="self_check" or c.cohort(db,campaign,applicant)!="tumblr":
+    if not applicant or not row or row[0]=="closed" or result_mode(db,campaign)!="self_check" or c.cohort(db,campaign,applicant)!=("both" if c.confirmed_flow(db,campaign) else "tumblr"):
         raise ValueError("campaign_contact_not_available")
     if db.execute("SELECT 1 FROM campaign_notification_authorizations a JOIN campaign_outcomes o ON o.event_id=a.event_id WHERE o.campaign_id=? AND o.applicant_id=?",(campaign,applicant)).fetchone() or db.execute("SELECT 1 FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id WHERE o.campaign_id=? AND o.applicant_id=? AND n.state!='pending'",(campaign,applicant)).fetchone():
         raise ValueError("campaign_contact_locked")
@@ -357,10 +364,10 @@ def choose_email(db,campaign,subject,email,now,mail,*,expected_wait=None):
 def deliver_waiting_confirmation(db,mail,now=None):
     """One previously requested confirmation; issue the code only at send time."""
     now=int(time.time()) if now is None else int(now)
-    # Merged applicants use their Telegram recipient. Do not send stale mail
-    # challenges or hold the retention clock for an obsolete route.
+    # Old campaigns retained automatic Telegram routing after a merge; new
+    # confirmed-flow dual applicants may expressly select email.
     with db:
-        db.execute("DELETE FROM campaign_email_wait WHERE EXISTS(SELECT 1 FROM campaign_channel_evidence v WHERE v.campaign_id=campaign_email_wait.campaign_id AND v.subject=campaign_email_wait.subject AND v.channel='tumblr' AND v.applicant_id NOT LIKE 'tumblr:%')")
+        db.execute("DELETE FROM campaign_email_wait WHERE EXISTS(SELECT 1 FROM campaign_channel_evidence v WHERE v.campaign_id=campaign_email_wait.campaign_id AND v.subject=campaign_email_wait.subject AND v.channel='tumblr' AND v.applicant_id NOT LIKE 'tumblr:%' AND NOT EXISTS(SELECT 1 FROM campaign_channel_draw_modes m JOIN campaign_result_modes r ON r.campaign_id=m.campaign_id WHERE m.campaign_id=v.campaign_id AND m.mode='channel_bonus' AND r.mode='self_check'))")
     if quota_available_at(db,now)>now:return None
     row=db.execute("SELECT w.campaign_id,w.subject,c.email,c.requested_at,w.retry_at FROM campaign_email_wait w JOIN campaign_notice_contacts c ON c.campaign_id=w.campaign_id AND c.subject=w.subject WHERE w.retry_at<=? AND c.method='email' AND c.verified_at IS NULL ORDER BY w.retry_at,c.requested_at,w.campaign_id,w.subject LIMIT 1",(now,)).fetchone()
     if row is None:return None
@@ -382,9 +389,15 @@ def choose_telegram(db,campaign,subject,now,telegram):
     from tumblrkit.gate_entry_runtime import campaign_topic
     topic=campaign_topic(db,campaign)
     with db:
-        db.execute("BEGIN IMMEDIATE");_editable(db,campaign,subject)
+        db.execute("BEGIN IMMEDIATE");applicant=_editable(db,campaign,subject)
         old=get(db,campaign,subject)
         db.execute("DELETE FROM campaign_email_wait WHERE campaign_id=? AND subject=?",(campaign,subject))
+        from tumblrkit import campaign_channels as c
+        if c.confirmed_flow(db,campaign) and c.cohort(db,campaign,applicant)=="both":
+            # The linked Telegram account already has verified membership and
+            # identity. No redundant Bot linking or email is necessary.
+            db.execute("INSERT INTO campaign_notice_contacts(campaign_id,subject,method,telegram_user,verified_at,requested_at) VALUES(?,?,'telegram',?,?,?) ON CONFLICT(campaign_id,subject) DO UPDATE SET method='telegram',telegram_user=excluded.telegram_user,verified_at=excluded.verified_at,requested_at=excluded.requested_at,email=NULL,telegram_link=NULL,challenge=NULL,expires_at=NULL,attempts=0",(campaign,subject,applicant,now,now))
+            return None
         if old and old["method"]=="telegram" and old["verified_at"] is not None:return None
         if old and old["method"]=="telegram" and old["telegram_link"] and now<old["expires_at"]:
             link=old["telegram_link"]

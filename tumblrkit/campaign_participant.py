@@ -265,13 +265,25 @@ def _contact_panel(db,campaign,subject,link,now):
     html+='<input type="radio" id="notice-telegram" name="method" value="telegram" required'+checked_tg+'><label class="choice" for="notice-telegram">Telegramで受け取る</label><div></div>'
     html+='<input type="radio" id="notice-email" name="method" value="email" required'+checked_email+'><label class="choice" for="notice-email">メールで受け取る</label>'
     html+='<div class="email-fields"><label>メールアドレス <input name="email" type="email" maxlength="254" autocomplete="email" inputmode="email"></label><p>登録後に確認コードを入力してください。</p></div>'
-    html+='<div class="telegram-fields"><p>未連携の場合は、BotでTelegramの通知先を連携します。グループ参加や追加応募は不要です。</p></div>'
+    applicant=c.applicant_for_tumblr(db,campaign,subject)
+    dual=bool(applicant and c.cohort(db,campaign,applicant)=="both")
+    html+='<div class="telegram-fields"><p>'+("連携済みのTelegramアカウントに通知します。" if dual else "未連携の場合は、BotでTelegramの通知先を連携します。グループ参加や追加応募は不要です。")+'</p></div>'
     html+='</fieldset><button type="submit">通知方法を登録する</button></form>'
     if method=="email" and current["verified_at"] is None and current["challenge"] and current["expires_at"]>now:
         html+='<form method="post" action="/participate/contact/email">'+_hidden("link",link)+'<label>メール確認コード <input name="code" required maxlength="12" autocomplete="one-time-code"></label><button>メール通知先を確認する</button></form>'
     if method=="telegram" and current["verified_at"] is None and current["telegram_link"] and current["expires_at"]>now:
         html+='<form method="post" action="/participate/contact/telegram">'+_hidden("link",link)+'<button>Telegram連携を確認する</button></form>'
     return html+'</section>'
+
+def _bonus_form(db,campaign,link,allocation,current_member,*,confirmed=False):
+    intro="<h2>🎊 さらにダブルチャンス！</h2><p>Telegramでも応募すると、当選時の賞品は合計"+str(allocation["quantities"]["both"])+"点です。片方だけの応募でも有効です。</p>"+_telegram_guide()
+    form='<form method="post" action="/participate/link">'+_hidden("link",link)
+    if confirmed:
+        form+='<p>下のボタンを押すと、Tumblr応募を確定し、両アカウントの応募記録の連携に同意します。</p>'+_hidden("consent","yes")
+    else:
+        form+='<p><label><input type="checkbox" name="consent" value="yes" required>両方の応募を同一応募者として扱うため、Telegramアカウントと応募記録の連携に同意します。</label></p>'
+    return intro+form+('<button>🎁 ダブルチャンスに応募する</button></form>' if current_member or confirmed else '<button>Telegram新規参加へ</button></form>')
+
 
 def _view(handler,db,link,now,notice="",autoplay=False):
     campaign,prize,deadline,state=_public_campaign(db,link)
@@ -294,14 +306,23 @@ def _view(handler,db,link,now,notice="",autoplay=False):
     else:
         page+="<p>"+"、".join(labels[k]+"："+str(allocation["counts"][k])+"名（"+str(allocation["quantities"][k])+"点）" for k in c.COHORTS if allocation["counts"][k]>0)+"</p>"
     session=_session(db,handler,now)
+    confirmed=c.confirmed_flow(db,campaign)
     if state=="open" and now<deadline:
         page+=_tumblr_guide(allocation)
     if session and session[1]==campaign and session[2]:
         applicant=c.applicant_for_tumblr(db,campaign,session[2])
         row=_entry(db,campaign,applicant) if applicant else None
+        pending=confirmed and state=="open" and now<deadline and c.pending_tumblr(db,session[0])
+        if pending and (not row or db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()):
+            reverse=db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
+            page+="<h2>応募条件を確認しました！</h2><p>✓ フォロー済み<br>✓ リブログ済み</p><p>すべての応募条件を達成しています。</p>"
+            page+='<form method="post" action="/participate/complete">'+_hidden("link",link)+'<button>'+("ダブルチャンス応募を完了する" if reverse else "応募を完了する")+'</button></form>'
+            if not reverse:page+=_bonus_form(db,campaign,link,allocation,current_member,confirmed=True)
+            _page(handler,page)
+            return
         if row and result_mode(db,campaign)=="self_check" and state in ("drawn","closed"):
             page+=_result_panel(db,campaign,applicant,now,_hidden("link",link),autoplay)
-            if state=="drawn" and not retention.closed_for_contacts(db,campaign) and c.cohort(db,campaign,applicant)=="tumblr" and not (contacts.get(db,campaign,session[2]) or {}).get("verified_at"):
+            if state=="drawn" and not retention.closed_for_contacts(db,campaign) and c.cohort(db,campaign,applicant)==("both" if confirmed else "tumblr") and not (contacts.get(db,campaign,session[2]) or {}).get("verified_at"):
                 page+=_contact_panel(db,campaign,session[2],link,now)
         elif row:
             status={"entered":"応募済み","winner":"当選","waitlisted":"補欠","claimed":"受取手続き済み","expired":"受取期限切れ"}.get(row[0],"確認中")
@@ -311,12 +332,14 @@ def _view(handler,db,link,now,notice="",autoplay=False):
             if row[0]=="winner" and row[1] and now<row[1] and row[3]=="drawn":
                 page+="<p>賞品："+str(c.award(db,campaign,applicant)["quantity"])+"点</p>"+_shipping_form(_hidden("link",link))
             elif state=="open" and now<deadline and group=="tumblr":
-                if result_mode(db,campaign)=="self_check":page+=_contact_panel(db,campaign,session[2],link,now)
-                page+="<h2>🎉 Tumblr応募が完了しました！</h2><h2>🎁 ダブルチャンス！</h2><p>"+("Telegramでも応募すると、当選時の賞品は" if current_member else "Telegramも新規参加すると、当選時の賞品は")+str(allocation["quantities"]["both"])+"点です。片方だけの応募も有効です。</p>"+_telegram_guide()
-                page+=('<form method="post" action="/participate/link">'+_hidden("link",link)+
-                       '<p><label><input type="checkbox" name="consent" value="yes" required> '
-                       '両方の応募を同一応募者として扱うため、Telegramアカウントと応募記録の連携に同意します。</label></p>'
-                       +('<button>🎁 ダブルチャンスに応募する</button></form>' if current_member else '<button>Telegram新規参加へ</button></form>'))
+                if result_mode(db,campaign)=="self_check" and not confirmed:page+=_contact_panel(db,campaign,session[2],link,now)
+                page+="<h2>🎉 Tumblr応募が完了しました！</h2>"
+                if confirmed:
+                    page+="<p>メールアドレスの登録は不要です。抽選結果はTumblrの運営からのお知らせでご確認ください。</p>"
+                page+=_bonus_form(db,campaign,link,allocation,current_member,confirmed=confirmed)
+            elif state=="open" and now<deadline and group=="both" and confirmed:
+                page+="<h2>🎉 ダブルチャンス応募完了！</h2><p>✓ Tumblr応募完了<br>✓ Telegram応募完了</p><p>当選時の賞品：合計"+str(allocation["quantities"]["both"])+"点</p>"
+                page+=_contact_panel(db,campaign,session[2],link,now)
         else:
             if state=="open" and now<deadline:
                 record=db.execute("SELECT reason FROM campaign_participant_status WHERE session_digest=?",(session[0],)).fetchone()
@@ -335,11 +358,17 @@ def _view(handler,db,link,now,notice="",autoplay=False):
                 page+="<p>この企画の応募受付は終了しています。確認済みの応募記録はありません。</p>"
     if not session and state=="open" and now<deadline and not current_member:
         page+=_telegram_only(db,campaign)
+    if confirmed and session and session[1]==campaign and session[2] and row:
+        # Reuse the still-valid authenticated session, including result reveal.
+        _page(handler,page)
+        return
     page+=('<form method="post" action="/participate/start">'+_hidden("link",link)+
-           (_reblog_field(allocation) if state=="open" and now<deadline else "")+
-           '<p><label><input name="consent" value="yes" type="checkbox" required> '
-           '応募条件・結果確認に必要な範囲でTumblrアカウント情報を利用することに同意します。</label></p>'
-           '<button>Tumblrで応募・結果確認</button></form>')
+           (_reblog_field(allocation) if state=="open" and now<deadline else ""))
+    if confirmed:
+        page+='<p>ボタンを押すと、応募条件・結果確認に必要な範囲でTumblrアカウント情報を利用することに同意します。</p>'+_hidden("consent","yes")
+        page+='<button>'+("応募する" if state=="open" and now<deadline else "Tumblrで抽選結果を確認する")+'</button></form>'
+    else:
+        page+='<p><label><input name="consent" value="yes" type="checkbox" required>応募条件・結果確認に必要な範囲でTumblrアカウント情報を利用することに同意します。</label></p><button>Tumblrで応募・結果確認</button></form>'
     _page(handler,page)
 
 def callback_if_participant(handler,query):
@@ -386,7 +415,13 @@ def callback_if_participant(handler,query):
             current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
             if evidence is not None and current and current[0]=="open" and now<current[1]:
                 reverse=db.execute("SELECT COALESCE(generation_digest,token_digest) FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
-                result=c.record_tumblr(db,campaign,evidence,now,reverse_key=reverse[0] if reverse else None)
+                existing=c.applicant_for_tumblr(db,campaign,subject)
+                if c.confirmed_flow(db,campaign):
+                    # Do not register at OAuth callback. Existing entries remain
+                    # valid; a reverse bonus must still be explicitly confirmed.
+                    result=c.stage_tumblr(db,campaign,session[0],evidence,now) if (not existing or reverse) else {"qualified":True,"reason":"already_entered"}
+                else:
+                    result=c.record_tumblr(db,campaign,evidence,now,reverse_key=reverse[0] if reverse else None)
                 with db:
                     db.execute("INSERT OR REPLACE INTO campaign_participant_status VALUES(?,?)",(session[0],result["reason"]))
             elif not c.applicant_for_tumblr(db,campaign,subject):
@@ -473,7 +508,7 @@ def handle_get(handler,parts):
     return True
 
 def handle_post(handler,parts,same_origin):
-    if parts.path not in ("/participate/start","/participate/link","/participate/claim","/participate/result","/participate/contact","/participate/contact/email","/participate/contact/telegram"):return False
+    if parts.path not in ("/participate/start","/participate/complete","/participate/link","/participate/claim","/participate/result","/participate/contact","/participate/contact/email","/participate/contact/telegram"):return False
     if parts.query or not same_origin(handler):
         _error(handler,403);return True
     try:
@@ -556,12 +591,23 @@ def handle_post(handler,parts,same_origin):
                         c.bind_reverse_session(db,key,reverse_key,now)
                 handler._send(303,"","text/plain; charset=utf-8",
                               [("Location",start.url),("Set-Cookie",COOKIE+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800")])
+            elif parts.path=="/participate/complete":
+                data=_form(handler,{"link"});campaign,*_=_public_campaign(db,data["link"])
+                session=_session(db,handler,now)
+                if not c.confirmed_flow(db,campaign) or not session or session[1]!=campaign or not session[2]:
+                    raise ValueError("campaign_identity_unverified")
+                c.complete_tumblr(db,campaign,session[0],session[2],now)
+                handler._send(303,"","text/plain; charset=utf-8",[("Location","/participate?"+urlencode({"link":data["link"]}))])
             elif parts.path=="/participate/link":
                 data=_form(handler,{"link","consent"});campaign,*_=_public_campaign(db,data["link"])
                 session=_session(db,handler,now)
                 if data["consent"]!="yes" or not session or session[1]!=campaign or not session[2]:
                     raise ValueError("campaign_identity_consent_required")
                 subject=session[2];applicant=c.applicant_for_tumblr(db,campaign,subject)
+                if c.confirmed_flow(db,campaign) and not applicant:
+                    if db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone():
+                        raise ValueError("campaign_identity_already_linked")
+                    applicant=c.complete_tumblr(db,campaign,session[0],subject,now)
                 if not applicant or c.cohort(db,campaign,applicant)!="tumblr":
                     raise ValueError("campaign_identity_already_linked")
                 _,deadline=c.open_window(db,campaign,now)
