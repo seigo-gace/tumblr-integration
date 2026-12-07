@@ -101,7 +101,7 @@ def _reblog_field(allocation):
     condition=('対象ブログをフォロー済みの方はリブログだけで条件達成。未フォローの方は先にフォローしてください。期間内の'
                if c.current_follow_allowed(allocation) else '新規フォローと')
     return ('<p>'+condition+'<a href="'+_e(url)+'">対象投稿のリブログ</a>が必要です。</p>'
-            '<p>応募ボタンから、フォロー・リブログの状態を自動確認します。投稿URLの入力は不要です。</p>')
+            '<p>応募ボタンから、フォロー・リブログの状態を自動確認します。</p>')
 
 def _public_gate(db,campaign):
     row=db.execute("SELECT g.public_url FROM gate_entry_links g JOIN campaign_links l ON l.link_id=g.link_id "
@@ -346,14 +346,14 @@ def _view(handler,db,link,now,notice="",autoplay=False):
                 reason=record[0] if record else None
                 messages={"existing_follower":"いつもフォローありがとうございます。今回はTumblrの新規フォロワーが対象です。",
                           "follow_missing":"対象ブログのフォローを確認できません。フォロー後に再確認してください。",
-                          "follow_time_unknown":"フォロー時期を確認できませんでした。時間をおいて再認証してください。",
+                          "follow_time_unknown":"フォロー時期を確認できませんでした。時間をおいてもう一度ログインしてください。",
                           "campaign_reblog_not_verified":"対象投稿のリブログを確認できません。リブログと公開状態を確認して再応募してください。",
                           "campaign_reblog_check_unavailable":"現在リブログの確認ができません。時間をおいて応募ボタンから再試行してください。"}
                 if confirmed:
                     if reason=="follow_missing":page+="<p>フォロー：未確認<br>リブログ：未確認</p>"
                     elif reason=="campaign_reblog_not_verified":page+="<p>✓ フォロー済み<br>リブログ：未確認</p>"
                     elif reason=="campaign_reblog_check_unavailable":page+="<p>✓ フォロー済み<br>リブログ：確認処理を再試行してください。</p>"
-                page+="<p>"+_e(messages.get(reason,"応募条件を確認できませんでした。必要な操作を行って再認証してください。"))+"</p>"
+                page+="<p>"+_e(messages.get(reason,"応募条件を確認できませんでした。必要な操作を行い、もう一度確認してください。"))+"</p>"
                 if db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone():
                     page+="<p>成立済みのTelegram応募は取り消されません。ダブル応募の再試行は元のDMから進めてください。リンクを紛失した場合は元のTelegram応募リンクを開き直してください。</p>"
                 elif not current_member:
@@ -371,8 +371,10 @@ def _view(handler,db,link,now,notice="",autoplay=False):
     page+=('<form method="post" action="/participate/start">'+_hidden("link",link)+
            (_reblog_field(allocation) if state=="open" and now<deadline else ""))
     if confirmed:
-        page+='<p>ボタンを押すと、応募条件・結果確認に必要な範囲でTumblrアカウント情報を利用することに同意します。</p>'+_hidden("consent","yes")
-        page+='<button>'+("応募する" if state=="open" and now<deadline else "Tumblrで抽選結果を確認する")+'</button></form>'
+        applying=state=="open" and now<deadline
+        page+='<p>'+("Tumblrにログインして、フォロー・リブログを自動確認します。" if applying else "応募したTumblrアカウントでログインすると、抽選結果を確認できます。")+'</p>'
+        page+='<p><small>ログインして進むと、応募条件・結果確認に必要なアカウント情報の利用に同意したことになります。</small></p>'+_hidden("consent","yes")
+        page+='<button>'+("Tumblrにログインして応募する" if applying else "Tumblrにログインして結果を確認する")+'</button></form>'
     else:
         page+='<p><label><input name="consent" value="yes" type="checkbox" required>応募条件・結果確認に必要な範囲でTumblrアカウント情報を利用することに同意します。</label></p><button>Tumblrで応募・結果確認</button></form>'
     _page(handler,page)
@@ -494,11 +496,12 @@ def handle_get(handler,parts):
                 if parts.query.startswith("reverse="):
                     data=_query(parts.query,{"reverse"})
                     campaign,_user=c.reverse_target(db,c.digest(data["reverse"]),now)
-                    consent=('<p>ボタンを押すと両アカウントの応募情報の照合に同意します。</p>'+_hidden("consent","yes") if c.confirmed_flow(db,campaign) else '<p><label><input name="consent" value="yes" type="checkbox" required> 両アカウントの応募情報の照合に同意します。</label></p>')
+                    confirmed=c.confirmed_flow(db,campaign)
+                    consent=('<p>Tumblrにログインすると、Telegramの応募と自動で連携します。</p><p><small>ログインして進むと、両アカウントの応募情報の照合に同意したことになります。</small></p>'+_hidden("consent","yes") if confirmed else '<p><label><input name="consent" value="yes" type="checkbox" required> 両アカウントの応募情報の照合に同意します。</label></p>')
                     _page(handler,'<h1>Tumblrでも応募する</h1><p>Telegramの応募にTumblrの応募条件を追加します。追加応募をしなくても、成立済みのTelegram応募は有効です。</p>'+_tumblr_guide(c.terms(db,campaign))+
                           '<form method="post" action="/participate/start">'+_hidden("reverse",data["reverse"])+
                           _reblog_field(c.terms(db,campaign))+consent+
-                          '<button>Tumblrで応募する</button></form>')
+                          '<button>'+("Tumblrにログインして応募する" if confirmed else "Tumblrで応募する")+'</button></form>')
                 else:
                     data=_query(parts.query,{"link"});_view(handler,db,data["link"],now)
             else:
