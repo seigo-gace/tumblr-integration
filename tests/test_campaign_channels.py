@@ -264,6 +264,16 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(len(promoted),2)
         self.assertEqual(self.owner.draw("bonus"),draw)
 
+    def test_confirmed_newyear_notice_is_verbatim(self):
+        from tumblrkit.campaign_publication import telegram_campaign_copy
+        expected="🎍 2027年 お年玉プレゼントキャンペーン 🎍\n\n日頃の感謝を込めて、イエローミニアロマキットをプレゼント！\n\n🎁 Telegram応募枠：抽選で3名様\n\n🎁 Tumblr応募枠：抽選で3名様\n\n──────────\n\n🎊 さらにダブルチャンス！\n\nTelegramだけでなく、Tumblrでも応募できます！\n\n両方の応募条件を達成して当選した場合は、プレゼントをもう1個追加！\n\n合計2個プレゼントします！\n\nTumblrをお持ちでない方も、新規登録から応募できます。\n\n詳しい追加応募方法は、Telegram応募完了後にご案内します。\n\n片方だけの応募でも有効です。\n\n──────────\n\n📅 応募締切：2026年12月31日 23:59（日本時間）\n\n※18歳以上の方が対象です。\n\n※重複当選はありません。\n\n運営"
+        row={"campaign_id":"newyear-2027-aroma","prize":"イエローミニアロマキット",
+             "channel_counts":{"telegram":3,"tumblr":3,"both":0},"deadline":1798729200}
+        body,buttons=telegram_campaign_copy(row,"https://t.me/GayBBS_bot?start=tc_"+"A"*24,
+            "https://t.me/GayBBS_bot?start=cs_"+"B"*24,source_text="旧原稿",intro="変更しない")
+        self.assertEqual(body,expected)
+        self.assertEqual(len(buttons),2)
+
     def test_owner_original_preparation_is_exact_and_idempotent(self):
         from tumblrkit.catalog_operations import perform
         from tumblrkit.drafts import DraftStore
