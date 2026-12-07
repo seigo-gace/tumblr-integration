@@ -502,7 +502,7 @@ def bind_link(db,campaign,link,subject,expires,now):
         db.execute("INSERT INTO campaign_channel_links VALUES(?,?,?,?,NULL)",(link,campaign,subject,expires))
 
 def current_member_application(db,campaign):
-    return bool(db.execute("SELECT 1 FROM campaign_links WHERE campaign_id=? AND source_post_id='campaign-apply'",(campaign,)).fetchone())
+    return bool(db.execute("SELECT 1 FROM campaign_links c JOIN gate_entry_links g ON g.link_id=c.link_id WHERE c.campaign_id=? AND c.source_post_id='campaign-apply' AND g.public_url IS NOT NULL",(campaign,)).fetchone())
 
 def record_telegram(db,campaign,link,seq,user,evidence,now):
     """Called only after actual GATE new-join proof; not a browser input."""
