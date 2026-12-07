@@ -522,8 +522,8 @@ def record_telegram(db,campaign,link,seq,user,evidence,now):
                                   "WHERE i.link_id=? AND l.campaign_id=? AND i.user_id=? AND i.opened_at<=?",
                                   (evidence.get("link_id"),campaign,user,evidence["joined_at"])).fetchone()):
             raise ValueError("campaign_gate_join_unverified")
-        visit=db.execute("SELECT opened_at FROM gate_entry_inbox WHERE link_id=? AND event_seq=? AND user_id=?",
-                         (link,seq,user)).fetchone()
+        visit=db.execute("SELECT i.opened_at FROM gate_entry_inbox i JOIN campaign_links l ON l.link_id=i.link_id WHERE i.link_id=? AND i.event_seq=? AND i.user_id=? AND l.campaign_id=?",
+                         (link,seq,user,campaign)).fetchone()
         if not visit or not starts<=visit[0]<deadline:
             raise ValueError("campaign_gate_visit_invalid")
         binding=db.execute("SELECT tumblr_subject,expires_at,used_by FROM campaign_channel_links WHERE campaign_id=? AND link_id=?",

@@ -296,15 +296,18 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(drafts.get(original["id"])["text"],original["text"])
         self.assertNotEqual(result["text"],result["telegram_text"])
         notice=result["telegram_text"]
-        self.assertIn("下のボタンからご応募ください。",notice)
-        self.assertIn("賞品を抽選で1名様",notice)
-        self.assertNotIn("ダブルチャンス",notice)
-        self.assertNotIn("Tumblr",notice)
+        self.assertIn("Telegram応募枠：抽選で1名様",notice)
+        self.assertIn("Tumblr応募枠：抽選で1名様",notice)
+        self.assertIn("🎊 さらにダブルチャンス！",notice)
+        self.assertIn("詳しい追加応募方法は、Telegram応募完了後にご案内します。",notice)
         self.assertNotIn("本人認証",notice)
         self.assertNotIn("本人確認",notice)
         self.assertNotIn("https://",notice)
         self.assertEqual([row[0]["text"] for row in result["telegram_buttons"]],["🎁 Telegramから応募する","📢 キャンペーンを紹介する"])
-        self.assertTrue(result["text"].startswith("承認済みの原稿\nTumblr応募・本人認証：https://"))
+        self.assertTrue(result["text"].startswith("承認済みの原稿\n\n"))
+        self.assertIn("Tumblr応募ページ：https://",result["text"])
+        self.assertIn("詳しい追加応募方法は、Tumblr応募完了後にご案内します。",result["text"])
+        self.assertNotIn("https://t.me/",result["text"])
         self.assertTrue(result["text"].endswith("\n運営"))
         self.assertNotIn(LINK_MARKER,result["text"])
         self.assertEqual(drafts.count(),4)
@@ -317,7 +320,7 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertTrue(drafts.meta_of(result["tumblr_revision_draft_id"])["revision_only"])
         self.assertNotIn("本人認証",result["tumblr_revision_text"])
         self.assertNotIn("https://t.me/",result["tumblr_revision_text"])
-        self.assertNotIn("ダブルチャンス",result["tumblr_revision_text"])
+        self.assertIn("ダブルチャンス",result["tumblr_revision_text"])
         self.assertEqual(result,perform("campaign.02",fields,drafts=drafts,campaign_db=self.db,telegram=self.tg,author=no_ai))
         ident=result["draft_id"]
         PublisherAdapter.ensure_schema(self.db)
@@ -361,11 +364,12 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertTrue(result["ready_for_release"])
         self.assertIn("春の企画",result["text"])
         self.assertIn("Tumblr応募ページ",result["text"])
-        self.assertIn("下のボタンからご応募ください。",result["telegram_text"])
-        self.assertNotIn("ダブルチャンス",result["text"])
-        self.assertNotIn("ダブルチャンス",result["telegram_text"])
-        self.assertNotIn("Telegram",result["text"])
-        self.assertNotIn("Tumblr",result["telegram_text"])
+        for source,body in (("Tumblr",result["text"]),("Telegram",result["telegram_text"])):
+            self.assertIn("🎊 さらにダブルチャンス！",body)
+            self.assertIn("合計3個プレゼントします！",body)
+            self.assertIn("詳しい追加応募方法は、"+source+"応募完了後にご案内します。",body)
+            self.assertIn("単独応募で当選した場合：Telegram 2個、Tumblr 1個。",body)
+        self.assertNotIn("https://t.me/",result["text"])
         self.assertNotEqual(result["draft_id"],result["telegram_draft_id"])
         self.assertEqual(drafts.meta_of(result["telegram_draft_id"])["destination"],"telegram")
         gate=self.db.execute("SELECT link_id FROM campaign_links WHERE campaign_id='portable' AND source_post_id='campaign-apply'").fetchone()[0]
@@ -806,3 +810,16 @@ class ParticipantHttpTests(unittest.TestCase):
                 self.assertIn("賞品：4点",body)
                 self.assertNotIn("participant-test-token",body)
 
+
+    def test_cross_campaign_gate_visit_cannot_qualify_another_contest(self):
+        self.owner.create("other","別の賞品",deadline=self.deadline,winners=3,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC)
+        a=self.sync.prepare("multi","campaign-entry")["link_id"]
+        b=self.sync.prepare("other","campaign-entry")["link_id"]
+        self.events[a]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
+        self.events[b]=[{"seq":"1","user_id":"45","opened_at":self.now-2}]
+        self.sync._receive(a,"100",0)
+        self.sync._receive(b,"100",0)
+        with self.assertRaisesRegex(ValueError,"campaign_gate_visit_invalid"):
+            c.record_telegram(self.db,"multi",b,1,"45",{"mode":"new_join","link_id":a,"joined_at":self.now-1},self.now)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM campaign_entries WHERE campaign_id='multi' AND applicant_id='45'").fetchone())

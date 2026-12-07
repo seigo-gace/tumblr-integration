@@ -174,10 +174,18 @@ def _campaign_copy(db, drafts, campaign_id, *, author=None, telegram=None, sourc
     if source_draft_id is not None:
         from tumblrkit.campaign_publication import prepare_original
         return prepare_original(db,drafts,row,source_draft_id,telegram)
+    if row.get("channel_draw_mode")=="channel_bonus":
+        if row.get("reblog_post_id")=="pending":
+            import hashlib,time
+            from tumblrkit.campaign_publication import LINK_MARKER,prepare_original
+            source=hashlib.sha256(("campaign-standard-source:"+campaign_id).encode()).hexdigest()[:32]
+            text="🎁 "+row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")+" 🎁\n"+LINK_MARKER+"\n運営"
+            with drafts._connect() as store:
+                store.execute("INSERT OR IGNORE INTO operation_drafts(id,text,updated) VALUES(?,?,?)",(source,text,int(time.time())))
+            return prepare_original(db,drafts,row,source,telegram)
+        return _channel_campaign_copy(db,drafts,row,"","fixed",telegram)
     when = datetime.fromtimestamp(row["deadline"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     intro, authoring = _author_intro(author, "campaign", {"prize":row["prize"]})
-    if row.get("channel_draw_mode")=="channel_bonus":
-        return _channel_campaign_copy(db,drafts,row,intro,authoring,telegram)
     text = (intro + f"{row['prize']}\n応募締切: {when}\n当選人数: {row['winner_count']}\n"
             f"受取期限: {row['claim_seconds']}秒\n"
             "この文面は保存済みの企画条件から作成した下書きです。"
