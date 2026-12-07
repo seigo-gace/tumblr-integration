@@ -64,7 +64,10 @@ def status(db,campaign):
     row=db.execute("SELECT completed_at,expires_at,purged_at,shipped_count,entrants_count,winners_count,claims_count FROM campaign_retention WHERE campaign_id=?",(campaign,)).fetchone()
     result=dict(zip(("completed_at","expires_at","purged_at","shipped_count","entrants_count","winners_count","claims_count"),row)) if row else {}
     result["supported"]=bool(db.execute("SELECT 1 FROM campaign_contests c JOIN campaign_result_modes m ON m.campaign_id=c.campaign_id JOIN campaign_channel_terms t ON t.campaign_id=c.campaign_id WHERE c.campaign_id=? AND m.mode='self_check'",(campaign,)).fetchone())
-    result["claims"]=[{"applicant_id":r[0],"submitted_at":r[1]} for r in db.execute("SELECT applicant_id,submitted_at FROM campaign_shipping_claims WHERE campaign_id=? ORDER BY submitted_at,applicant_id",(campaign,))]
+    result["claims"]=[{"applicant_id":r[0],"submitted_at":r[1],"quantity":r[2]} for r in db.execute("SELECT s.applicant_id,s.submitted_at,COALESCE(a.quantity,1) FROM campaign_shipping_claims s LEFT JOIN campaign_channel_awards a ON a.campaign_id=s.campaign_id AND a.applicant_id=s.applicant_id WHERE s.campaign_id=? ORDER BY s.submitted_at,s.applicant_id",(campaign,))]
+    result["pending_units"]=sum(r["quantity"] for r in result["claims"])
+    if result.get("purged_at") is not None:
+        result["unshipped_count_at_purge"]=max(0,(result["claims_count"] or 0)-result["shipped_count"])
     return result
 
 def delete_shipping(db,campaign,applicant,submitted_at):

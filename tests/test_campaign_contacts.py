@@ -463,7 +463,26 @@ class ContactTests(unittest.TestCase):
         self.assertEqual(retention.complete_manually(self.db,"test",base)["expires_at"],base+retention.DAYS)
         self.assertFalse(retention.tick(self.db,base+retention.DAYS-1))
         self.assertEqual(len(retention.status(self.db,"test")["claims"]),1)
+        self.assertGreater(retention.status(self.db,"test")["pending_units"],0)
         self.assertTrue(retention.tick(self.db,base+retention.DAYS))
         self.assertEqual(retention.status(self.db,"test")["claims"],[])
+        self.assertEqual(retention.status(self.db,"test")["unshipped_count_at_purge"],1)
         self.assertEqual(len(self.owner.entries("other")),1)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
+
+    def test_close_cannot_bypass_result_delivery_or_retention(self):
+        from tumblrkit import campaign_retention as retention
+        self.now=1101
+        self.owner.draw("test")
+        with self.assertRaisesRegex(ValueError,"campaign_retention_pending"):
+            self.owner.close("test")
+        end=retention.complete_manually(self.db,"test",self.now)["expires_at"]
+        self.now=end-1
+        with self.assertRaisesRegex(ValueError,"campaign_retention_pending"):
+            self.owner.close("test")
+        self.assertEqual(len(self.owner.entries("test")),2)
+        self.now=end
+        self.assertEqual(self.owner.close("test"),"closed")
+        self.assertEqual(self.owner.entries("test"),[])
+        self.assertEqual(self.owner.close("test"),"already_closed")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])

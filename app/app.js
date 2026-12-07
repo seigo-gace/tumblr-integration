@@ -2707,9 +2707,11 @@
       state.textContent=data.purged_at?"個人情報削除済み":data.expires_at?
         "受取期限・削除予定："+adminDate(data.expires_at):
         data.supported===true?"結果通知完了後、14日間で受付終了・個人情報削除":"発送先登録："+data.claims.length+"件（14日ルール対象外）";
+      if(data.purged_at&&data.unshipped_count_at_purge>0)area.append(adminElement("p","削除時に発送済み登録のなかった受取申請："+data.unshipped_count_at_purge+"件"));
+      if(data.claims.length)area.append(adminElement("p","未処理："+data.claims.length+"件／賞品合計："+data.pending_units+"個。受取期限までに発送処理を完了してください。"));
       for(const claim of data.claims){
         const line=adminElement("div",undefined,"admin-shipment");
-        const label=adminElement("span",claim.applicant_id+"／登録："+adminDate(claim.submitted_at));
+        const label=adminElement("span",claim.applicant_id+"／賞品："+claim.quantity+"個／登録："+adminDate(claim.submitted_at));
         line.append(label);
         const button=adminButton(line,"発送済み・削除",async()=>{
           if(!window.confirm("発送済みですか？この応募者の氏名・郵便番号・住所を削除します。元に戻せません。"))return;
