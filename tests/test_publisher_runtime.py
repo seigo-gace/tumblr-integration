@@ -62,6 +62,45 @@ class PublisherRuntimeTests(unittest.TestCase):
             lambda:"sample-token",read_transport=self.provider,
             write_transport=self.provider,budget=self.budget)
 
+    def test_confirmed_campaign_result_announcement_uses_real_publisher_and_retention(self):
+        from types import SimpleNamespace
+        from tumblrkit.core import connect
+        from tumblrkit.campaign_runtime import CampaignContest
+        from tumblrkit import campaign_retention as retention,campaign_channels as channels
+        from tumblrkit.campaign_participant import public_url
+        from tumblrkit.campaign_publication import result_announcement_preview,publish_result_announcement
+        db=connect(str(self.drafts.path));self.addCleanup(db.close)
+        now=1000
+        contest=CampaignContest(db,clock=lambda:now)
+        contest.create("result-post","賞品",deadline=1100,winners=2,gate_topic_id="100",entry_mode="channels",
+            owner_blog="owner",channel_counts={"tumblr":1,"telegram":1,"both":0},channel_draw_mode="channel_bonus",
+            result_mode="self_check",reblog_post_id="123")
+        link=public_url(db,"result-post")
+        self.assertIsNone(result_announcement_preview(db,"result-post"))
+        self.assertTrue(channels.record_tumblr(db,"result-post",{"subject":"t:ResultFixture001","followed":True,"observed_at":1001,
+            "reblog_target":"123","reblog_id":"456","reblog_at":1001},1001)["qualified"])
+        now=1101
+        contest.draw("result-post")
+        preview=result_announcement_preview(db,"result-post")
+        self.assertIn(link,preview["text"])
+        self.assertNotIn("t:ResultFixture001",preview["text"])
+        self.assertFalse(retention.tick(db,now))
+        with self.assertRaises(ValueError):retention.complete_manually(db,"result-post",now)
+        adapter=SimpleNamespace(blog="owner",publisher=self.publisher)
+        with self.assertRaises(ValueError):publish_result_announcement(db,self.drafts,adapter,"result-post","0"*64)
+        self.assertEqual(self.provider.posts,[])
+        with __import__("unittest.mock",fromlist=["patch"]).patch("tumblrkit.campaign_publication.time.time",return_value=1102):
+            result=publish_result_announcement(db,self.drafts,adapter,"result-post",preview["digest"])
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["post_id"],self.provider.id)
+        self.assertEqual(len(self.provider.posts),1)
+        self.assertTrue(publish_result_announcement(db,self.drafts,adapter,"result-post",preview["digest"])["already_published"])
+        self.assertEqual(len(self.provider.posts),1)
+        self.assertIsNone(result_announcement_preview(db,"result-post"))
+        retention.tick(db,1103)
+        self.assertEqual(retention.status(db,"result-post")["expires_at"],1102+retention.DAYS)
+        self.assertEqual(channels.terms(db,"result-post")["reblog_post_id"],"123")
+
     def test_rich_publication_binds_metadata_and_uploads_exact_parts(self):
         from types import SimpleNamespace
         ident="1"*32

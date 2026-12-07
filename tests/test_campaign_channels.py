@@ -315,6 +315,34 @@ class IntegratedChannelTests(unittest.TestCase):
         promoted=self.owner.promote_expired("multi")
         self.assertEqual({c.award(self.db,"multi",u)["cohort"] for u in promoted},{"tumblr","telegram"})
         self.assertEqual(self.owner.draw("multi"),draw)
+    def test_confirmed_flow_candidate_is_not_an_entry_and_confirmation_is_session_bound(self):
+        self.owner.create("confirm-flow","賞品",deadline=self.deadline,winners=2,gate_topic_id="100",
+            entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":1,"both":0},
+            channel_draw_mode="channel_bonus",result_mode="self_check",reblog_post_id="123")
+        now=self.now+1
+        with self.db:
+            self.db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,?,?)",("session-a","confirm-flow",UUIDS[0],now+60))
+            self.db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,?,?)",("session-b","confirm-flow",UUIDS[1],now+60))
+        evidence={"subject":UUIDS[0],"blog_name":"example","followed":True,"earliest_follow_at":None,
+                  "observed_at":now,"reblog_target":"123","reblog_id":"456","reblog_at":now}
+        self.assertFalse(c.stage_tumblr(self.db,"confirm-flow","session-a",dict(evidence,followed=False),now)["qualified"])
+        self.assertIsNone(c.pending_tumblr(self.db,"session-a"))
+        self.assertTrue(c.stage_tumblr(self.db,"confirm-flow","session-a",evidence,now)["qualified"])
+        self.assertEqual(self.owner.entries("confirm-flow"),[])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM campaign_reblog_evidence WHERE campaign_id='confirm-flow'").fetchone()[0],0)
+        with self.assertRaises(ValueError):c.complete_tumblr(self.db,"confirm-flow","session-b",UUIDS[0],now)
+        with self.assertRaises(ValueError):c.complete_tumblr(self.db,"confirm-flow","session-b",UUIDS[1],now)
+        self.assertEqual(c.complete_tumblr(self.db,"confirm-flow","session-a",UUIDS[0],now),"tumblr:"+UUIDS[0])
+        self.assertEqual(c.complete_tumblr(self.db,"confirm-flow","session-a",UUIDS[0],now),"tumblr:"+UUIDS[0])
+        self.assertEqual(len(self.owner.entries("confirm-flow")),1)
+        self.assertIsNone(c.pending_tumblr(self.db,"session-a"))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM campaign_notice_contacts WHERE campaign_id='confirm-flow'").fetchone()[0],0)
+        evidence=dict(evidence,subject=UUIDS[1],reblog_id="457")
+        self.assertTrue(c.stage_tumblr(self.db,"confirm-flow","session-b",evidence,now)["qualified"])
+        with self.assertRaises(ValueError):c.complete_tumblr(self.db,"confirm-flow","session-b",UUIDS[1],self.deadline)
+        self.now=self.deadline+1
+        self.assertEqual(self.owner.draw("confirm-flow").participants,1)
+
     def test_channel_bonus_matching_and_legacy_unchanged(self):
         ranked=[("a","both"),("b","tumblr"),("c","telegram"),("d","both")]
         self.assertEqual(c.allocate_slots(ranked,{"tumblr":1,"telegram":1}),{"a":"telegram","b":"tumblr"})

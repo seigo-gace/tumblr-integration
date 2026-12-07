@@ -39,7 +39,9 @@ class ProviderFixture:
         if path.startswith("/v2/blog/owner.tumblr.com/notes?"):
             params=parse_qs(urlsplit(path).query)
             assert params["id"]==["123"] and params["mode"]==["reblogs_with_tags"]
-            ident={"t:BrowserFixture001":"456","t:BrowserFixture002":"789","t:BrowserFixture003":"790"}[self.subject]
+            ident={"t:BrowserFixture001":"456","t:BrowserFixture002":"789","t:BrowserFixture003":"790",
+                   "t:BrowserConfirm001":"801","t:BrowserConfirm002":"802","t:BrowserConfirm003":"803",
+                   "t:BrowserConfirm004":"804"}[self.subject]
             notes=[] if getattr(self,"missing_reblog",False) else [{"type":"reblog","blog_uuid":self.subject,"post_id":ident,"timestamp":int(time.time())}]
             return {"meta":{"status":200},"response":{"notes":notes}}
         if path.startswith("/v2/blog/"+self.subject+"/posts?"):
@@ -549,6 +551,104 @@ def main():
                     with closing(connect(dbpath)) as db:
                         assert all(channels.cohort(db,"contact-ui","tumblr:"+sub)=="tumblr" for sub in ("t:BrowserContact001","t:BrowserContact002"))
                     print("CHROMIUM_NOTIFICATION_RADIO_EMAIL_TELEGRAM=PASS",flush=True)
+                    # Adopted production-style campaign: explicit confirmation,
+                    # both application directions, selectable dual notifications.
+                    moment=int(time.time())
+                    with closing(connect(dbpath)) as db:
+                        owner=CampaignContest(db,clock=lambda:moment-10)
+                        owner.create("confirmed-ui","検証用賞品",deadline=moment+180,winners=2,claim_seconds=180,gate_topic_id="100",
+                            entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":1,"both":0},
+                            channel_draw_mode="channel_bonus",result_mode="self_check",reblog_post_id="123")
+                        confirmed_url=local_url(base,public_url(db,"confirmed-ui"))
+                        apply_link=GateEntry(db,gate).prepare("confirmed-ui","campaign-apply",local_only=False)["link_id"]
+                    solo=context();sp=solo.new_page()
+                    provider.subject="t:BrowserConfirm001"
+                    sp.goto(confirmed_url)
+                    sp.get_by_role("button",name="応募する",exact=True).click()
+                    expect(sp.get_by_text("応募条件を確認しました！")).to_be_visible()
+                    expect(sp.get_by_role("button",name="応募を完了する",exact=True)).to_be_visible()
+                    expect(sp.get_by_role("button",name="🎁 ダブルチャンスに応募する")).to_be_visible()
+                    with closing(connect(dbpath)) as db:assert CampaignContest(db).entries("confirmed-ui")==[]
+                    sp.get_by_role("button",name="応募を完了する",exact=True).click()
+                    expect(sp.get_by_text("Tumblr応募が完了しました！",exact=False)).to_be_visible()
+                    expect(sp.get_by_label("メールアドレス")).to_have_count(0)
+                    expect(sp.get_by_role("radio")).to_have_count(0)
+                    with closing(connect(dbpath)) as db:
+                        assert len(CampaignContest(db).entries("confirmed-ui"))==1
+                    sp.reload()
+                    expect(sp.get_by_text("あなたの結果：応募済み")).to_be_visible()
+                    print("CHROMIUM_CONFIRMED_SOLO_NO_EMAIL=PASS",flush=True)
+                    forward_ctx=context();fp=forward_ctx.new_page();provider.subject="t:BrowserConfirm002"
+                    fp.goto(confirmed_url)
+                    fp.get_by_role("button",name="応募する",exact=True).click()
+                    expect(fp.get_by_text("応募条件を確認しました！")).to_be_visible()
+                    fp.get_by_role("button",name="🎁 ダブルチャンスに応募する").click()
+                    href=fp.get_by_role("link",name="Telegramへ").get_attribute("href")
+                    link=parse_qs(urlsplit(href).query)["start"][0][3:]
+                    entry("confirmed-ui",link,"61")
+                    fp.goto(confirmed_url)
+                    expect(fp.get_by_text("ダブルチャンス応募完了！",exact=False)).to_be_visible()
+                    fp.get_by_role("radio",name="Telegramで受け取る").check()
+                    expect(fp.get_by_label("メールアドレス")).to_be_hidden()
+                    fp.get_by_role("button",name="通知方法を登録する").click()
+                    expect(fp.get_by_text("Telegram通知先連携済みです。",exact=True)).to_be_visible()
+                    with closing(connect(dbpath)) as db:
+                        from tumblrkit.campaign_contacts import get
+                        assert get(db,"confirmed-ui",provider.subject)["telegram_user"]=="61"
+                        assert channels.cohort(db,"confirmed-ui","61")=="both"
+                    print("CHROMIUM_CONFIRMED_FORWARD_DIRECT_TELEGRAM=PASS",flush=True)
+                    # Genuine GATE fixture admission first, then the existing
+                    # recipient-bound reverse capability, no duplicate applicant.
+                    entry("confirmed-ui",apply_link,"62")
+                    reverse_token=secrets.token_urlsafe(32)
+                    with closing(connect(dbpath)) as db:
+                        with db:
+                            db.execute("INSERT INTO campaign_reverse_links(token_digest,campaign_id,telegram_user,expires_at,used_subject,delivery_state,checked_at,issued_at) VALUES(?,?,?, ?,NULL,'sent',0,?)",
+                                (channels.digest(reverse_token),"confirmed-ui","62",moment+180,moment))
+                    reverse_ctx=context();rp=reverse_ctx.new_page();provider.subject="t:BrowserConfirm003"
+                    rp.goto(base+"/participate?"+urlencode({"reverse":reverse_token}))
+                    rp.get_by_role("button",name="Tumblrで応募する").click()
+                    expect(rp.get_by_role("button",name="ダブルチャンス応募を完了する")).to_be_visible()
+                    with closing(connect(dbpath)) as db:assert channels.cohort(db,"confirmed-ui","62")=="telegram"
+                    rp.get_by_role("button",name="ダブルチャンス応募を完了する").click()
+                    expect(rp.get_by_text("ダブルチャンス応募完了！",exact=False)).to_be_visible()
+                    rp.get_by_role("radio",name="メールで受け取る").check()
+                    expect(rp.get_by_label("メールアドレス")).to_be_visible()
+                    rp.get_by_label("メールアドレス").fill("confirmed@example.com")
+                    rp.get_by_role("button",name="通知方法を登録する").click()
+                    expect(rp.get_by_label("メール確認コード")).to_be_visible()
+                    code=mail.sent[-1][2].split("確認コード：")[1].splitlines()[0]
+                    rp.get_by_label("メール確認コード").fill(code)
+                    rp.get_by_role("button",name="メール通知先を確認する").click()
+                    expect(rp.get_by_text("メール通知先を確認しました。",exact=True)).to_be_visible()
+                    with closing(connect(dbpath)) as db:
+                        assert channels.cohort(db,"confirmed-ui","62")=="both"
+                        assert get(db,"confirmed-ui",provider.subject)["verified_at"] is not None
+                        assert len(CampaignContest(db).entries("confirmed-ui"))==3
+                        db.execute("UPDATE campaign_contests SET deadline=? WHERE campaign_id='confirmed-ui'",(int(time.time())-1,));db.commit()
+                        draw=CampaignContest(db).draw("confirmed-ui")
+                    print("CHROMIUM_CONFIRMED_REVERSE_EMAIL=PASS",flush=True)
+                    # Public result link identifies existing session, then reveals
+                    # the fixed outcome without another OAuth request.
+                    calls=provider.calls
+                    for browser_page,applicant in ((sp,"tumblr:t:BrowserConfirm001"),(fp,"61"),(rp,"62")):
+                        browser_page.goto(confirmed_url)
+                        expect(browser_page.get_by_role("button",name="抽選結果を確認する",exact=True)).to_be_visible()
+                        expect(browser_page.locator("video")).to_have_count(0)
+                        browser_page.get_by_role("button",name="抽選結果を確認する",exact=True).click()
+                        expect(browser_page.locator("video")).to_have_attribute("src","/participate/animation/"+("win" if applicant in draw.winners else "lose")+".mp4")
+                        if applicant in draw.winners:
+                            expect(browser_page.get_by_label("住所")).to_be_visible()
+                        else:expect(browser_page.get_by_label("住所")).to_have_count(0)
+                        browser_page.reload()
+                        expect(browser_page.locator("video")).to_have_attribute("src","/participate/animation/"+("win" if applicant in draw.winners else "lose")+".mp4")
+                    assert provider.calls==calls
+                    non=context();np=non.new_page();provider.subject="t:BrowserConfirm004"
+                    np.goto(confirmed_url)
+                    np.get_by_role("button",name="Tumblrで抽選結果を確認する").click()
+                    expect(np.get_by_text("応募記録が確認できませんでした。",exact=False)).to_be_visible()
+                    expect(np.locator("video")).to_have_count(0)
+                    print("CHROMIUM_CONFIRMED_PUBLIC_RESULT_IDENTITY_REUSE=PASS",flush=True)
                     browser.close()
                 tls.close()
 if __name__=="__main__":

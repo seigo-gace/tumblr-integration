@@ -368,6 +368,57 @@ class ContactTests(unittest.TestCase):
         self.assertIsNone(contacts.deliver_waiting_confirmation(self.db,mail,base+contacts.MAIL_DAY))
         self.assertEqual(mail.sent,[])
 
+    def test_confirmed_dual_contact_selection_controls_delivery_and_keeps_entry(self):
+        from unittest.mock import patch
+        from tumblrkit import campaign_retention as retention
+        self.owner.create("new-flow","賞品",deadline=1100,winners=2,gate_topic_id="100",entry_mode="channels",
+            owner_blog="owner",channel_counts={"tumblr":1,"telegram":1,"both":0},channel_draw_mode="channel_bonus",
+            result_mode="self_check",reblog_post_id="123")
+        public_url(self.db,"new-flow")
+        email,telegram,solo="t:NewContact001","t:NewContact002","t:NewContact003"
+        for index,sub in enumerate((email,telegram,solo)):
+            self.assertTrue(c.record_tumblr(self.db,"new-flow",{"subject":sub,"followed":True,"observed_at":1001,
+                "reblog_target":"123","reblog_id":str(456+index),"reblog_at":1001},1001)["qualified"])
+        with self.db:
+            for sub,user in ((email,"51"),(telegram,"52")):
+                c._entry(self.db,"new-flow",user,1002)
+                self.db.execute("UPDATE campaign_channel_evidence SET applicant_id=? WHERE campaign_id='new-flow' AND subject=?",(user,sub))
+                self.db.execute("INSERT INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at) VALUES('new-flow','telegram',?,?,1002,1002)",(user,user))
+                self.db.execute("DELETE FROM campaign_entries WHERE campaign_id='new-flow' AND applicant_id=?",("tumblr:"+sub,))
+        mail=MailFixture()
+        with self.assertRaises(ValueError):contacts.choose_email(self.db,"new-flow",solo,"solo@example.com",1003,mail)
+        self.assertEqual(contacts.choose_email(self.db,"new-flow",email,"dual@example.com",1003,mail),"code_sent")
+        code=mail.sent[0][2].split("確認コード：")[1].splitlines()[0]
+        self.assertTrue(contacts.confirm_email(self.db,"new-flow",email,code,1004))
+        # No additional Bot handshake for an already verified Telegram entrant.
+        self.assertIsNone(contacts.choose_telegram(self.db,"new-flow",telegram,1003,None))
+        self.assertEqual(contacts.get(self.db,"new-flow",telegram)["telegram_user"],"52")
+        self.assertEqual(len(self.owner.entries("new-flow")),3)
+        self.now=1101
+        self.owner.draw("new-flow")
+        preview=self.owner.winner_notice_preview("new-flow",mail=mail)
+        self.assertEqual(len(preview["notice_ids"]),2)
+        self.owner.authorize_winner_notices("new-flow",preview["notice_ids"],mail=mail)
+        class DirectTG(TelegramFixture):
+            def campaign_capabilities(inner,topic):return topic=="100"
+            def winner_dm(inner,topic,user,event,text):
+                self.assertEqual(user,"52")
+                inner.sent[event]=text
+                return {"verified":True,"message_id":"101"}
+        tg=DirectTG()
+        with patch("tumblrkit.campaign_runtime.time.time",return_value=1102),patch("tumblrkit.campaign_contacts.time.time",return_value=1102):
+            for _ in range(2):self.assertTrue(deliver_authorized_notice(self.db,tg,mail=mail)["verified"])
+        self.assertEqual(len(mail.sent),2)
+        self.assertEqual(len(tg.sent),1)
+        self.assertIn("抽選結果を確認",mail.sent[-1][2])
+        self.assertNotIn("当選",mail.sent[-1][2])
+        self.assertFalse(retention.tick(self.db,1103))
+        self.assertIsNone(retention.status(self.db,"new-flow")["expires_at"])
+        # Fixture for independently verified public notice, not a live post.
+        with self.db:self.db.execute("INSERT INTO campaign_result_announcements VALUES('new-flow',?,?,?)",("a"*32,"999",1104))
+        retention.tick(self.db,1105)
+        self.assertEqual(retention.status(self.db,"new-flow")["expires_at"],1104+retention.DAYS)
+
     def test_dual_contact_does_not_block_telegram_notice_or_retention(self):
         from tumblrkit import campaign_retention as retention
         from unittest.mock import patch

@@ -349,13 +349,19 @@ def _view(handler,db,link,now,notice="",autoplay=False):
                           "follow_time_unknown":"フォロー時期を確認できませんでした。時間をおいて再認証してください。",
                           "campaign_reblog_not_verified":"対象投稿のリブログを確認できません。リブログと公開状態を確認して再応募してください。",
                           "campaign_reblog_check_unavailable":"現在リブログの確認ができません。時間をおいて応募ボタンから再試行してください。"}
+                if confirmed:
+                    if reason=="follow_missing":page+="<p>フォロー：未確認<br>リブログ：未確認</p>"
+                    elif reason=="campaign_reblog_not_verified":page+="<p>✓ フォロー済み<br>リブログ：未確認</p>"
+                    elif reason=="campaign_reblog_check_unavailable":page+="<p>✓ フォロー済み<br>リブログ：確認処理を再試行してください。</p>"
                 page+="<p>"+_e(messages.get(reason,"応募条件を確認できませんでした。必要な操作を行って再認証してください。"))+"</p>"
                 if db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone():
                     page+="<p>成立済みのTelegram応募は取り消されません。ダブル応募の再試行は元のDMから進めてください。リンクを紛失した場合は元のTelegram応募リンクを開き直してください。</p>"
                 elif not current_member:
                     page+=_telegram_only(db,campaign)
             else:
-                page+="<p>応募記録が確認できませんでした。応募したTumblrアカウントをご確認ください。</p>"
+                if state=="open":
+                    page+="<p>応募受付は終了しました。抽選結果の発表をお待ちください。</p>"
+                else:page+="<p>応募記録が確認できませんでした。応募したTumblrアカウントをご確認ください。</p>"
     if not session and state=="open" and now<deadline and not current_member:
         page+=_telegram_only(db,campaign)
     if confirmed and session and session[1]==campaign and session[2] and row:
