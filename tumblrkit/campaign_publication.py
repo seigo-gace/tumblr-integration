@@ -12,6 +12,41 @@ from tumblrkit.gate_entry_runtime import GateEntry
 
 LINK_MARKER = "※応募リンクは公開前に確定します。"
 
+# Exact owner-approved Telegram notice, 2026-12-07.
+APPROVED_NEWYEAR_TELEGRAM = """🎍 2027年 お年玉プレゼントキャンペーン 🎍
+
+日頃の感謝を込めて、イエローミニアロマキットをプレゼント！
+
+🎁 Telegram応募枠：抽選で3名様
+
+🎁 Tumblr応募枠：抽選で3名様
+
+──────────
+
+🎊 さらにダブルチャンス！
+
+Telegramだけでなく、Tumblrでも応募できます！
+
+両方の応募条件を達成して当選した場合は、プレゼントをもう1個追加！
+
+合計2個プレゼントします！
+
+Tumblrをお持ちでない方も、新規登録から応募できます。
+
+詳しい追加応募方法は、Telegram応募完了後にご案内します。
+
+片方だけの応募でも有効です。
+
+──────────
+
+📅 応募締切：2026年12月31日 23:59（日本時間）
+
+※18歳以上の方が対象です。
+
+※重複当選はありません。
+
+運営"""
+
 def telegram_campaign_copy(row, gate, share, *, intro="", source_text=None):
     """Public Telegram notice; cross-account bonus details are private after entry."""
     from datetime import datetime, timezone, timedelta
@@ -24,6 +59,8 @@ def telegram_campaign_copy(row, gate, share, *, intro="", source_text=None):
           f"{row['prize']}を抽選で{counts['telegram']}名様にプレゼント！\n\n"
           "下のボタンからご応募ください。\n\n"
           f"📅 応募締切：{when}"+age+"\n\n運営")
+    if row.get("campaign_id")=="newyear-2027-aroma":
+        body=APPROVED_NEWYEAR_TELEGRAM
     buttons=[]
     if gate:buttons.append([{"text":"🎁 Telegramから応募する","url":gate}])
     if share:buttons.append([{"text":"📢 キャンペーンを紹介する","url":share}])
@@ -97,7 +134,7 @@ def prepare_original(db, drafts, row, source, telegram):
             if drafts._has_publish_receipt(store,source):
                 raise ValueError("campaign_original_draft_locked")
             for destination in ("tumblr","telegram","tumblr_revision"):
-                version={"tumblr":"v1","telegram":"v3","tumblr_revision":"v4"}[destination]
+                version={"tumblr":"v1","telegram":"v6","tumblr_revision":"v4"}[destination]
                 ident=hashlib.sha256(("campaign-original-"+version+":"+campaign+":"+source+":"+destination).encode()).hexdigest()[:32]
                 prepared_body=body if destination=="tumblr" else corrected_tumblr if destination=="tumblr_revision" else telegram_body
                 meta={"catalog":"campaign.02","campaign_id":campaign,"source_draft_id":source,
