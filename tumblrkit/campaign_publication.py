@@ -70,3 +70,55 @@ def prepare_original(db, drafts, row, source, telegram):
             "telegram_buttons":buttons,"authoring":"owner_original",
             "published":False,"notified":False,"public_url":gate,
             "ready_for_release":True}
+
+
+def _original_meta(raw):
+    try:
+        value=json.loads(raw or "{}")
+    except (TypeError,ValueError):
+        return {}
+    return value if isinstance(value,dict) and value.get("campaign_original") is True else {}
+
+def validate_original_publication(db, draft_id, text, raw_meta, owner_blog):
+    meta=_original_meta(raw_meta)
+    if not meta:
+        return
+    from tumblrkit.campaign_channels import terms
+    campaign=meta.get("campaign_id")
+    allocation=terms(db,campaign)
+    contest=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+    if (meta.get("destination")!="tumblr" or not allocation or allocation["owner_blog"]!=owner_blog
+        or not contest or contest[0]!="open" or contest[1]<=int(time.time())):
+        raise ValueError("campaign_original_publication_not_ready")
+    from tumblrkit.campaign_participant import ORIGIN
+    public=db.execute("SELECT link_id FROM campaign_links WHERE campaign_id=? AND source_post_id='campaign-tumblr-entry'",(campaign,)).fetchone()
+    links=db.execute("SELECT c.source_post_id,g.public_url FROM campaign_links c JOIN gate_entry_links g ON g.link_id=c.link_id WHERE c.campaign_id=? AND c.source_post_id IN ('campaign-entry','campaign-member')",(campaign,)).fetchall()
+    found=dict(links)
+    if (not public or ORIGIN+"/participate?link="+public[0] not in text or len(found)!=2
+        or not found.get("campaign-member") or not found.get("campaign-entry") or found["campaign-entry"] not in text
+        or LINK_MARKER in text):
+        raise ValueError("campaign_original_publication_not_ready")
+    receipt=db.execute("SELECT post_id FROM tumblr_publish_receipts WHERE draft_id=?",(draft_id,)).fetchone()
+    target=allocation.get("reblog_post_id")
+    if target!="pending" and (not receipt or receipt[0]!=target):
+        raise ValueError("campaign_original_post_conflict")
+
+def bind_original_post(db,draft_id,post_id,owner_blog):
+    row=db.execute("SELECT meta FROM operation_drafts WHERE id=?",(draft_id,)).fetchone()
+    meta=_original_meta(row[0]) if row else {}
+    if not meta:
+        return
+    from tumblrkit.campaign_channels import terms, reblog_target
+    campaign=meta["campaign_id"]
+    allocation=terms(db,campaign)
+    if (not allocation or allocation["owner_blog"]!=owner_blog or not post_id
+        or reblog_target(post_id)!=post_id):
+        raise ValueError("campaign_original_post_conflict")
+    target=allocation.get("reblog_post_id")
+    if target==post_id:
+        return
+    if target!="pending":
+        raise ValueError("campaign_original_post_conflict")
+    changed=db.execute("UPDATE campaign_reblog_terms SET target_post_id=? WHERE campaign_id=? AND target_post_id='pending'",(post_id,campaign)).rowcount
+    if changed!=1:
+        raise ValueError("campaign_original_post_conflict")
