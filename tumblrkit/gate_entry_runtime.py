@@ -348,7 +348,7 @@ class GateEntry:
             group=channels.cohort(self.db,campaign,user)
             if self._entry_status_dm(campaign,topic,link,seq,user,group,now):finish("verified","campaign_status_delivered")
             return
-        if bonus and source and source[0]=="campaign-apply":
+        if bonus and channels.current_member_application(self.db,campaign) and source and (source[0] in ("campaign-apply","campaign-entry","campaign-member") or source[0].startswith("consent:")):
             try:
                 proof=self.telegram.perform("telegram.check_membership",topic+":"+user,{})
             except (OSError,ValueError,TypeError,PermissionError):return
