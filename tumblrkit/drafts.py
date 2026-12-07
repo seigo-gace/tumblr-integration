@@ -295,5 +295,12 @@ class DraftStore:
             db.execute("BEGIN IMMEDIATE")
             if self._has_publish_receipt(db,ident):
                 raise ValueError("DRAFT_PUBLISH_LOCKED")
+            # Explicit draft deletion may discard only cancelled, unsent
+            # schedule references; preserve every active or sent reservation.
+            scheduled=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduled_publications'").fetchone()
+            if scheduled:
+                if db.execute("SELECT 1 FROM scheduled_publications WHERE draft_id=? AND (state<>'cancelled' OR post_id IS NOT NULL)",(ident,)).fetchone():
+                    raise ValueError("DRAFT_PUBLISH_LOCKED")
+                db.execute("DELETE FROM scheduled_publications WHERE draft_id=? AND state='cancelled' AND post_id IS NULL",(ident,))
             result = db.execute("DELETE FROM operation_drafts WHERE id=?", (ident,))
         return result.rowcount > 0
