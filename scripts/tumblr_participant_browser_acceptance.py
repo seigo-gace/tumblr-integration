@@ -262,7 +262,7 @@ def main():
                     provider.missing_reblog=True
                     page.locator('input[name="reblog"]').fill("https://fixture.tumblr.com/post/456")
                     page.get_by_role("checkbox").check()
-                    page.get_by_role("button",name="Tumblr認証・結果確認").click()
+                    page.get_by_role("button",name="Tumblrで応募・結果確認").click()
                     expect(page.get_by_text("対象投稿のリブログを確認できません。",exact=False)).to_be_visible()
                     expect(page.get_by_text("あなたの結果：応募済み")).to_have_count(0)
                     with closing(connect(dbpath)) as db:
@@ -273,7 +273,7 @@ def main():
                     page.get_by_role("checkbox").check()
                     print("CHROMIUM_PARTICIPANT_MISSING_REBLOG_RETRY=PASS",flush=True)
                     with page.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
-                        page.get_by_role("button",name="Tumblr認証・結果確認").click()
+                        page.get_by_role("button",name="Tumblrで応募・結果確認").click()
                     assert submitted.value.status==303, ("participant start",submitted.value.status,submitted.value.request.headers.get("origin"))
                     assert provider.calls==6, ("callback not exchanged",provider.calls,urlsplit(page.url).path,page.locator("main").inner_text()[:160])
                     expect(page.get_by_text("あなたの結果：応募済み")).to_be_visible()
@@ -305,7 +305,7 @@ def main():
                     p2.locator('input[name="reblog"]').fill("789")
                     p2.get_by_role("checkbox").check()
                     with p2.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
-                        p2.get_by_role("button",name="Tumblr認証・応募").click()
+                        p2.get_by_role("button",name="Tumblrで応募する").click()
                     assert submitted.value.status==303, ("reverse start",submitted.value.status)
                     expect(p2.get_by_text("応募条件：両方")).to_be_visible()
                     with closing(connect(dbpath)) as db:
@@ -332,7 +332,7 @@ def main():
                     p4.locator('input[name="reblog"]').fill("790")
                     p4.get_by_role("checkbox").check()
                     with p4.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
-                        p4.get_by_role("button",name="Tumblr認証・応募").click()
+                        p4.get_by_role("button",name="Tumblrで応募する").click()
                     assert submitted.value.status==303
                     expect(p4.get_by_text("応募条件：両方")).to_be_visible()
                     with closing(connect(dbpath)) as db:
@@ -473,7 +473,7 @@ def main():
                     expect(tpage.get_by_role("button",name="抽選結果を確認する")).to_have_count(0)
                     assert tpage.request.post(base+"/participate/result",form={"link":parse_qs(urlsplit(tumblr_result).query)["link"][0]},headers={"Origin":base}).status==400
                     tpage.get_by_role("checkbox").check()
-                    tpage.get_by_role("button",name="Tumblr認証・結果確認").click()
+                    tpage.get_by_role("button",name="Tumblrで応募・結果確認").click()
                     expect(tpage.get_by_role("button",name="抽選結果を確認する")).to_be_visible()
                     expect(tpage.get_by_text("当選です",exact=False)).to_have_count(0)
                     tpage.route("**/participate/animation/*.mp4",lambda route:route.abort())
@@ -516,7 +516,7 @@ def main():
                         provider.subject=sub
                         ctx=context();p=ctx.new_page();p.set_viewport_size({"width":320,"height":720});p.goto(contact_url)
                         p.get_by_role("checkbox").check()
-                        p.get_by_role("button",name="Tumblr認証・結果確認").click()
+                        p.get_by_role("button",name="Tumblrで応募・結果確認").click()
                         expect(p.get_by_role("radio",name="メールで受け取る")).to_be_visible()
                         expect(p.get_by_label("メールアドレス")).to_be_hidden()
                         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")

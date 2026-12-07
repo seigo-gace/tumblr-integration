@@ -12,6 +12,34 @@ from tumblrkit.gate_entry_runtime import GateEntry
 
 LINK_MARKER = "※応募リンクは公開前に確定します。"
 
+def telegram_campaign_copy(row, gate, member, *, intro="", source_text=None):
+    """Telegram-first notice; account consent/entry checks remain inside the Bot."""
+    from datetime import datetime, timezone, timedelta
+    from tumblrkit.campaign_channels import tumblr_condition
+    title=row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")
+    counts=row["channel_counts"]; qty=row["channel_quantities"]
+    when=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
+    age="\n※18歳以上の方が対象です。" if source_text and "※18歳以上の方が対象です。" in source_text else ""
+    condition=tumblr_condition(row,"対象キャンペーン投稿のリブログ")
+    heading=source_text.splitlines()[0] if source_text else f"🎁 {title}"
+    body=(heading+"\n\n"+(intro.strip()+"\n\n" if intro.strip() else "")+
+          f"{row['prize']}をプレゼント！\n\n"
+          f"🎁 Telegramから応募\n抽選で{counts['telegram']}名様（当選時{qty['telegram']}個）\n"
+          "下の応募ボタンから進み、キャンペーン期間中にTelegramグループへの新規参加を完了すると応募できます。\n\n"
+          "──────────\n\n"
+          f"🎁 ダブルチャンス！ Tumblrでも応募\n抽選で{counts['tumblr']}名様（当選時{qty['tumblr']}個）\n"
+          f"応募条件：{condition}\n"
+          f"両方の応募条件を達成して当選すると、合計{qty['both']}個！\n"
+          "重複当選はありません。片方だけの応募でも有効です。\n"
+          "既存グループ会員の方もTumblr枠に応募できます。\n"
+          "Tumblrのアカウントをお持ちでない方も登録から応募できます。\n"
+          "両方に応募する方は、Telegram応募後に届く案内からTumblrでも応募してください。\n\n"
+          f"📅 応募締切：{when}"+age+"\n\n運営")
+    buttons=[]
+    if gate:buttons.append([{"text":"Telegramから応募する","url":gate}])
+    if member:buttons.append([{"text":"Tumblrでも応募する（ダブルチャンス）","url":member}])
+    return body,buttons
+
 def prepare_original(db, drafts, row, source, telegram):
     if row.get("channel_draw_mode") != "channel_bonus" or row.get("entry_mode") != "channels":
         raise ValueError("campaign_original_channel_mode_required")
@@ -35,8 +63,9 @@ def prepare_original(db, drafts, row, source, telegram):
     body = text.replace(LINK_MARKER, "Tumblr応募・本人認証："+apply+"\nTelegram新規参加："+gate)
     if len(body)>2000 or redact(body)!=body:
         raise ValueError("campaign_original_body_invalid")
-    buttons = [[{"text":"Tumblrから応募する","url":member}],
-               [{"text":"新規参加キャンペーンを紹介する","url":gate}]]
+    telegram_body,buttons = telegram_campaign_copy(row,gate,member,source_text=text)
+    if len(telegram_body)>2000 or redact(telegram_body)!=telegram_body:
+        raise ValueError("campaign_original_body_invalid")
     source_meta = drafts.meta_of(source)
     results = {}
     with closing(drafts._connect()) as store:
@@ -48,7 +77,9 @@ def prepare_original(db, drafts, row, source, telegram):
             if drafts._has_publish_receipt(store,source):
                 raise ValueError("campaign_original_draft_locked")
             for destination in ("tumblr","telegram"):
-                ident=hashlib.sha256(("campaign-original-v1:"+campaign+":"+source+":"+destination).encode()).hexdigest()[:32]
+                version="v1" if destination=="tumblr" else "v2"
+                ident=hashlib.sha256(("campaign-original-"+version+":"+campaign+":"+source+":"+destination).encode()).hexdigest()[:32]
+                prepared_body=body if destination=="tumblr" else telegram_body
                 meta={"catalog":"campaign.02","campaign_id":campaign,"source_draft_id":source,
                       "destination":destination,"authoring":"owner_original","campaign_original":True}
                 if destination=="tumblr":
@@ -57,14 +88,14 @@ def prepare_original(db, drafts, row, source, telegram):
                     meta["buttons"]=buttons
                 raw=json.dumps(meta,ensure_ascii=False,sort_keys=True,separators=(",",":"))
                 prior=store.execute("SELECT text,meta FROM operation_drafts WHERE id=?",(ident,)).fetchone()
-                if prior and prior!=(body,raw):
+                if prior and prior!=(prepared_body,raw):
                     raise ValueError("campaign_original_revision_conflict")
                 if not prior:
                     store.execute("INSERT INTO operation_drafts(id,text,updated,meta) VALUES(?,?,?,?)",
-                                  (ident,body,int(time.time()),raw))
+                                  (ident,prepared_body,int(time.time()),raw))
                 results[destination]=ident
     return {"verified":True,"draft_id":results["tumblr"],"text":body,
-            "telegram_draft_id":results["telegram"],"telegram_text":body,
+            "telegram_draft_id":results["telegram"],"telegram_text":telegram_body,
             "telegram_buttons":buttons,"authoring":"owner_original",
             "published":False,"notified":False,"public_url":gate,
             "ready_for_release":True}
