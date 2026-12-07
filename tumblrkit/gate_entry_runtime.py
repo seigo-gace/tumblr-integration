@@ -305,12 +305,12 @@ class GateEntry:
             text=f"🎊 {title}：ダブルチャンス応募完了！\n✓ Tumblr応募済み\n✓ Telegram応募済み\n当選時の賞品：合計{allocation['quantities']['both']}点。"
             url_link=_public_link(self.db,campaign)
         elif kind=="telegram":
-            text=f"🎉 {title}：Telegram応募済みです。\nTumblrでも応募する場合は、本人専用の応募案内DMから進んでください。紛失時は元のTelegram応募リンクを開き直してください。Telegram単独応募も有効です。"
+            text=f"🎉 {title}：Telegram応募済みです。\nTumblrでも応募する場合は、あなた専用の応募案内DMから進んでください。紛失時は元のTelegram応募リンクを開き直してください。Telegram単独応募も有効です。"
         else:
             text=f"{title}\nすでにグループに参加されているため、今回のTelegram新規参加枠は対象外です。成立済みのTumblr応募はこの操作で変更されません。"
             contest=self.db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
             if contest and contest[0]=="open" and now<contest[1]:
-                text+="\nTumblrの新規応募条件を満たせばTumblr枠に応募できます。アカウントをお持ちでない方も登録からご案内します。"
+                text+="\nTumblrの応募条件を満たせばTumblr枠に応募できます。アカウントをお持ちでない方も登録からご案内します。"
                 url_link=_public_link(self.db,campaign)
         try:
             if not support(topic):return False
