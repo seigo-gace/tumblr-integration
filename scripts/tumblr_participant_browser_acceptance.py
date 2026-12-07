@@ -564,7 +564,10 @@ def main():
                     solo=context();sp=solo.new_page()
                     provider.subject="t:BrowserConfirm001"
                     sp.goto(confirmed_url)
-                    sp.get_by_role("button",name="応募する",exact=True).click()
+                    expect(sp.get_by_text("Tumblrにログインして、フォロー・リブログを自動確認します。URL入力は不要です。",exact=True)).to_be_visible()
+                    expect(sp.get_by_text("本人認証",exact=False)).to_have_count(0)
+                    expect(sp.get_by_text("本人承認",exact=False)).to_have_count(0)
+                    sp.get_by_role("button",name="Tumblrにログインして応募する",exact=True).click()
                     expect(sp.get_by_text("応募条件を確認しました！")).to_be_visible()
                     expect(sp.get_by_role("button",name="応募を完了する",exact=True)).to_be_visible()
                     expect(sp.get_by_role("button",name="🎁 ダブルチャンスに応募する")).to_be_visible()
@@ -580,7 +583,7 @@ def main():
                     print("CHROMIUM_CONFIRMED_SOLO_NO_EMAIL=PASS",flush=True)
                     forward_ctx=context();fp=forward_ctx.new_page();provider.subject="t:BrowserConfirm002"
                     fp.goto(confirmed_url)
-                    fp.get_by_role("button",name="応募する",exact=True).click()
+                    fp.get_by_role("button",name="Tumblrにログインして応募する",exact=True).click()
                     expect(fp.get_by_text("応募条件を確認しました！")).to_be_visible()
                     fp.get_by_role("button",name="🎁 ダブルチャンスに応募する").click()
                     href=fp.get_by_role("link",name="Telegramへ").get_attribute("href")
@@ -607,7 +610,10 @@ def main():
                                 (channels.digest(reverse_token),"confirmed-ui","62",moment+180,moment))
                     reverse_ctx=context();rp=reverse_ctx.new_page();provider.subject="t:BrowserConfirm003"
                     rp.goto(base+"/participate?"+urlencode({"reverse":reverse_token}))
-                    rp.get_by_role("button",name="Tumblrで応募する").click()
+                    expect(rp.get_by_text("Tumblrにログインすると、Telegramの応募と自動で連携します。URL入力は不要です。",exact=True)).to_be_visible()
+                    expect(rp.get_by_text("本人認証",exact=False)).to_have_count(0)
+                    expect(rp.get_by_text("本人承認",exact=False)).to_have_count(0)
+                    rp.get_by_role("button",name="Tumblrにログインして応募する").click()
                     expect(rp.get_by_role("button",name="ダブルチャンス応募を完了する")).to_be_visible()
                     with closing(connect(dbpath)) as db:assert channels.cohort(db,"confirmed-ui","62")=="telegram"
                     rp.get_by_role("button",name="ダブルチャンス応募を完了する").click()
@@ -645,7 +651,7 @@ def main():
                     assert provider.calls==calls
                     non=context();np=non.new_page();provider.subject="t:BrowserConfirm004"
                     np.goto(confirmed_url)
-                    np.get_by_role("button",name="Tumblrで抽選結果を確認する").click()
+                    np.get_by_role("button",name="Tumblrにログインして結果を確認する").click()
                     expect(np.get_by_text("応募記録が確認できませんでした。",exact=False)).to_be_visible()
                     expect(np.locator("video")).to_have_count(0)
                     print("CHROMIUM_CONFIRMED_PUBLIC_RESULT_IDENTITY_REUSE=PASS",flush=True)
