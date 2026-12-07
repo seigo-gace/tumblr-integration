@@ -885,7 +885,7 @@ class CampaignContest:
                 "WHERE c.state='drawn' AND (o.state='result' OR (o.state='winner' AND e.status='winner' AND e.claim_deadline>?)) "
                 "AND (a.checked_at=0 OR a.checked_at<=?) "
                 "AND (n.state IN ('pending','sending') OR (n.state='needs_reconcile' AND a.checked_at=0)) "
-                "AND (? OR n.state!='pending' OR NOT EXISTS (SELECT 1 FROM campaign_channel_evidence v "
+                "AND (? OR n.state!='pending' OR (o.applicant_id NOT LIKE 'tumblr:%' AND NOT EXISTS(SELECT 1 FROM campaign_channel_draw_modes m JOIN campaign_result_modes rm ON rm.campaign_id=m.campaign_id WHERE m.campaign_id=o.campaign_id AND m.mode='channel_bonus' AND rm.mode='self_check')) OR NOT EXISTS (SELECT 1 FROM campaign_channel_evidence v "
                 "JOIN campaign_notice_contacts k ON k.campaign_id=v.campaign_id AND k.subject=v.subject "
                 "WHERE v.campaign_id=o.campaign_id AND v.applicant_id=o.applicant_id AND v.channel='tumblr' AND k.method='email')) "
                 "ORDER BY a.checked_at,a.authorized_at,n.event_id LIMIT 1",(now,now-60,mail_available)).fetchone()

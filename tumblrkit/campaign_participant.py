@@ -355,7 +355,7 @@ def _view(handler,db,link,now,notice="",autoplay=False):
                 elif not current_member:
                     page+=_telegram_only(db,campaign)
             else:
-                page+="<p>この企画の応募受付は終了しています。確認済みの応募記録はありません。</p>"
+                page+="<p>応募記録が確認できませんでした。応募したTumblrアカウントをご確認ください。</p>"
     if not session and state=="open" and now<deadline and not current_member:
         page+=_telegram_only(db,campaign)
     if confirmed and session and session[1]==campaign and session[2] and row:
@@ -424,7 +424,7 @@ def callback_if_participant(handler,query):
                     result=c.record_tumblr(db,campaign,evidence,now,reverse_key=reverse[0] if reverse else None)
                 with db:
                     db.execute("INSERT OR REPLACE INTO campaign_participant_status VALUES(?,?)",(session[0],result["reason"]))
-            elif not c.applicant_for_tumblr(db,campaign,subject):
+            elif not c.applicant_for_tumblr(db,campaign,subject) and not c.confirmed_flow(db,campaign):
                 raise ValueError("campaign_entry_missing")
             with db:
                 db.execute("UPDATE campaign_participant_sessions SET tumblr_subject=? WHERE session_digest=?",(subject,session[0]))
@@ -488,10 +488,10 @@ def handle_get(handler,parts):
                 if parts.query.startswith("reverse="):
                     data=_query(parts.query,{"reverse"})
                     campaign,_user=c.reverse_target(db,c.digest(data["reverse"]),now)
+                    consent=('<p>ボタンを押すと両アカウントの応募情報の照合に同意します。</p>'+_hidden("consent","yes") if c.confirmed_flow(db,campaign) else '<p><label><input name="consent" value="yes" type="checkbox" required> 両アカウントの応募情報の照合に同意します。</label></p>')
                     _page(handler,'<h1>Tumblrでも応募する</h1><p>Telegramの応募にTumblrの応募条件を追加します。追加応募をしなくても、成立済みのTelegram応募は有効です。</p>'+_tumblr_guide(c.terms(db,campaign))+
                           '<form method="post" action="/participate/start">'+_hidden("reverse",data["reverse"])+
-                          _reblog_field(c.terms(db,campaign))+
-                          '<p><label><input name="consent" value="yes" type="checkbox" required> 両アカウントの応募情報の照合に同意します。</label></p>'
+                          _reblog_field(c.terms(db,campaign))+consent+
                           '<button>Tumblrで応募する</button></form>')
                 else:
                     data=_query(parts.query,{"link"});_view(handler,db,data["link"],now)

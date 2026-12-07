@@ -2726,6 +2726,22 @@
         });
         area.append(line);
       }
+      if(data.public_result_required===true&&!data.purged_at){
+        if(data.public_result_post_id)area.append(adminElement("p","Tumblr結果発表：公開確認済み"));
+        else {
+          const publish=adminButton(area,"Tumblr結果発表を投稿",async()=>{
+            publish.disabled=true;
+            try{
+              const preview=await libraryRequest("/campaigns",{action:"result_announcement_preview",campaign_id:campaign});
+              if(!preview.announcement){state.textContent="抽選確定後に結果発表できます。";publish.disabled=false;return;}
+              if(!window.confirm(preview.announcement.text+"\n\nこの結果発表を公開しますか？")){publish.disabled=false;return;}
+              const result=await libraryRequest("/campaigns",{action:"publish_result_announcement",campaign_id:campaign,expected_digest:preview.announcement.digest});
+              if(result.verified!==true)throw Error("unverified");
+              await renderShippingControls(area,campaign,onChanged,isCurrent);onChanged();
+            }catch(error){publish.disabled=false;state.textContent="結果発表の公開を確認できません。再照合してください。";}
+          });
+        }
+      }
       if(data.supported===true&&!data.completed_at&&!data.purged_at){
         const finish=adminButton(area,"結果通知完了（14日開始）",async()=>{
           if(!window.confirm("結果通知を終了しますか？通知完了が確認できる場合、14日後に個人情報を削除します。"))return;
