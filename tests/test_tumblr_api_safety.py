@@ -52,6 +52,39 @@ class BudgetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tumblr_budget_exhausted"):
             self.budget().reserve()
 
+    def test_participant_reads_share_provider_quota_without_owner_cooldown(self):
+        self.budget().reserve(2)
+        # Multiple applicants and pages in the same second are independent of
+        # the deliberately stricter owner's interactive operation policy.
+        for _ in range(12):
+            self.budget().reserve_participant(4)
+        with self.assertRaisesRegex(ValueError,"tumblr_budget_cooldown"):
+            self.budget().reserve(1)
+        self.clock[0]+=61
+        self.budget().reserve(2)
+        # Both paths are charged against the provider quota.
+        with self.budget()._open() as db:
+            bucket=self.clock[0]//3600
+            self.assertEqual(dict(db.execute("SELECT period,calls FROM tumblr_api_read_budget WHERE bucket=?",(bucket,))),{"hour":4,"participant_hour":48})
+
+    def test_participant_provider_quota_and_429_remain_shared(self):
+        import sqlite3
+        self.budget().reserve(2)
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO tumblr_api_read_budget VALUES('participant_hour',?,997)",(self.clock[0]//3600,))
+        self.budget().reserve_participant(1)
+        with self.assertRaisesRegex(ValueError,"tumblr_budget_exhausted"):
+            self.budget().reserve_participant(1)
+        self.clock[0]+=61
+        with self.assertRaisesRegex(ValueError,"tumblr_budget_exhausted"):
+            self.budget().reserve(1)
+        self.budget().pause_after_limit()
+        self.clock[0]+=3600
+        with self.assertRaisesRegex(ValueError,"tumblr_budget_cooldown"):
+            self.budget().reserve_participant()
+        with self.assertRaisesRegex(ValueError,"tumblr_budget_cooldown"):
+            self.budget().reserve()
+
     def test_429_pauses_across_restart(self):
         self.budget().reserve()
         self.budget().pause_after_limit()

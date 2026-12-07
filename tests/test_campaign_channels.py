@@ -165,6 +165,38 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(c.record_tumblr(self.db,"automatic",verify(),now)["reason"],"follow_missing")
         self.assertEqual(len(provider.calls),2)
 
+    def test_auto_reblog_uses_real_persistent_budget_for_consecutive_applicants(self):
+        from tumblrkit.api_safety import TumblrReadBudget
+        from tumblrkit.tumblr_read import OfficialTransport
+        budget=TumblrReadBudget(Path(self.tmp.name)/"budget.sqlite3",clock=lambda:self.now)
+        # A real owner reservation immediately before two actual campaign
+        # verification sequences used to prevent the first or later read.
+        budget.reserve(2)
+        self.owner.create("budget-regression","賞品",deadline=self.deadline,winners=3,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,
+                          reblog_post_id="123")
+        self.now+=3
+        now=self.now
+        class RealBudgetProvider(OfficialTransport):
+            def __init__(inner,subject,ident):
+                super().__init__(budget)
+                inner.provider=Provider(subject)
+                inner.subject,inner.ident=subject,ident
+            def get(inner,path,token):
+                if "/notes?" in path:
+                    return {"meta":{"status":200},"response":{"notes":[{"type":"reblog","blog_uuid":inner.subject,"post_id":inner.ident,"timestamp":now-1}]}}
+                if "/posts?" in path:
+                    return {"meta":{"status":200},"response":{"blog":{"uuid":inner.subject},"posts":[{"id_string":inner.ident,"state":"published"}]}}
+                return inner.provider.get(path,token)
+        for sub,ident in ((UUIDS[0],"456"),(UUIDS[1],"457")):
+            provider=RealBudgetProvider(sub,ident)
+            evidence=c.read_tumblr_identity(provider,"participant-token","owner",clock=lambda:now,target_post_id="123",starts_at=self.start)
+            self.assertTrue(c.record_tumblr(self.db,"budget-regression",evidence,now)["qualified"])
+        self.assertEqual(len(self.owner.entries("budget-regression")),2)
+        budget.pause_after_limit()
+        with self.assertRaisesRegex(ValueError,"tumblr_budget_cooldown"):
+            c.read_tumblr_identity(RealBudgetProvider(UUIDS[2],"458"),"participant-token","owner",clock=lambda:now,target_post_id="123")
+
     def test_current_follower_reblog_admission_and_legacy_isolation(self):
         self.owner.create("current","賞品",deadline=self.deadline,winners=3,gate_topic_id="100",
                           entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,reblog_post_id="123")

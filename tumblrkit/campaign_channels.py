@@ -353,7 +353,7 @@ def _read_primary(transport,token):
 def read_tumblr_subject(transport,token):
     """Result/claim authentication after admission needs identity, not a new follow."""
     if isinstance(transport,OfficialTransport):
-        transport.budget.reserve(1)
+        transport.budget.reserve_participant(1)
     return _read_primary(transport,token)["uuid"]
 
 def _auto_reblog(transport,token,owner,target,subject,starts_at):
@@ -365,7 +365,7 @@ def _auto_reblog(transport,token,owner,target,subject,starts_at):
     while True:
         params={"id":target,"mode":"reblogs_with_tags"}
         if before is not None:params["before_timestamp"]=before
-        if isinstance(transport,OfficialTransport):transport.budget.reserve(1)
+        if isinstance(transport,OfficialTransport):transport.budget.reserve_participant(1)
         reply=_response(transport.get("/v2/blog/"+owner+".tumblr.com/notes?"+urlencode(params),token))
         notes=reply.get("notes")
         if not isinstance(notes,list) or any(not isinstance(n,dict) for n in notes):
@@ -377,7 +377,7 @@ def _auto_reblog(transport,token,owner,target,subject,starts_at):
             if type(at) is not int or not POST_ID.fullmatch(rid) or rid==target:
                 raise ValueError("campaign_reblog_notes_unverified")
             if at<starts_at:continue
-            if isinstance(transport,OfficialTransport):transport.budget.reserve(1)
+            if isinstance(transport,OfficialTransport):transport.budget.reserve_participant(1)
             try:
                 data=_response(transport.get("/v2/blog/"+subject+"/posts?"+urlencode({"id":rid,"npf":"true"}),token))
             except ValueError as exc:
@@ -424,7 +424,7 @@ def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_pos
         reblog_target(target_post_id)
         if reblog_id:reblog_id=reblog_input(reblog_id)
     if isinstance(transport,OfficialTransport):
-        transport.budget.reserve(3 if verify_reblog and reblog_id else 2)
+        transport.budget.reserve_participant(3 if verify_reblog and reblog_id else 2)
     primary=[_read_primary(transport,token)]
     # Request start time gives a conservative lower bound on follow time.
     began=int(clock())
