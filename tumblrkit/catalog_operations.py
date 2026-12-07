@@ -239,22 +239,12 @@ def _channel_campaign_copy(db,drafts,row,intro,authoring,telegram):
             f"\n締切：{when}\n運営")
     target=row.get("reblog_post_id")
     post_url=("https://"+row["owner_blog"]+".tumblr.com/post/"+target) if target and target!="pending" else None
-    tg_condition=tumblr_condition(row,"対象キャンペーン投稿のリブログ")
-    tg=(f"🎁 {title}\n\nTumblrでもプレゼントキャンペーンを開催中！\n賞品：{row['prize']}\n"
-        f"Tumblr枠：抽選で{counts['tumblr']}名（単独応募当選：{qty['tumblr']}点）。\n"
-        f"応募条件：Tumblrの{tg_condition}。本人認証・応募へ。\n"
-        "アカウントをお持ちでない方も無料登録から応募できます。\n"
-        f"──────────\nキャンペーン対象のTelegram新規参加者はダブルチャンス！\n{bonus}\n"
-        "既存グループ会員の方も、Tumblrの応募条件を満たせばTumblr枠へ応募できます。片方だけでも応募できます。\n"
-        f"締切：{when}\n運営")
+    from tumblrkit.campaign_publication import telegram_campaign_copy
+    tg,buttons=telegram_campaign_copy(row,gate,member)
     if row.get("result_mode")=="self_check":
-        rule="\n抽選結果は本人が確認。抽選後"+str(row["claim_seconds"])+"秒以内に受取手続きを完了しない場合は失効し、繰り上げはありません。"
+        rule="\n抽選結果はご自身で確認。結果確認案内の送信完了から14日以内に受取手続きを完了しない場合は失効し、繰り上げはありません。" if row["claim_seconds"]==14*86400 else "\n抽選結果はご自身で確認。所定の受取期限までに手続きを完了してください。"
         tumblr=tumblr.removesuffix("\n運営")+rule+"\n運営"
-        tg=tg.removesuffix("\n運営")+rule+"\n運営"
-    buttons=[[{"text":"Tumblrから応募する","url":member}]] if member else []
-    if not member:tg+="\n応募リンク：GATE未接続のため未発行"
-    if post_url:buttons.append([{"text":"キャンペーン投稿を開く","url":post_url}])
-    if gate:buttons.append([{"text":"新規参加キャンペーンを紹介する","url":gate}])
+    if not gate or not member:tg+="\n応募リンク：GATE未接続のため未発行"
     # Save two separate drafts. The Telegram draft cannot be published to Tumblr.
     saved=drafts.save(tumblr)
     drafts.set_meta(saved["id"],saved["text"],{"catalog":"campaign.02","campaign_id":campaign,"authoring":authoring,"destination":"tumblr"})
