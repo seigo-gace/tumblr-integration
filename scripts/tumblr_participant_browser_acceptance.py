@@ -564,9 +564,11 @@ def main():
                     solo=context();sp=solo.new_page()
                     provider.subject="t:BrowserConfirm001"
                     sp.goto(confirmed_url)
-                    expect(sp.get_by_text("Tumblrにログインして、フォロー・リブログを自動確認します。URL入力は不要です。",exact=True)).to_be_visible()
+                    expect(sp.get_by_text("Tumblrにログインして、フォロー・リブログを自動確認します。",exact=True)).to_be_visible()
                     expect(sp.get_by_text("本人認証",exact=False)).to_have_count(0)
                     expect(sp.get_by_text("本人承認",exact=False)).to_have_count(0)
+                    expect(sp.get_by_text("URL入力",exact=False)).to_have_count(0)
+                    expect(sp.get_by_text("投稿URLの入力",exact=False)).to_have_count(0)
                     sp.get_by_role("button",name="Tumblrにログインして応募する",exact=True).click()
                     expect(sp.get_by_text("応募条件を確認しました！")).to_be_visible()
                     expect(sp.get_by_role("button",name="応募を完了する",exact=True)).to_be_visible()
@@ -610,9 +612,11 @@ def main():
                                 (channels.digest(reverse_token),"confirmed-ui","62",moment+180,moment))
                     reverse_ctx=context();rp=reverse_ctx.new_page();provider.subject="t:BrowserConfirm003"
                     rp.goto(base+"/participate?"+urlencode({"reverse":reverse_token}))
-                    expect(rp.get_by_text("Tumblrにログインすると、Telegramの応募と自動で連携します。URL入力は不要です。",exact=True)).to_be_visible()
+                    expect(rp.get_by_text("Tumblrにログインすると、Telegramの応募と自動で連携します。",exact=True)).to_be_visible()
                     expect(rp.get_by_text("本人認証",exact=False)).to_have_count(0)
                     expect(rp.get_by_text("本人承認",exact=False)).to_have_count(0)
+                    expect(rp.get_by_text("URL入力",exact=False)).to_have_count(0)
+                    expect(rp.get_by_text("投稿URLの入力",exact=False)).to_have_count(0)
                     rp.get_by_role("button",name="Tumblrにログインして応募する").click()
                     expect(rp.get_by_role("button",name="ダブルチャンス応募を完了する")).to_be_visible()
                     with closing(connect(dbpath)) as db:assert channels.cohort(db,"confirmed-ui","62")=="telegram"

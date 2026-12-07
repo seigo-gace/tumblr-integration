@@ -101,7 +101,7 @@ def _reblog_field(allocation):
     condition=('対象ブログをフォロー済みの方はリブログだけで条件達成。未フォローの方は先にフォローしてください。期間内の'
                if c.current_follow_allowed(allocation) else '新規フォローと')
     return ('<p>'+condition+'<a href="'+_e(url)+'">対象投稿のリブログ</a>が必要です。</p>'
-            '<p>応募ボタンから、フォロー・リブログの状態を自動確認します。投稿URLの入力は不要です。</p>')
+            '<p>応募ボタンから、フォロー・リブログの状態を自動確認します。</p>')
 
 def _public_gate(db,campaign):
     row=db.execute("SELECT g.public_url FROM gate_entry_links g JOIN campaign_links l ON l.link_id=g.link_id "
@@ -372,7 +372,7 @@ def _view(handler,db,link,now,notice="",autoplay=False):
            (_reblog_field(allocation) if state=="open" and now<deadline else ""))
     if confirmed:
         applying=state=="open" and now<deadline
-        page+='<p>'+("Tumblrにログインして、フォロー・リブログを自動確認します。URL入力は不要です。" if applying else "応募したTumblrアカウントでログインすると、抽選結果を確認できます。")+'</p>'
+        page+='<p>'+("Tumblrにログインして、フォロー・リブログを自動確認します。" if applying else "応募したTumblrアカウントでログインすると、抽選結果を確認できます。")+'</p>'
         page+='<p><small>ログインして進むと、応募条件・結果確認に必要なアカウント情報の利用に同意したことになります。</small></p>'+_hidden("consent","yes")
         page+='<button>'+("Tumblrにログインして応募する" if applying else "Tumblrにログインして結果を確認する")+'</button></form>'
     else:
@@ -497,7 +497,7 @@ def handle_get(handler,parts):
                     data=_query(parts.query,{"reverse"})
                     campaign,_user=c.reverse_target(db,c.digest(data["reverse"]),now)
                     confirmed=c.confirmed_flow(db,campaign)
-                    consent=('<p>Tumblrにログインすると、Telegramの応募と自動で連携します。URL入力は不要です。</p><p><small>ログインして進むと、両アカウントの応募情報の照合に同意したことになります。</small></p>'+_hidden("consent","yes") if confirmed else '<p><label><input name="consent" value="yes" type="checkbox" required> 両アカウントの応募情報の照合に同意します。</label></p>')
+                    consent=('<p>Tumblrにログインすると、Telegramの応募と自動で連携します。</p><p><small>ログインして進むと、両アカウントの応募情報の照合に同意したことになります。</small></p>'+_hidden("consent","yes") if confirmed else '<p><label><input name="consent" value="yes" type="checkbox" required> 両アカウントの応募情報の照合に同意します。</label></p>')
                     _page(handler,'<h1>Tumblrでも応募する</h1><p>Telegramの応募にTumblrの応募条件を追加します。追加応募をしなくても、成立済みのTelegram応募は有効です。</p>'+_tumblr_guide(c.terms(db,campaign))+
                           '<form method="post" action="/participate/start">'+_hidden("reverse",data["reverse"])+
                           _reblog_field(c.terms(db,campaign))+consent+
