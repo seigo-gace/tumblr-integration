@@ -316,7 +316,7 @@ def _view(handler,db,link,now,notice="",autoplay=False):
                 page+=('<form method="post" action="/participate/link">'+_hidden("link",link)+
                        '<p><label><input type="checkbox" name="consent" value="yes" required> '
                        '両方の応募を同一応募者として扱うため、Telegramアカウントと応募記録の連携に同意します。</label></p>'
-                       ('<button>🎁 ダブルチャンスに応募する</button></form>' if current_member else '<button>Telegram新規参加へ</button></form>'))
+                       +('<button>🎁 ダブルチャンスに応募する</button></form>' if current_member else '<button>Telegram新規参加へ</button></form>'))
         else:
             if state=="open" and now<deadline:
                 record=db.execute("SELECT reason FROM campaign_participant_status WHERE session_digest=?",(session[0],)).fetchone()
