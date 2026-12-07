@@ -285,7 +285,7 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(drafts.get(original["id"])["text"],original["text"])
         self.assertNotEqual(result["text"],result["telegram_text"])
         notice=result["telegram_text"]
-        self.assertLess(notice.index("Telegramから応募"),notice.index("ダブルチャンス"))
+        self.assertLess(notice.index("Telegram応募枠"),notice.index("ダブルチャンス"))
         self.assertNotIn("本人認証",notice)
         self.assertNotIn("本人確認",notice)
         self.assertNotIn("https://",notice)
@@ -318,10 +318,12 @@ class IntegratedChannelTests(unittest.TestCase):
         from tumblrkit.drafts import DraftStore
         from tumblrkit.campaign_participant import _view, _public_link
         import secrets
+        self.now=self.start
         self.owner.create("portable","別の景品",campaign_title="春の企画",deadline=self.deadline,winners=4,claim_seconds=60,
                           gate_topic_id="100",entry_mode="channels",owner_blog="owner",
                           channel_counts={"tumblr":2,"telegram":2,"both":0},
                           channel_quantities={"tumblr":1,"telegram":2,"both":3},channel_draw_mode="channel_bonus")
+        self.now=self.start+8
         original=self.transport
         sent={}
         def transport(p):
