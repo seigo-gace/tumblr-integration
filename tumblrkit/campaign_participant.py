@@ -284,7 +284,8 @@ def _view(handler,db,link,now,notice="",autoplay=False):
     from datetime import datetime, timezone, timedelta
     page+="<p>応募締切："+datetime.fromtimestamp(deadline-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")+"</p>"
     if notice:page+="<p>"+_e(notice)+"</p>"
-    page+="<p>Tumblr枠："+_e(c.tumblr_condition(allocation))+"。Telegram枠：新規参加。片方だけでも応募できます。</p>"
+    current_member=c.current_member_application(db,campaign)
+    page+="<p>Tumblr枠："+_e(c.tumblr_condition(allocation))+"。Telegram枠："+("GATE通過済みの会員も応募可能" if current_member else "新規参加")+"。片方だけでも応募できます。</p>"
     labels={"tumblr":"Tumblrのみ","telegram":"Telegramのみ","both":"両方"}
     if allocation.get("draw_mode")=="channel_bonus":
         counts=allocation["counts"];qty=allocation["quantities"]
@@ -311,11 +312,11 @@ def _view(handler,db,link,now,notice="",autoplay=False):
                 page+="<p>賞品："+str(c.award(db,campaign,applicant)["quantity"])+"点</p>"+_shipping_form(_hidden("link",link))
             elif state=="open" and now<deadline and group=="tumblr":
                 if result_mode(db,campaign)=="self_check":page+=_contact_panel(db,campaign,session[2],link,now)
-                page+="<h2>ダブルチャンス！</h2><p>Telegramも新規参加すると、当選時の賞品は"+str(allocation["quantities"]["both"])+"点です。片方だけの応募も有効です。</p>"+_telegram_guide()
+                page+="<h2>🎉 Tumblr応募が完了しました！</h2><h2>🎁 ダブルチャンス！</h2><p>"+("Telegramでも応募すると、当選時の賞品は" if current_member else "Telegramも新規参加すると、当選時の賞品は")+str(allocation["quantities"]["both"])+"点です。片方だけの応募も有効です。</p>"+_telegram_guide()
                 page+=('<form method="post" action="/participate/link">'+_hidden("link",link)+
                        '<p><label><input type="checkbox" name="consent" value="yes" required> '
                        '両方の応募を同一応募者として扱うため、Telegramアカウントと応募記録の連携に同意します。</label></p>'
-                       '<button>Telegram新規参加へ</button></form>')
+                       ('<button>🎁 ダブルチャンスに応募する</button></form>' if current_member else '<button>Telegram新規参加へ</button></form>'))
         else:
             if state=="open" and now<deadline:
                 record=db.execute("SELECT reason FROM campaign_participant_status WHERE session_digest=?",(session[0],)).fetchone()
@@ -327,11 +328,11 @@ def _view(handler,db,link,now,notice="",autoplay=False):
                 page+="<p>"+_e(messages.get(reason,"応募条件を確認できませんでした。必要な操作を行って再認証してください。"))+"</p>"
                 if db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone():
                     page+="<p>成立済みのTelegram応募は取り消されません。ダブル応募の再試行は元のDMから進めてください。リンクを紛失した場合は元のTelegram応募リンクを開き直してください。</p>"
-                else:
+                elif not current_member:
                     page+=_telegram_only(db,campaign)
             else:
                 page+="<p>この企画の応募受付は終了しています。確認済みの応募記録はありません。</p>"
-    if not session and state=="open" and now<deadline:
+    if not session and state=="open" and now<deadline and not current_member:
         page+=_telegram_only(db,campaign)
     page+=('<form method="post" action="/participate/start">'+_hidden("link",link)+
            (_reblog_field(allocation) if state=="open" and now<deadline else "")+
@@ -571,7 +572,8 @@ def handle_post(handler,parts,same_origin):
                 prepared=GateEntry(db,telegram).prepare(campaign,"consent:"+secrets.token_hex(16),local_only=False)
                 if not prepared["public_url"]:raise ValueError("campaign_gate_not_connected")
                 now=int(time.time());c.bind_link(db,campaign,prepared["link_id"],subject,min(deadline,now+600),now)
-                _page(handler,'<h1>Telegramでも応募する</h1><p>10分以内にご自身のTelegramアカウントで開いてください。承認と実参加が必要です。既に参加済みの場合は新規参加の対象外です。</p><a href="'+_e(prepared["public_url"])+'">Telegramへ</a><p>期限切れ・登録途中の場合は<a href="/participate?'+urlencode({"link":data["link"]})+'">応募ページへ戻る</a>。成立済みのTumblr応募は有効です。</p>')
+                guidance=("GATE通過済み会員はそのまま応募できます。未参加者は承認質問GATEと実参加を完了してください。" if c.current_member_application(db,campaign) else "承認と実参加が必要です。既に参加済みの場合は新規参加の対象外です。")
+                _page(handler,'<h1>Telegramでも応募する</h1><p>10分以内にご自身のTelegramアカウントで開いてください。'+guidance+'</p><a href="'+_e(prepared["public_url"])+'">Telegramへ</a><p>期限切れ・登録途中の場合は<a href="/participate?'+urlencode({"link":data["link"]})+'">応募ページへ戻る</a>。成立済みのTumblr応募は有効です。</p>')
             else:
                 if handler.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/x-www-form-urlencoded":
                     raise ValueError("campaign_request_invalid")
