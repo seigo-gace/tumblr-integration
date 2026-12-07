@@ -13,7 +13,7 @@ import secrets
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlencode
 from unittest.mock import patch
 from playwright.sync_api import sync_playwright, expect
 from tumblrkit.appserve import AppServer, build_release
