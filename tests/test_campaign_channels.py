@@ -739,7 +739,7 @@ class ParticipantHttpTests(unittest.TestCase):
                         db.execute("INSERT INTO campaign_entries(campaign_id,applicant_id,entered_at,status) VALUES(?,?,?,'entered')",("reverse","45",now))
                         db.execute("INSERT INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at) VALUES(?,'telegram',?,?,?,?)",("reverse","45","45",now,now))
                         db.execute("INSERT INTO campaign_reverse_links(token_digest,campaign_id,telegram_user,expires_at,used_subject,delivery_state) VALUES(?,?,?,?,NULL,'sent')",(key,"reverse","45",now+120))
-                self.assertIn("Tumblr認証・応募",req("GET","/participate?reverse="+reverse)[1])
+                self.assertIn("Tumblrで応募する",req("GET","/participate?reverse="+reverse)[1])
                 self.assertEqual(req("POST","/participate/start",{"consent":"no","reverse":reverse})[0],400)
                 status,_,headers=req("POST","/participate/start",{"consent":"yes","reverse":reverse})
                 self.assertEqual(status,303)
