@@ -35,6 +35,27 @@ def telegram_campaign_copy(row, gate, share, *, intro="", source_text=None):
     if share:buttons.append([{"text":"📢 キャンペーンを紹介する","url":share}])
     return body,buttons
 
+def tumblr_campaign_copy(row,apply,*,intro="",source_text=None):
+    from datetime import datetime,timezone,timedelta
+    from tumblrkit.campaign_channels import tumblr_condition
+    counts=row["channel_counts"];qty=row["channel_quantities"]
+    title=row.get("campaign_title",row["prize"]+"プレゼントキャンペーン")
+    heading=source_text.splitlines()[0] if source_text else "🎁 "+title
+    age="\n※18歳以上の方が対象です。" if source_text and "※18歳以上の方が対象です。" in source_text else ""
+    when=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
+    return (heading+"\n\n"+(intro.strip()+"\n\n" if intro.strip() else "")+
+            f"日頃の感謝を込めて、{row['prize']}をプレゼント！\n\n"
+            f"🎁 Tumblr応募枠：抽選で{counts['tumblr']}名様\n"
+            f"応募条件：{tumblr_condition(row,'この告知投稿のリブログ')}\n"
+            "Tumblr応募ページ："+apply+"\n\n──────────\n\n"
+            f"🎁 Telegram応募枠：抽選で{counts['telegram']}名様\n\n"
+            "🎊 さらにダブルチャンス！\nTumblrだけでなく、Telegramでも応募できます！\n"
+            f"両方の応募条件を達成して当選した場合は、プレゼントは合計{qty['both']}個！\n"
+            "Telegramをお持ちでない方も、新規登録から応募できます。\n"
+            "詳しい追加応募方法は、Tumblr応募完了後にご案内します。\n"
+            "片方だけの応募でも有効です。\n\n"
+            f"📅 応募締切：{when}"+age+"\n\n※重複当選はありません。\n\n運営")
+
 def prepare_telegram_notice(db,row,telegram,*,intro="",source_text=None):
     campaign=row["campaign_id"]
     entry=GateEntry(db,telegram).prepare(campaign,"campaign-apply",local_only=False)
@@ -45,7 +66,7 @@ def prepare_telegram_notice(db,row,telegram,*,intro="",source_text=None):
     reply=telegram.transport({"action":"campaign_share","destination":campaign_topic(db,campaign),"link_id":entry["link_id"],"text":body})
     import re
     share=reply.get("share_url") if isinstance(reply,dict) else None
-    if not reply.get("verified") or reply.get("public_url")!=gate or not isinstance(share,str) or not re.fullmatch(r"https://t\.me/GayBBS_bot\?start=cs_[A-Za-z0-9_-]{24}",share,re.I):
+    if not isinstance(reply,dict) or not reply.get("verified") or reply.get("public_url")!=gate or not isinstance(share,str) or not re.fullmatch(r"https://t\.me/GayBBS_bot\?start=cs_[A-Za-z0-9_-]{24}",share,re.I):
         raise ValueError("campaign_share_unverified")
     body,buttons=telegram_campaign_copy(row,gate,share,intro=intro,source_text=source_text)
     return body,buttons,gate
@@ -71,6 +92,7 @@ def prepare_original(db, drafts, row, source, telegram):
         raise ValueError("campaign_gate_not_connected")
     apply = public_url(db, campaign)
     body = text.replace(LINK_MARKER, "Tumblr応募・本人認証："+apply+"\nTelegram新規参加："+gate)
+    corrected_tumblr=tumblr_campaign_copy(row,apply,source_text=text)
     if len(body)>2000 or redact(body)!=body:
         raise ValueError("campaign_original_body_invalid")
     telegram_body,buttons,application = prepare_telegram_notice(db,row,telegram,source_text=text)
@@ -87,13 +109,14 @@ def prepare_original(db, drafts, row, source, telegram):
                 raise ValueError("DRAFT_EDIT_CONFLICT")
             if drafts._has_publish_receipt(store,source):
                 raise ValueError("campaign_original_draft_locked")
-            for destination in ("tumblr","telegram"):
+            for destination in ("tumblr","telegram","tumblr_revision"):
                 version="v1" if destination=="tumblr" else "v3"
                 ident=hashlib.sha256(("campaign-original-"+version+":"+campaign+":"+source+":"+destination).encode()).hexdigest()[:32]
-                prepared_body=body if destination=="tumblr" else telegram_body
+                prepared_body=body if destination=="tumblr" else corrected_tumblr if destination=="tumblr_revision" else telegram_body
                 meta={"catalog":"campaign.02","campaign_id":campaign,"source_draft_id":source,
-                      "destination":destination,"authoring":"owner_original","campaign_original":True}
-                if destination=="tumblr":
+                      "destination":"tumblr" if destination=="tumblr_revision" else destination,"authoring":"owner_original","campaign_original":True}
+                if destination=="tumblr_revision":meta["revision_only"]=True
+                if destination in ("tumblr","tumblr_revision"):
                     meta.update({k:source_meta[k] for k in ("attachment_ids","media_job_ids","tags") if k in source_meta})
                 else:
                     meta["buttons"]=buttons
@@ -109,7 +132,7 @@ def prepare_original(db, drafts, row, source, telegram):
             "telegram_draft_id":results["telegram"],"telegram_text":telegram_body,
             "telegram_buttons":buttons,"authoring":"owner_original",
             "published":False,"notified":False,"public_url":gate,
-            "ready_for_release":True,"application_url":application}
+            "ready_for_release":True,"application_url":application,"tumblr_revision_draft_id":results["tumblr_revision"],"tumblr_revision_text":corrected_tumblr}
 
 
 def _original_meta(raw):
