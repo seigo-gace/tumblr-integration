@@ -55,15 +55,29 @@ class TumblrReadBudget:
             raise ValueError("tumblr_budget_file_unsafe")
         return sqlite3.connect(self.path, timeout=3, isolation_level=None)
 
+    # Public campaign applicants use their own authorized tokens. Owner
+    # operation throttling must not serialize independent applicants or block
+    # the second call of a single verification. Both paths still account
+    # for the provider's shared application and IP quotas in this same DB.
+    PROVIDER_MINUTE_CALLS = 300
+    PROVIDER_HOURLY_CALLS = 1000
+    PROVIDER_DAILY_CALLS = 5000
+
     def reserve(self, calls=2):
-        # Owner-approved one-shot engagements can require source preflight,
-        # a single write and an independent readback: reserve all three
-        # attempts atomically before any provider call. A community UUID
-        # operation adds one identity lookup; hourly/daily caps are unchanged.
-        if type(calls) is not int or calls not in (1, 2, 3, 4):
+        return self._reserve(calls, participant=False)
+
+    def reserve_participant(self, calls=1):
+        """Account for campaign identity/evidence reads, without owner gap."""
+        return self._reserve(calls, participant=True)
+
+    def _reserve(self,calls,*,participant):
+        if type(calls) is not int or calls not in (1,2,3,4):
             raise ValueError("tumblr_read_cost_mismatch")
-        now = int(self.clock())
-        hour, day = now // 3600, now // 86400
+        now=int(self.clock())
+        periods=(("minute",60,self.PROVIDER_MINUTE_CALLS),
+                 ("hour",3600,self.PROVIDER_HOURLY_CALLS),
+                 ("day",86400,self.PROVIDER_DAILY_CALLS))
+        owner_limits={"hour":self.MAX_HOURLY_CALLS,"day":self.MAX_DAILY_CALLS}
         try:
             with closing(self._open()) as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -73,31 +87,36 @@ class TumblrReadBudget:
                 db.execute("CREATE TABLE IF NOT EXISTS tumblr_api_read_control "
                            "(id INTEGER PRIMARY KEY CHECK(id=1), last_attempt INTEGER NOT NULL, "
                            "blocked_until INTEGER NOT NULL)")
-                last = db.execute("SELECT last_attempt,blocked_until FROM tumblr_api_read_control WHERE id=1").fetchone()
-                if last and now < last[1]:
+                last=db.execute("SELECT last_attempt,blocked_until FROM tumblr_api_read_control WHERE id=1").fetchone()
+                if last and now<last[1]:
                     raise TumblrBudgetWait("tumblr_budget_cooldown",last[1]-now)
-                if last and now-last[0] < self.MIN_OPERATION_GAP:
+                if not participant and last and now-last[0]<self.MIN_OPERATION_GAP:
                     delay=last[0]+self.MIN_OPERATION_GAP-now
                     if 1<=delay<=self.MIN_OPERATION_GAP:
                         raise TumblrBudgetCooldown(delay)
                     raise ValueError("tumblr_budget_cooldown")
+                def used(period,bucket):
+                    row=db.execute("SELECT calls FROM tumblr_api_read_budget WHERE period=? AND bucket=?",(period,bucket)).fetchone()
+                    return row[0] if row else 0
                 wait_until=0
-                for period,bucket,max_calls in (("hour",hour,self.MAX_HOURLY_CALLS),
-                                                ("day",day,self.MAX_DAILY_CALLS)):
-                    row = db.execute("SELECT calls FROM tumblr_api_read_budget WHERE period=? AND bucket=?",
-                                     (period,bucket)).fetchone()
-                    if (row[0] if row else 0)+calls > max_calls:
-                        wait_until=max(wait_until,(bucket+1)*(3600 if period=="hour" else 86400))
+                for period,width,limit in periods:
+                    bucket=now//width
+                    owner=used(period,bucket)
+                    public=used("participant_"+period,bucket)
+                    if owner+public+calls>limit or (not participant and period in owner_limits and owner+calls>owner_limits[period]):
+                        wait_until=max(wait_until,(bucket+1)*width)
                 if wait_until:
                     raise TumblrBudgetWait("tumblr_budget_exhausted",wait_until-now)
-                for period,bucket in (("hour",hour),("day",day)):
+                prefix="participant_" if participant else ""
+                for period,width,_ in periods:
                     db.execute("INSERT INTO tumblr_api_read_budget(period,bucket,calls) VALUES(?,?,?) "
                                "ON CONFLICT(period,bucket) DO UPDATE SET calls=calls+excluded.calls",
-                               (period,bucket,calls))
-                db.execute("INSERT INTO tumblr_api_read_control(id,last_attempt,blocked_until) VALUES(1,?,0) "
-                           "ON CONFLICT(id) DO UPDATE SET last_attempt=excluded.last_attempt", (now,))
+                               (prefix+period,now//width,calls))
+                if not participant:
+                    db.execute("INSERT INTO tumblr_api_read_control(id,last_attempt,blocked_until) VALUES(1,?,0) "
+                               "ON CONFLICT(id) DO UPDATE SET last_attempt=excluded.last_attempt",(now,))
                 db.execute("COMMIT")
-        except (sqlite3.Error, OSError) as exc:
+        except (sqlite3.Error,OSError) as exc:
             raise ValueError("tumblr_budget_unavailable") from None
 
     def pause_after_limit(self):
