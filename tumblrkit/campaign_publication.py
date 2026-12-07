@@ -21,7 +21,8 @@ def telegram_campaign_copy(row, gate, member, *, intro="", source_text=None):
     when=datetime.fromtimestamp(row["deadline"]-1,timezone(timedelta(hours=9))).strftime("%Y年%m月%d日 %H:%M（日本時間）")
     age="\n※18歳以上の方が対象です。" if source_text and "※18歳以上の方が対象です。" in source_text else ""
     condition=tumblr_condition(row,"対象キャンペーン投稿のリブログ")
-    body=(f"🎁 {title}\n\n"+(intro.strip()+"\n\n" if intro.strip() else "")+
+    heading=source_text.splitlines()[0] if source_text else f"🎁 {title}"
+    body=(heading+"\n\n"+(intro.strip()+"\n\n" if intro.strip() else "")+
           f"{row['prize']}をプレゼント！\n\n"
           f"🎁 Telegramから応募\n抽選で{counts['telegram']}名様（当選時{qty['telegram']}個）\n"
           "キャンペーン期間中にTelegramグループへ新規参加し、下の応募ボタンから応募できます。\n\n"
