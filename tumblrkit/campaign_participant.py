@@ -101,7 +101,7 @@ def _reblog_field(allocation):
     condition=('対象ブログをフォロー済みの方はリブログだけで条件達成。未フォローの方は先にフォローしてください。期間内の'
                if c.current_follow_allowed(allocation) else '新規フォローと')
     return ('<p>'+condition+'<a href="'+_e(url)+'">対象投稿のリブログ</a>が必要です。</p>'
-            '<label>あなたのリブログ投稿URLまたは投稿ID <input name="reblog" maxlength="500"></label>')
+            '<p>応募ボタンから、フォロー・リブログの状態を自動確認します。投稿URLの入力は不要です。</p>')
 
 def _public_gate(db,campaign):
     row=db.execute("SELECT g.public_url FROM gate_entry_links g JOIN campaign_links l ON l.link_id=g.link_id "
@@ -113,7 +113,7 @@ def _tumblr_guide(allocation):
     return ('<details><summary>Tumblrを初めて利用する方はこちら</summary>'
             '<p>1. <a href="https://www.tumblr.com/">Tumblr公式サイト</a>でアカウントを作成。'
             '2. <a href="'+_e(url)+'">対象ブログ</a>をフォロー。'
-            +('3. 対象投稿をリブログし、投稿URLを入力。' if allocation.get("reblog_post_id") else '')+
+            +('3. 対象投稿をリブログ。' if allocation.get("reblog_post_id") else '')+
             ' 最後にTumblrアカウントで応募してください。登録途中で離れた場合は元の案内に戻れます。</p></details>')
 
 def _telegram_guide():
@@ -324,7 +324,8 @@ def _view(handler,db,link,now,notice="",autoplay=False):
                 messages={"existing_follower":"いつもフォローありがとうございます。今回はTumblrの新規フォロワーが対象です。",
                           "follow_missing":"対象ブログのフォローを確認できません。フォロー後に再確認してください。",
                           "follow_time_unknown":"フォロー時期を確認できませんでした。時間をおいて再認証してください。",
-                          "campaign_reblog_not_verified":"対象投稿のリブログを確認できません。投稿URLと公開状態を確認してください。"}
+                          "campaign_reblog_not_verified":"対象投稿のリブログを確認できません。リブログと公開状態を確認して再応募してください。",
+                          "campaign_reblog_check_unavailable":"現在リブログの確認ができません。時間をおいて応募ボタンから再試行してください。"}
                 page+="<p>"+_e(messages.get(reason,"応募条件を確認できませんでした。必要な操作を行って再認証してください。"))+"</p>"
                 if db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone():
                     page+="<p>成立済みのTelegram応募は取り消されません。ダブル応募の再試行は元のDMから進めてください。リンクを紛失した場合は元のTelegram応募リンクを開き直してください。</p>"
@@ -374,9 +375,9 @@ def callback_if_participant(handler,query):
             current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
             evidence=None
             if current and current[0]=="open" and int(time.time())<current[1]:
-                rid=db.execute("SELECT reblog_id FROM campaign_session_reblog WHERE session_digest=?",(session[0],)).fetchone()
+                starts,_=c.open_window(db,campaign,int(time.time()))
                 evidence=c.read_tumblr_identity(reader.transport,tokens.access_token,allocation["owner_blog"],
-                    target_post_id=allocation.get("reblog_post_id"),reblog_id=rid[0] if rid else None)
+                    target_post_id=allocation.get("reblog_post_id"),starts_at=starts)
                 subject=evidence["subject"]
             else:
                 subject=c.read_tumblr_subject(reader.transport,tokens.access_token)
@@ -539,10 +540,8 @@ def handle_post(handler,parts,same_origin):
                 if retention.expired(db,campaign,now):raise ValueError("campaign_claim_not_available")
                 if data["consent"]!="yes" or handler.server.owner_oauth is None:
                     raise ValueError("campaign_oauth_not_connected")
-                reblog=data.get("reblog","").strip()
-                if reblog:
-                    if not c.terms(db,campaign).get("reblog_post_id"):raise ValueError("campaign_reblog_input_invalid")
-                    reblog=c.reblog_input(reblog)
+                # Accept a cached old form for compatibility, but never require,
+                # trust or store its manually supplied reblog ID.
                 start=handler.server.owner_oauth._client().begin(("basic",))
                 token=secrets.token_urlsafe(32);key=c.digest(token)
                 with db:
@@ -553,7 +552,6 @@ def handle_post(handler,parts,same_origin):
                         raise ValueError("campaign_oauth_pending_limit")
                     db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,NULL,?)",(key,campaign,now+1800))
                     db.execute("INSERT INTO campaign_participant_oauth VALUES(?,?,?)",(c.digest(start.state),key,now+600))
-                    if reblog:db.execute("INSERT INTO campaign_session_reblog VALUES(?,?)",(key,reblog))
                     if reverse_key:
                         c.bind_reverse_session(db,key,reverse_key,now)
                 handler._send(303,"","text/plain; charset=utf-8",

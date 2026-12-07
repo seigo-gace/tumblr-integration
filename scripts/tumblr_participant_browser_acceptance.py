@@ -36,12 +36,15 @@ class ProviderFixture:
         if path == "/v2/user/info":
             return {"meta":{"status":200},"response":{"user":{"blogs":[
                 {"name":"fixture","primary":True,"uuid":self.subject}]}}}
-        if path.startswith("/v2/blog/fixture.tumblr.com/posts/"):
-            ident=urlsplit(path).path.rsplit("/",1)[1]
-            if getattr(self,"missing_reblog",False):raise ValueError("tumblr_post_unavailable")
-            return {"meta":{"status":200},"response":{"id_string":ident,"blog":{"uuid":self.subject},
-                "state":"published","timestamp":int(time.time()),
-                "trail":[{"blog":{"uuid":"t:BrowserOwner001"},"post":{"id":"123"}}]}}
+        if path.startswith("/v2/blog/owner.tumblr.com/notes?"):
+            params=parse_qs(urlsplit(path).query)
+            assert params["id"]==["123"] and params["mode"]==["reblogs_with_tags"]
+            ident={"t:BrowserFixture001":"456","t:BrowserFixture002":"789","t:BrowserFixture003":"790"}[self.subject]
+            notes=[] if getattr(self,"missing_reblog",False) else [{"type":"reblog","blog_uuid":self.subject,"post_id":ident,"timestamp":int(time.time())}]
+            return {"meta":{"status":200},"response":{"notes":notes}}
+        if path.startswith("/v2/blog/"+self.subject+"/posts?"):
+            ident=parse_qs(urlsplit(path).query)["id"][0]
+            return {"meta":{"status":200},"response":{"blog":{"uuid":self.subject},"posts":[{"id_string":ident,"state":"published","timestamp":int(time.time())}]}}
         assert path.startswith("/v2/blog/owner.tumblr.com/info?")
         return {"meta":{"status":200},"response":{"blog":{
             "name":"owner","uuid":"t:BrowserOwner001","followed":True,"duration_following_blog":1}}}
@@ -260,7 +263,7 @@ def main():
                     assert page.locator("button").first.bounding_box()["height"]>=44
                     expect(page.get_by_role("link",name="対象投稿のリブログ")).to_be_visible()
                     provider.missing_reblog=True
-                    page.locator('input[name="reblog"]').fill("https://fixture.tumblr.com/post/456")
+                    expect(page.locator('input[name="reblog"]')).to_have_count(0)
                     page.get_by_role("checkbox").check()
                     page.get_by_role("button",name="Tumblrで応募・結果確認").click()
                     expect(page.get_by_text("対象投稿のリブログを確認できません。",exact=False)).to_be_visible()
@@ -269,13 +272,13 @@ def main():
                         assert CampaignContest(db).entries("forward")==[]
                     assert provider.calls==3
                     provider.missing_reblog=False
-                    page.locator('input[name="reblog"]').fill("https://fixture.tumblr.com/post/456")
+                    expect(page.locator('input[name="reblog"]')).to_have_count(0)
                     page.get_by_role("checkbox").check()
                     print("CHROMIUM_PARTICIPANT_MISSING_REBLOG_RETRY=PASS",flush=True)
                     with page.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
                         page.get_by_role("button",name="Tumblrで応募・結果確認").click()
                     assert submitted.value.status==303, ("participant start",submitted.value.status,submitted.value.request.headers.get("origin"))
-                    assert provider.calls==6, ("callback not exchanged",provider.calls,urlsplit(page.url).path,page.locator("main").inner_text()[:160])
+                    assert provider.calls==7, ("callback not exchanged",provider.calls,urlsplit(page.url).path,page.locator("main").inner_text()[:160])
                     expect(page.get_by_text("あなたの結果：応募済み")).to_be_visible()
                     expect(page.get_by_text("応募条件：Tumblr")).to_be_visible()
                     cookies=ctx.cookies()
@@ -302,7 +305,7 @@ def main():
                     p2=second.new_page()
                     provider.subject="t:BrowserFixture002"
                     p2.goto(reverse)
-                    p2.locator('input[name="reblog"]').fill("789")
+                    expect(p2.locator('input[name="reblog"]')).to_have_count(0)
                     p2.get_by_role("checkbox").check()
                     with p2.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
                         p2.get_by_role("button",name="Tumblrで応募する").click()
@@ -329,7 +332,7 @@ def main():
                     assert p4.request.get(original).status==400
                     provider.subject="t:BrowserFixture003"
                     p4.goto(rotated)
-                    p4.locator('input[name="reblog"]').fill("790")
+                    expect(p4.locator('input[name="reblog"]')).to_have_count(0)
                     p4.get_by_role("checkbox").check()
                     with p4.expect_response(lambda response: response.url==base+"/participate/start" and response.request.method=="POST") as submitted:
                         p4.get_by_role("button",name="Tumblrで応募する").click()
@@ -373,7 +376,7 @@ def main():
                         assert db.execute("SELECT status FROM campaign_entries WHERE campaign_id='forward' AND applicant_id='41'").fetchone()==("claimed",)
                         assert db.execute("SELECT recipient FROM campaign_shipping_claims WHERE campaign_id='forward'").fetchall()==[("Fixture recipient",)]
                     print("CHROMIUM_PARTICIPANT_CLAIM=PASS",flush=True)
-                    assert provider.calls==12, ("four three-call reblog submissions including one unavailable post",provider.calls)
+                    assert provider.calls==15, ("automatic verification: one missing and three verified reblogs",provider.calls)
                     # Same actual draw engine; only the presentation differs.
                     entry("self-check",self_link,"51")
                     with closing(connect(dbpath)) as db:
@@ -494,7 +497,7 @@ def main():
                     tpage.goto(tumblr_result)
                     expect(tpage.get_by_text("受取手続き済みです。")).to_be_visible()
                     expect(tpage.get_by_label("住所")).to_have_count(0)
-                    assert provider.calls==13
+                    assert provider.calls==16
                     tumblr_mobile.close()
                     print("CHROMIUM_MOBILE_TUMBLR_SELF_CHECK=PASS",flush=True)
                     print("CHROMIUM_TUMBLR_VIDEO_FAILURE_CLAIM=PASS",flush=True)
