@@ -157,7 +157,7 @@ class GateEligibility:
             "SELECT m.mode,m.starts_at,c.deadline FROM campaign_entry_modes m "
             "JOIN campaign_contests c ON c.campaign_id=m.campaign_id WHERE m.campaign_id=?",
             (campaign_id,)).fetchone()
-        if not terms or terms[0]=="member":
+        if not terms or terms[0]=="member" or (channels.current_member_application(self.db,campaign_id) and self.db.execute("SELECT 1 FROM campaign_channel_evidence WHERE campaign_id=? AND applicant_id=? AND channel='telegram'",(campaign_id,telegram_user_id)).fetchone()):
             return {"mode":"member"}
         check=getattr(self.telegram_owner,"entry_join_status",None)
         if not callable(check):
