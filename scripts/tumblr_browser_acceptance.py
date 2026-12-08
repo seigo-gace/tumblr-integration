@@ -80,7 +80,12 @@ def main():
                     expect(page.locator("#chat-form")).to_be_hidden()
                     expect(page.locator("#admin-dashboard")).to_be_visible()
                     expect(page.locator("#dashboard-tools")).to_be_visible()
-                    schema=page.request.get(base+"/dashboard/operations").json()
+                    # Use the actual authenticated browser origin (Chromium
+                    # permits the Secure session cookie on local HTTP).
+                    schema_response=page.evaluate("""async()=>{const r=await fetch('/dashboard/operations',{credentials:'same-origin'});return {status:r.status,body:await r.text()}}""")
+                    assert schema_response["status"]==200,schema_response
+                    import json
+                    schema=json.loads(schema_response["body"])
                     from tumblrkit.action_catalog import CATALOG
                     assert {item.action_id for item in CATALOG}<={item["id"] for item in schema["actions"]}
                     page.locator("#dashboard-area").select_option("publisher")
