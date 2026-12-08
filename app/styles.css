@@ -562,3 +562,15 @@ html[data-admin-page="campaign"]:not(.ai-open) .admin-action{color:#5937ca;borde
 .entry-filter-tabs .admin-action{min-height:44px;font-weight:600}
 .entry-filter-tabs .admin-action[aria-pressed=true]{background:#e7e0ff;color:#5834cf;border-color:#bfb0ed}
 @media(max-width:699px){#dashboard-fields{grid-template-columns:minmax(0,1fr)}#dashboard-pending-link{font-size:11px;min-width:0}.header-actions{gap:4px}}
+
+/* Approved integrated mockup: AI is optional, with a light purple surface. */
+html.ai-open .workspace-heading{background:#fff;color:#202133;border-color:#e0dced}
+html.ai-open .assistant-brand small{color:#64667b}
+html.ai-open .chat-panel{color-scheme:light;--bg:#fff;--soft:#f1edff;--text:#202133;--sub:#626579;--border:#ded7ef;--accent:#6843df;color:var(--text);background:#fff;border-color:#e0dced}
+html.ai-open .chat-panel .admin-chat-title,html.ai-open .chat-panel .goals,html.ai-open .chat-panel .assist,html.ai-open .chat-panel #chat-form{background:#faf9ff;border-color:var(--border)}
+html.ai-open .chat-panel .message.system,html.ai-open .chat-panel .result-view,html.ai-open .chat-panel .next-actions{background:#f1edff;color:#202133;border-color:#e0dced}
+html.ai-open .chat-panel .message.user{background:#6843df;color:#fff}
+html.ai-open .chat-panel .composer,html.ai-open .chat-panel .goal{background:#fff;color:#202133;border-color:#c8b9ec;box-shadow:none}
+html.ai-open .chat-panel .result-view p,html.ai-open .chat-panel .result-table a,html.ai-open .chat-panel .next-actions a{color:#5133a6}
+html.ai-open .chat-panel #send,html.ai-open #ai-toggle{background:#6843df;color:white}
+html.ai-open .chat-panel .result-view button{color:#5133a6}
