@@ -1042,7 +1042,7 @@ class CampaignContest:
         for row in self.list_campaigns():
             ident=row["campaign_id"]
             retention=self.db.execute(
-                "SELECT shipped_count,purged_at,entrants_count,winners_count FROM campaign_retention WHERE campaign_id=?",
+                "SELECT shipped_count,purged_at,entrants_count,winners_count,expires_at FROM campaign_retention WHERE campaign_id=?",
                 (ident,)).fetchone()
             counts=self.db.execute(
                 "SELECT COUNT(*),COALESCE(SUM(status IN ('winner','claimed','expired')),0) "
@@ -1065,6 +1065,7 @@ class CampaignContest:
                  "winners":retention[3] if purged else counts[1],
                  "shipped":retention[0] if retention else None,
                  "shipping_pending":shipping,"recent":recent,"purged":purged,
+                 "retention_due":int(bool(retention and retention[4] is not None and retention[4]<=now and not purged)),
                  "public_link":link[0] if link and row["entry_mode"]=="channels" else None,
                  "notices":notices[0],"notices_verified":notices[1]})
         privacy=self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='privacy_rights_requests'").fetchone()
