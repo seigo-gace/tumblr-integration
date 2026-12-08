@@ -420,37 +420,43 @@ html,body{height:100%;overflow:hidden}
 
 #dashboard-tools[hidden]{display:none!important}
 
-/* Design reference: approved PC and Android campaign management mockups.
-   Primary dashboard uses blue/white; assistant uses its separate dark theme. */
-.admin-mode{--bg:#f2f6fc;--panel:#fff;--soft:#eaf2ff;--text:#17202f;--sub:#526278;--border:#d2dfef;--accent:#0668df}
-.admin-mode .workspace-heading{background:#fff;gap:10px;border-color:#d2dfef;justify-content:space-between}
-.admin-mode .assistant-brand{margin-right:auto}.admin-mode .assistant-brand img{display:none}
-#nav-toggle,#ai-toggle{min-height:44px;min-width:44px;border:1px solid var(--border);border-radius:9px;color:#075fc5;background:#fff;font-weight:700}
+
+/* Reference: G-ACEキャンペーン管理UI比較.png.
+   White/lavender cards, left navigation at desktop, top navigation at phone.
+   The reference AI card is replaced by direct management under the latest instruction. */
+.admin-mode{--bg:#f3f4f8;--panel:#fff;--soft:#f1edff;--text:#171a2b;--sub:#626579;--border:#e0e1eb;--accent:#6843df}
+.admin-mode .workspace-heading{background:#fff;gap:10px;border-color:var(--border);justify-content:space-between}
+.admin-mode .assistant-brand{margin-right:auto}.admin-mode .assistant-brand img{display:block}
+#nav-toggle,#ai-toggle{min-height:44px;min-width:44px;border:1px solid var(--border);border-radius:9px;color:#6540df;background:#fff;font-weight:700}
 #mobile-nav{display:none}
-.admin-icon{width:24px;height:24px;flex:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;color:#0668df}
-.admin-mode .admin-nav{background:#f8faff}.admin-mode .admin-nav button{gap:10px;color:#17202f;font-size:14px}
-.admin-mode .admin-nav button[aria-current=page],#mobile-nav button[aria-current=page]{background:#dbeaff;color:#0063dc;font-weight:700}
-.admin-mode .admin-nav a{color:#075fc5}
+.admin-icon{width:24px;height:24px;flex:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;color:#6843df}
+.admin-mode .admin-nav{background:#f8f8fc}.admin-mode .admin-nav button{gap:10px;color:var(--text);font-size:14px}
+.admin-mode .admin-nav button[aria-current=page]{background:linear-gradient(120deg,#8a5df0,#6540df);color:white;font-weight:700}
+.admin-mode .admin-nav button[aria-current=page] .admin-icon{color:white}
+.admin-mode .admin-nav a{color:#6540df}
 .admin-mode .admin-dashboard{padding:18px;min-width:0}
-.admin-mode .admin-action,#admin-refresh{color:#075fc5;border-color:#c9daef;background:#fff}
-.admin-mode .admin-action:hover{background:#e6f0ff}
-.home-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px;grid-template-areas:"overview notices" "quick policy" "shipping policy" "privacy recent" "operations recent";align-items:start}
-.home-overview{grid-area:overview}.home-quick{grid-area:quick}.home-shipping{grid-area:shipping}.home-privacy{grid-area:privacy}.home-notices{grid-area:notices}.home-policy{grid-area:policy}.home-recent{grid-area:recent}.home-operations{grid-area:operations}
-.home-grid .admin-card{margin:0;padding:0 12px 12px;border-color:#cfddee;border-radius:13px;box-shadow:0 3px 7px #263f6520;overflow:hidden}
-.home-grid .home-card-heading{display:flex;align-items:center;gap:8px;min-height:48px;background:#e3edfc;margin:0 -12px 10px;padding:9px 12px;font-size:15px;color:#142239}
+.admin-mode .admin-action,#admin-refresh{color:#5937ca;border-color:#e0e1eb;background:#fff}
+.admin-mode .admin-action:hover{background:#eee9ff}
+.home-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(210px,1fr);gap:14px;grid-template-areas:"quick system" "overview activity" "access activity" "operations notices" "campaign policy" "shipping privacy" "recent recent";align-items:start}
+.home-overview{grid-area:overview}.home-quick{grid-area:quick}.home-shipping{grid-area:shipping}.home-privacy{grid-area:privacy}.home-notices{grid-area:notices}.home-policy{grid-area:policy}.home-recent{grid-area:recent}.home-operations{grid-area:operations}.home-access{grid-area:access}.home-system{grid-area:system}.home-activity{grid-area:activity}.home-campaign-actions{grid-area:campaign}
+.home-grid .admin-card{margin:0;padding:13px;border:1px solid #e7e6ee;border-radius:13px;box-shadow:0 2px 5px #25203b0d;overflow:hidden;background:#fff}
+.home-grid .home-card-heading{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:0;min-height:30px;font-size:16px;color:var(--text);background:transparent}
 .home-card-heading .admin-status,.home-card-heading .home-count{margin-left:auto;white-space:nowrap}
 .home-card-heading .admin-status{color:#08782b;background:#def4e2;border:1px solid #b1dfbb}
-.home-count{font-size:12px;background:#086bd8;color:#fff;border-radius:16px;padding:3px 10px}
-.home-grid .campaign-current-title{font-weight:700;overflow-wrap:anywhere;margin:5px 0}
-.admin-mode .home-overview .admin-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;background:#f9fbff;border-radius:10px;margin:0;padding:8px 0}
-.home-overview .admin-stat{border:0;border-right:1px solid #d5dfed;border-radius:0;box-shadow:none;background:transparent;text-align:center;padding:6px 3px;gap:4px}
-.home-overview .admin-stat:last-child{border:0}.home-overview .admin-stat strong{font-size:clamp(18px,2.5vw,34px);color:#17202f}
-.home-overview .admin-stat:nth-child(2) strong{color:#006be7}.home-overview .admin-stat:nth-child(3) strong{color:#c66a00}.home-overview .admin-stat:nth-child(4) strong{color:#cf3036}
-.home-quick{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
-.home-quick .admin-action,.home-operations .admin-action,.dashboard-category-cards .admin-action{display:flex;flex-direction:column;gap:8px;min-height:82px;padding:8px 4px;text-align:center;border-radius:12px;box-shadow:0 2px 5px #263f651a}
-.home-quick .admin-icon{width:30px;height:30px}.home-quick .admin-action{font-size:12px}
+.home-count{font-size:12px;background:#6843df;color:white;border-radius:16px;padding:3px 10px}
+.home-grid .campaign-current-title{font-weight:600;overflow-wrap:anywhere;margin:5px 0}
+.admin-mode .home-overview .admin-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0;padding:0}
+.home-overview .admin-stat{border:1px solid #e6e5ed;border-radius:9px;box-shadow:0 2px 4px #25203b0a;background:#fff;text-align:center;padding:9px 3px;gap:4px}
+.home-overview .admin-stat span{display:flex;align-items:center;justify-content:center;gap:3px;font-size:11px;flex-wrap:wrap}
+.home-overview .admin-stat .admin-icon{width:15px;height:15px}
+.home-overview .admin-stat strong{font-size:clamp(18px,2.1vw,28px);color:#171a2b}
+.home-main-actions,.home-access-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.home-access-actions{grid-template-columns:repeat(4,minmax(0,1fr))}
+.home-grid .home-main-actions .admin-action,.home-grid .home-access-actions .admin-action,.home-operations .admin-action,.dashboard-category-cards .admin-action{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:62px;padding:8px 4px;text-align:center;border-radius:10px;box-shadow:0 2px 4px #25203b12;font-size:12px;color:#171a2b;white-space:normal;overflow-wrap:anywhere}
+.home-main-actions .admin-icon,.home-access-actions .admin-icon{width:22px;height:22px}
+.home-system p,.home-activity p{padding:9px 0;margin:0;border-top:1px solid var(--border);font-size:13px}
 .home-notices .admin-action,.home-policy .admin-action{display:flex;width:100%;justify-content:flex-start;gap:10px;border:0;border-bottom:1px solid var(--border);border-radius:0;margin:0;padding:10px 4px;text-align:left}
-.home-privacy .admin-actions{grid-template-columns:1fr 1fr}.home-privacy .admin-action:first-child,.home-shipping .admin-shipment .admin-action{background:#076bdc;color:white}
+.home-privacy .admin-actions{grid-template-columns:1fr 1fr}.home-privacy .admin-action:first-child,.home-shipping .admin-shipment .admin-action{background:#6843df;color:white}
 .home-operations{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.home-operations h3{grid-column:1/-1}
 .dashboard-category-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:8px;margin-bottom:12px}
 #dashboard-tools[hidden]{display:none!important}
@@ -464,18 +470,21 @@ html,body{height:100%;overflow:hidden}
 @media(max-width:1099px){
  .admin-mode .workspace-top{position:sticky;top:0;z-index:10}
  .admin-mode .admin-nav{display:none}
- .nav-open .admin-nav{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));position:absolute;top:100%;left:0;right:0;max-height:60dvh;overflow:auto;background:white;box-shadow:0 10px 18px #213b5f35;padding:10px}
+ .nav-open .admin-nav{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));position:absolute;top:100%;left:0;right:0;max-height:60dvh;overflow:auto;background:white;box-shadow:0 10px 18px #25203b35;padding:10px}
  .nav-open .admin-nav button{justify-content:flex-start}
- .admin-mode .admin-dashboard{padding:12px 10px 94px}
- .home-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"overview" "quick" "shipping" "privacy" "notices" "policy" "operations" "recent";gap:12px}
- #mobile-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;position:fixed;z-index:11;bottom:0;left:0;right:0;background:#f9fbff;border-top:1px solid #d2dfef;padding:7px 5px max(7px,env(safe-area-inset-bottom))}
- #mobile-nav button{min-width:0;min-height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;background:transparent;color:#344154;border-radius:10px;font-size:11px}
- #mobile-nav .admin-icon{width:22px;height:22px}
- .home-quick .admin-action{font-size:10px;min-height:76px;overflow-wrap:anywhere}
- .home-quick .admin-icon{width:25px;height:25px}
- .home-operations .admin-action{font-size:12px}
+ .admin-mode .admin-dashboard{padding:12px 10px 18px}
+ .home-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"quick" "overview" "access" "operations" "system" "activity" "campaign" "shipping" "privacy" "notices" "policy" "recent";gap:12px}
+ #mobile-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;background:#fff;border-bottom:1px solid var(--border);padding:5px 6px}
+ #mobile-nav button{min-width:0;min-height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;background:transparent;color:#344154;border-radius:8px;font-size:10px}
+ #mobile-nav button[aria-current=page]{background:#e9e1ff;color:#6843df;font-weight:700}
+ #mobile-nav .admin-icon{width:20px;height:20px;color:inherit}
+ .home-main-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .home-main-actions .admin-action{flex-direction:row;min-height:48px}
+ .home-access-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .home-operations{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .home-overview .admin-stat strong{font-size:20px}
 }
-@media(min-width:700px) and (max-width:1099px){.home-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"overview overview" "quick quick" "shipping notices" "privacy policy" "operations recent"}.home-quick .admin-action{font-size:13px}}
+@media(min-width:700px) and (max-width:1099px){.home-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"quick system" "overview activity" "access activity" "operations notices" "campaign policy" "shipping privacy" "recent recent"}}
 /* AI is opt-in: separate dark chat surface, without changing dashboard records. */
 .admin-mode .chat-panel{--bg:#10131e;--soft:#20263a;--text:#eef1ff;--sub:#b5bfd5;--border:#343a52;--accent:#975bff;color:var(--text);background:#10131e;border-color:#343a52}
 .admin-mode .chat-panel .admin-chat-title,.admin-mode .chat-panel .goals,.admin-mode .chat-panel .assist,.admin-mode .chat-panel #chat-form{background:#121624;border-color:var(--border)}
@@ -485,4 +494,4 @@ html,body{height:100%;overflow:hidden}
 .admin-mode .chat-panel .result-view p,.admin-mode .chat-panel .result-table a,.admin-mode .chat-panel .next-actions a{color:#c5b5ff}
 @media(max-width:1099px){html.ai-open #mobile-nav{display:none}.admin-mode .chat-panel{margin:8px 8px 0}}
 
-@media(min-width:1100px){html.ai-open .home-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"overview" "quick" "shipping" "privacy" "notices" "policy" "operations" "recent"}html.ai-open .home-quick{grid-template-columns:repeat(3,minmax(0,1fr))}html.ai-open .home-operations{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1100px){html.ai-open .home-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"quick" "overview" "access" "operations" "system" "activity" "campaign" "shipping" "privacy" "notices" "policy" "recent"}html.ai-open .home-main-actions,html.ai-open .home-access-actions,html.ai-open .home-operations{grid-template-columns:repeat(2,minmax(0,1fr))}}
