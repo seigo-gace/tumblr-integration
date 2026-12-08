@@ -843,7 +843,7 @@
     section.append(heading,controls,bulk,cards,pager);
     messages.appendChild(section);messages.scrollTop=messages.scrollHeight;
   }
-  libraryButton.addEventListener("click",function(){showLibrary();});
+  libraryButton.addEventListener("click",function(){if(!aiOpen)adminNavigate("operations");showLibrary();});
 
   const assist=document.getElementById("assist");
   const confirm=document.getElementById("confirm");
@@ -1935,7 +1935,7 @@
     });
     dashboardResults.appendChild(panel);panel.scrollIntoView({block:"nearest"});
   }
-  loadDashboardSchema().catch(()=>{feedback.textContent="操作一覧を取得できません。";});
+
   function showAssist(turn){
     const open=Boolean(turn&&turn.recovery);
     assist.hidden=!open;
@@ -2950,7 +2950,7 @@
     ["状態",r=>adminStates[r.status]||r.status]];
   const ADMIN_ICONS={home:"M3 10 12 3l9 7v11h-6v-7H9v7H3z",file:"M6 3h9l4 4v14H6zM9 10h7m-7 4h7m-7 4h5",bell:"M18 8a6 6 0 0 0-12 0c0 7-3 8-3 9h18c0-1-3-2-3-9m-9 12a3 3 0 0 0 6 0",box:"M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10",scale:"M12 3v18m-6 0h12M3 7h18M5 7l-3 7h6zm14 0-3 7h6z",shield:"M12 3l8 3v7c0 4-4 7-8 9-4-2-8-5-8-9V6z",settings:"M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8m0-6v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M5 19l3-3m8-8 3-3",search:"M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6",target:"M12 3a9 9 0 1 0 9 9m-9-5a5 5 0 1 0 5 5m-5 0 9-9m-4 0h4v4",send:"M2 10 22 2l-8 20-4-8zm8 4L22 2",trash:"M4 7h16m-10 0V3h4v4M6 7l1 14h10l1-14m-8 4v6m4-6v6",truck:"M2 5h13v12H2zM15 9h4l3 4v4h-7m-9 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4m12 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4",megaphone:"M3 9h5l12-5v16L8 15H3zm5 6 2 6h4l-2-4",clock:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 4v5l4 2",mail:"M3 5h18v14H3zm0 0 9 8 9-8",link:"M10 7l3-3a5 5 0 0 1 7 7l-3 3m-3 3-3 3a5 5 0 0 1-7-7l3-3m1 6 8-8",edit:"M4 20h5L21 8l-5-5L4 15zM13 6l5 5",gift:"M3 9h18v12H3zM2 6h20v3H2zm10 0v15M12 6c-9 0-6-8 0 0 6-8 9 0 0 0",image:"M3 3h18v18H3zm0 15 6-6 4 4 3-3 5 5M8 7h1",users:"M8 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8m-6 18v-3a6 6 0 0 1 12 0v3m3-17a4 4 0 0 1 0 8m2 2a5 5 0 0 1 3 4v3",chart:"M3 21V3m0 18h18M8 17v-6m5 6V6m5 11V9"};
   function adminIcon(name){
-    const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
+    const ns=document.querySelector("#goal-grid svg").namespaceURI,svg=document.createElementNS(ns,"svg");
     svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.setAttribute("class","admin-icon");
     const p=document.createElementNS(ns,"path");p.setAttribute("d",ADMIN_ICONS[name]||ADMIN_ICONS.file);svg.appendChild(p);return svg;
   }
@@ -3253,6 +3253,7 @@
   adminRefresh.addEventListener("click",refreshAdmin);
   adminSelect.addEventListener("change",renderAdmin);
   // A single owner workspace, with independent data loading.
+  loadDashboardSchema().catch(()=>{feedback.textContent="操作一覧を取得できません。";});
   refreshAdmin();
   offerSnapshotRestore();
   offerPlanRestore();
