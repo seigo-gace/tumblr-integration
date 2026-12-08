@@ -81,7 +81,10 @@ def main():
                     expect(page.locator("#admin-dashboard")).to_be_visible()
                     expect(page.locator("#dashboard-tools")).to_be_hidden()
                     expect(page.locator(".home-overview")).to_be_visible()
-                    expect(page.locator(".home-quick button")).to_have_count(5)
+                    expect(page.locator(".home-quick button")).to_have_count(6)
+                    expect(page.locator(".home-access .admin-action")).to_have_count(6)
+                    expect(page.locator(".home-system")).to_be_visible()
+                    expect(page.locator(".home-activity")).to_be_visible()
                     expect(page.locator(".home-shipping")).to_be_visible()
                     expect(page.locator(".home-privacy")).to_be_visible()
                     expect(page.locator(".home-notices")).to_be_visible()
@@ -89,7 +92,7 @@ def main():
                     # Validate reference structure at desktop, tablet and phone widths.
                     for width,height in [(1280,900),(1920,1080),(768,1024),(390,844),(320,568)]:
                         page.set_viewport_size({"width":width,"height":height})
-                        geometry=page.evaluate("""()=>{const r=s=>document.querySelector(s).getBoundingClientRect();const a=r('.home-overview'),b=r('.home-notices'),c=r('.home-shipping');return {a:a.x,b:b.x,ct:c.top,nt:b.top,overflow:document.documentElement.scrollWidth>innerWidth+1,columns:getComputedStyle(document.querySelector('.home-grid')).gridTemplateColumns}}""")
+                        geometry=page.evaluate("""()=>{const r=s=>document.querySelector(s).getBoundingClientRect();const a=r('.home-quick'),b=r('.home-system'),c=r('.home-overview'),d=r('.home-access'),nav=r('#mobile-nav');return {a:a.x,b:b.x,ct:c.top,at:a.top,dt:d.top,nt:nav.bottom,overflow:document.documentElement.scrollWidth>innerWidth+1,columns:getComputedStyle(document.querySelector('.home-grid')).gridTemplateColumns,quickColumns:getComputedStyle(document.querySelector('.home-main-actions')).gridTemplateColumns.split(' ').length,accessColumns:getComputedStyle(document.querySelector('.home-access-actions')).gridTemplateColumns.split(' ').length}}""")
                         assert not geometry["overflow"],(width,geometry)
                         if width>=1100:
                             expect(page.locator("#admin-nav")).to_be_visible()
@@ -97,7 +100,11 @@ def main():
                             assert geometry["b"]>geometry["a"],geometry
                         else:
                             expect(page.locator("#mobile-nav")).to_be_visible()
-                            if width<700:assert geometry["nt"]>geometry["ct"] and abs(geometry["a"]-geometry["b"])<1,geometry
+                            if width<700:assert geometry["nt"]<=geometry["at"] and geometry["dt"]>geometry["ct"]>geometry["at"] and geometry["quickColumns"]==2 and geometry["accessColumns"]==3,geometry
+                        if width in (1280,390):
+                            # Synthetic authenticated fixture only; no production data.
+                            import base64
+                            print("DASHBOARD_REFERENCE_SCREENSHOT_"+str(width)+"="+base64.b64encode(page.screenshot(type="jpeg",quality=55)).decode("ascii"),flush=True)
                     page.set_viewport_size({"width":1280,"height":900})
                     page.locator('#admin-nav [data-admin="operations"]').click()
                     expect(page.locator("#dashboard-tools")).to_be_visible()
