@@ -52,7 +52,21 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:list-item;padding
 .result-animation{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:contain;border-radius:10px;background:#100b17;margin:0 auto 14px}
 @media(prefers-reduced-motion:reduce){.result-animation{scroll-behavior:auto}}
 :focus-visible{outline:3px solid #bd7700;outline-offset:3px}
-@media(max-width:480px){body{padding:8px}.participant{border-radius:12px;padding:16px}form,details{padding:12px}}
+/* Accepted purple participant/rights UI; preserve existing form fields and endpoints. */
+:root{color:#202133;background:#f5f6fa}
+.participant{border:1px solid #e5e2ee;box-shadow:0 3px 12px #29203e0b}
+a{color:#6040ca}button{background:#6843df}
+input[type=checkbox],.notification-options input[type=radio]{accent-color:#6843df}
+form,details{border-color:#e0dced;background:#fff}
+select,input:not([type=checkbox]):not([type=hidden]):not([type=radio]),textarea{border-color:#bdb7cf}
+.request-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:16px 0}
+.request-tabs a{display:flex;align-items:center;justify-content:center;text-align:center;min-height:44px;padding:5px;border:1px solid #e0dced;border-radius:8px;text-decoration:none;font-size:12px;overflow-wrap:anywhere}
+.request-tabs a[aria-current=page]{background:#eee7ff;color:#5834cf;border-color:#b7a8e7;font-weight:700}
+.request-card{border:1px solid #e0dced;border-radius:12px;padding:14px;margin:14px 0}
+.request-card h2{font-size:18px;margin:0 0 8px}
+.request-badge{display:inline-block;padding:3px 9px;border-radius:8px;font-size:13px;font-weight:700}
+.request-badge.pending{color:#994800;background:#fff0d9}.request-badge.working{color:#4e30b3;background:#eee7ff}.request-badge.done{color:#176b38;background:#e0f4e5}
+@media(max-width:480px){body{padding:8px}.participant{border-radius:12px;padding:16px}form,details{padding:12px}.request-card{padding:10px}}
 """
 def _error(handler,status=400):
     _page(handler,"<h1>手続きを確認できません</h1><p>元の応募・受取案内からやり直してください。</p>",status)

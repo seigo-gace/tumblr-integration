@@ -589,6 +589,24 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._json(200,{"schedules":data})
             return
+        if parts.path == "/dashboard/operations":
+            if not _authorized(self):
+                self._unauthorized()
+                return
+            from tumblrkit.action_catalog import CATALOG, AREAS
+            from tumblrkit.conversation import ALL_FIELDS, QUESTIONS, LABELS, LOCAL_CONFIRM, _required
+            from tumblrkit.official_operations import OPERATIONS
+            from tumblrkit.official_controls import CONTROLS
+            labels={key:label for label,key in LABELS}
+            actions=[(a.action_id,a.domain,a.name,a.confirmation or a.action_id in LOCAL_CONFIRM) for a in CATALOG]
+            actions.extend((key,"official",op.name,False) for key,op in OPERATIONS.items())
+            actions.extend((key,"official",op[0],True) for key,op in CONTROLS.items())
+            self._json(200,{"areas":[{"id":domain,"name":name} for domain,name,*_ in AREAS]+[{"id":"official","name":"Tumblr公式機能"}],
+                "actions":[{"id":key,"domain":domain,"name":name,"confirmation":confirm,
+                   "fields":[{"id":field,"label":labels.get(field,field),"help":QUESTIONS.get(field,""),
+                              "required":field in _required(key)} for field in ALL_FIELDS[key]]}
+                   for key,domain,name,confirm in actions]})
+            return
         if parts.path == "/action-catalog":
             if not _authorized(self):
                 self._unauthorized()
@@ -1601,6 +1619,14 @@ class _Handler(BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             self._send(400, "bad request\n", "text/plain; charset=utf-8")
             return
+        if "dashboard" in payload:
+            if payload.pop("dashboard") is not True or payload.get("message") or payload.get("goals") or payload.get("draft") or payload.get("attachments") or payload.get("media_post"):
+                self._json(400,{"error":"dashboard_structured_action_required"})
+                return
+            if not (payload.get("catalog_action") or payload.get("selected_action") or payload.get("resume_plan") or payload.get("resume_snapshot") or payload.get("confirm") is True or payload.get("abort") is True):
+                self._json(400,{"error":"dashboard_structured_action_required"})
+                return
+            session_id += ":dashboard"
         if "resume_plan" in payload:
             if set(payload)!={"resume_plan"}:
                 self._json(400,{"error":"plan_restore_read_only"})
@@ -1829,7 +1855,7 @@ class AppServer:
                     "media": self.httpd.media_save,
                     "telegram": adapters.get("telegram"),
                     "analytics": adapters.get("analytics"),
-                    "author": self.httpd.assistant.author_copy,
+                    "author": None if self.httpd.assistant.dialog.get("dashboard_direct") else self.httpd.assistant.author_copy,
                     "account": self.httpd.owner_oauth,
                     "library": self.httpd.library,
                     "scheduler": self.httpd.scheduler,

@@ -344,7 +344,7 @@ function harness() {
     document: {getElementById: node, createElement: element, querySelectorAll(){return [];}},
     setTimeout(fn,ms){assert.ok(ms>=1100&&ms<=60100);timers.set(++timerID,fn);return timerID;},
     clearTimeout(id){timers.delete(id);},
-    messages,
+    messages, aiOpen:true,
     form: node("form"), confirm: node("confirm"), assist: node("assist"),
     connection: node("connection"), instruction: node("instruction"),
     sendButton: node("send"),

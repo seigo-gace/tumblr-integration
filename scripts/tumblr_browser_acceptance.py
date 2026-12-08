@@ -77,8 +77,56 @@ def main():
                     page.locator("#token").fill(token)
                     with page.expect_response(lambda res:res.url==base+"/admin/summary"):
                         page.get_by_role("button",name="ログイン").click()
-                    expect(page.locator("#chat-form")).to_be_visible()
+                    expect(page.locator("#chat-form")).to_be_hidden()
                     expect(page.locator("#admin-dashboard")).to_be_visible()
+                    expect(page.locator("#dashboard-tools")).to_be_hidden()
+                    expect(page.locator(".home-overview")).to_be_visible()
+                    expect(page.locator(".home-quick button")).to_have_count(5)
+                    expect(page.locator(".home-shipping")).to_be_visible()
+                    expect(page.locator(".home-privacy")).to_be_visible()
+                    expect(page.locator(".home-notices")).to_be_visible()
+                    expect(page.locator(".home-policy")).to_be_visible()
+                    expect(page.locator(".home-overview")).to_contain_text("通知待ち")
+                    expect(page.locator(".home-overview")).to_contain_text("削除期限")
+                    # Validate reference structure at desktop, tablet and phone widths.
+                    for width,height in [(1280,900),(1920,1080),(768,1024),(390,844),(320,568)]:
+                        page.set_viewport_size({"width":width,"height":height})
+                        geometry=page.evaluate("""()=>{const r=s=>document.querySelector(s).getBoundingClientRect();const a=r('.home-overview'),b=r('.home-notices'),c=r('.home-shipping');return {a:a.x,b:b.x,ct:c.top,nt:b.top,overflow:document.documentElement.scrollWidth>innerWidth+1,columns:getComputedStyle(document.querySelector('.home-grid')).gridTemplateColumns}}""")
+                        assert not geometry["overflow"],(width,geometry)
+                        if width>=1100:
+                            expect(page.locator("#admin-nav")).to_be_visible()
+                            expect(page.locator("#mobile-nav")).to_be_hidden()
+                            assert geometry["b"]>geometry["a"],geometry
+                        else:
+                            expect(page.locator("#mobile-nav")).to_be_visible()
+                            if width<700:assert geometry["nt"]>geometry["ct"] and abs(geometry["a"]-geometry["b"])<1,geometry
+                        if width in (1280,390):
+                            print("DASHBOARD_REFERENCE_SCREENSHOT_"+str(width)+"="+base64.b64encode(page.screenshot(type="jpeg",quality=50)).decode("ascii"),flush=True)
+                    page.set_viewport_size({"width":1280,"height":900})
+                    page.locator('#admin-nav [data-admin="operations"]').click()
+                    expect(page.locator("#dashboard-tools")).to_be_visible()
+                    # Use the actual authenticated browser origin (Chromium
+                    # permits the Secure session cookie on local HTTP).
+                    schema_response=page.evaluate("""async()=>{const r=await fetch('/dashboard/operations',{credentials:'same-origin'});return {status:r.status,body:await r.text()}}""")
+                    assert schema_response["status"]==200,schema_response
+                    import json
+                    schema=json.loads(schema_response["body"])
+                    from tumblrkit.action_catalog import CATALOG
+                    assert {item.action_id for item in CATALOG}<={item["id"] for item in schema["actions"]}
+                    page.locator("#dashboard-area").select_option("publisher")
+                    page.locator("#dashboard-action").select_option("publisher.01")
+                    page.locator('#dashboard-fields [name="text"]').fill("AI未使用の直接入力試験")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as direct_saved:
+                        page.locator("#dashboard-run").click()
+                    assert direct_saved.value.request.post_data_json["dashboard"] is True
+                    assert direct_saved.value.json()["state"]=="completed",direct_saved.value.json()
+                    assert any(d["text"]=="AI未使用の直接入力試験" for d in server.httpd.draft_store.list())
+                    expect(page.locator("#dashboard-run")).to_be_enabled()
+                    expect(page.locator("#chat-form")).to_be_hidden()
+                    page.locator('#admin-nav [data-admin="home"]').click()
+                    page.locator("#ai-toggle").click()
+                    expect(page.locator("#chat-form")).to_be_visible()
+                    expect(page.locator("#dashboard-tools")).to_be_hidden()
                     expect(page.locator("#admin-content")).to_contain_text("ダッシュボード実データ")
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
                     assert page.url==base+"/"
@@ -113,30 +161,46 @@ def main():
                     for alias in ("/admin","/admin/"):
                         page.goto(base+alias)
                         expect(page.locator("#admin-content")).to_contain_text("ダッシュボード実データ")
+                        expect(page.locator("#chat-form")).to_be_hidden()
+                        page.locator("#ai-toggle").click()
                         expect(page.locator("#chat-form")).to_be_visible()
                     page.goto(base+"/")
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
+                    page.locator("#ai-toggle").click()
                     page.locator("#instruction").fill("管理メニュー操作前の入力を保持")
                     page.evaluate("window.savedChatNode=document.getElementById('messages')")
-                    page.locator('[data-admin="entries"]').click()
+                    page.locator('#admin-nav [data-admin="entries"]').click()
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
+                    expect(page.locator(".entry-filter-tabs button")).to_have_count(3)
+                    page.locator(".entry-filter-tabs").get_by_role("button",name="当選",exact=True).click()
+                    expect(page.locator(".entry-filter-list")).to_contain_text("条件に一致する応募者はいません。")
+                    page.locator(".entry-filter-tabs").get_by_role("button",name="すべて",exact=True).click()
+                    expect(page.locator(".entry-filter-list")).to_contain_text("dashboard-applicant")
+                    page.get_by_role("searchbox",name="応募者検索").fill("no-matching-applicant")
+                    expect(page.locator(".entry-filter-list")).to_contain_text("条件に一致する応募者はいません。")
+                    page.get_by_role("searchbox",name="応募者検索").fill("dashboard-applicant")
+                    expect(page.locator(".entry-filter-list")).to_contain_text("dashboard-applicant")
                     for tab,heading in [("shipping","当選・発送状況"),("mail","結果通知・メール"),("privacy","個人情報保護"),("settings","接続・運営設定"),("logs","操作履歴")]:
-                        page.locator('[data-admin="'+tab+'"]').click()
+                        page.locator('#admin-nav [data-admin="'+tab+'"]').click()
                         expect(page.locator("#admin-content")).to_contain_text(heading)
-                    page.locator('[data-admin="campaign"]').click()
-                    with page.expect_response(lambda res:res.url==base+"/assistant") as shortcut:
-                        page.locator("#admin-content").get_by_role("button",name="新規企画を作る").click()
-                    assert shortcut.value.json()["state"]=="input_required"
-                    expect(page.locator("#messages")).to_contain_text("企画ID")
-                    page.locator('[data-admin="home"]').click()
+                    page.locator('#admin-nav [data-admin="campaign"]').click()
+                    expect(page.locator(".campaign-reference-stats .campaign-reference-stat")).to_have_count(4)
+                    expect(page.locator(".campaign-reference-current")).to_be_visible()
+                    expect(page.locator(".campaign-reference-quick button")).to_have_count(4)
+                    expect(page.locator(".campaign-reference-recent")).to_contain_text("dashboard-applicant")
+                    expect(page.locator(".campaign-reference-memo")).to_be_visible()
+                    page.locator("#admin-content").get_by_role("button",name="新規企画を作る").click()
+                    expect(page.locator("#chat-form")).to_be_hidden()
+                    expect(page.locator("#dashboard-action")).to_have_value("campaign.01")
+                    expect(page.locator('#dashboard-fields [name="campaign_id"]')).to_be_visible()
+                    expect(page.locator('#dashboard-fields [name="campaign_id"]')).to_have_value("")
+                    expect(page.locator("#dashboard-feedback")).not_to_contain_text("AI応答")
+                    page.locator('#admin-nav [data-admin="home"]').click()
                     expect(page.locator("#admin-dashboard")).to_be_visible()
+                    page.locator("#ai-toggle").click()
                     expect(page.locator("#instruction")).to_have_value("管理メニュー操作前の入力を保持")
                     assert page.evaluate("window.savedChatNode===document.getElementById('messages')")
-                    expect(page.locator("#messages")).to_contain_text("企画ID")
                     assert page.url==base+"/"
-                    with page.expect_response(lambda res:res.url==base+"/assistant") as aborted:
-                        page.locator("#abort").click()
-                    assert aborted.value.json()["state"]=="aborted"
                     expect(page.locator("#send")).to_be_enabled()
                     page.locator("#instruction").fill("")
                     for width,height in [(320,568),(390,844),(768,1024),(1280,900)]:
@@ -146,10 +210,12 @@ def main():
                         expect(page.locator("#chat-form")).to_be_visible()
                         expect(page.locator("#admin-dashboard")).to_be_visible()
                     page.set_viewport_size({"width":390,"height":844})
-                    page.locator('[data-admin="entries"]').click()
+                    page.locator("#nav-toggle").click()
+                    page.locator('#admin-nav [data-admin="entries"]').click()
                     expect(page.locator("#admin-title")).to_be_in_viewport()
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
-                    page.locator('[data-admin="home"]').click()
+                    page.locator("#nav-toggle").click()
+                    page.locator('#admin-nav [data-admin="home"]').click()
                     page.locator("#send").scroll_into_view_if_needed()
                     expect(page.locator("#send")).to_be_in_viewport()
                     page.set_viewport_size({"width":1280,"height":900})
@@ -157,6 +223,9 @@ def main():
                     page.route("**/admin/summary",lambda route:route.fulfill(status=503,content_type="application/json",body='{"error":"fixture"}'))
                     page.reload()
                     expect(page.locator("#admin-updated")).to_contain_text("取得失敗")
+                    expect(page.locator("#chat-form")).to_be_hidden()
+                    page.locator("#ai-toggle").click()
+                    expect(page.locator("#chat-form")).to_be_visible()
                     expect(page.locator("#send")).to_be_enabled()
                     page.unroute("**/admin/summary")
                     page.locator("#admin-refresh").click()
@@ -237,6 +306,28 @@ def main():
                         page.locator("#abort").click()
                     assert reply.value.json()["state"]=="aborted"
                     print("CHROMIUM_SECURE_INVITE_INPUT_NO_SECRET_ECHO=PASS",flush=True)
+                    page.locator("#ai-toggle").click()
+                    page.locator('#admin-nav [data-admin="settings"]').click()
+                    page.locator("#admin-content").get_by_role("button",name="招待コードで参加",exact=True).click()
+                    invite=page.locator("#dashboard-results [data-secure-invite]")
+                    expect(invite).to_be_visible()
+                    expect(page.locator("#chat-form")).to_be_hidden()
+                    invite.get_by_label("招待先コミュニティ名").fill("example")
+                    invite.get_by_label("招待コード",exact=True).fill("PrivateDirectFixture456")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as proposal:
+                        invite.get_by_role("button",name="参加内容を確認").click()
+                    assert proposal.value.request.post_data_json["dashboard"] is True
+                    assert proposal.value.json()["state"]=="confirmation_required"
+                    assert "PrivateDirectFixture456" not in proposal.value.text()
+                    expect(page.locator("#dashboard-results")).not_to_contain_text("PrivateDirectFixture456")
+                    expect(page.locator("#dashboard-confirm")).to_be_enabled()
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as cancelled:
+                        page.locator("#dashboard-cancel").click()
+                    assert cancelled.value.json()["state"]=="aborted"
+                    expect(page.locator("#dashboard-run")).to_be_enabled()
+                    page.locator('#admin-nav [data-admin="home"]').click()
+                    page.locator("#ai-toggle").click()
+                    print("CHROMIUM_DIRECT_SECURE_INVITE_INPUT=PASS",flush=True)
                     # Validate the actual rendered schema and exact next-page payload.
                     def official_query(route):
                         import json
@@ -285,6 +376,8 @@ def main():
                     print("CHROMIUM_LONG_TAG_INPUT_ALL_RECORDS=PASS",flush=True)
                     server.httpd.discovery_store.set_registered_tags(tags,False)
                     page.reload()
+                    expect(page.locator("#chat-form")).to_be_hidden()
+                    page.locator("#ai-toggle").click()
                     expect(page.locator("#chat-form")).to_be_visible()
                     expect(page.locator("#goal-grid button")).to_have_count(5)
                     assert page.locator("#messages").bounding_box()["width"]>=420
@@ -328,7 +421,7 @@ def main():
                     page.locator("#tools-toggle").click()
                     page.locator("#save-draft").click()
                     expect(page.locator("#draft-list")).to_contain_text("実ブラウザの保存試験")
-                    page.locator("#draft-list").get_by_role("button",name="プレビュー",exact=True).click()
+                    page.locator("#draft-list .draft-item").filter(has_text="実ブラウザの保存試験").get_by_role("button",name="プレビュー",exact=True).click()
                     page.locator("#tools-close").click()
                     expect(page.locator("#messages")).to_contain_text("実ブラウザの保存試験")
                     assert any(d["text"]=="実ブラウザの保存試験" for d in server.httpd.draft_store.list())
@@ -349,6 +442,8 @@ def main():
                     page.locator("#instruction").fill("")
                     print("CHROMIUM_ADMIN_RELOAD_START",flush=True)
                     page.reload()
+                    expect(page.locator("#chat-form")).to_be_hidden()
+                    page.locator("#ai-toggle").click()
                     expect(page.locator("#chat-form")).to_be_visible()
                     faulthandler.cancel_dump_traceback_later()
                     print("CHROMIUM_COMPLETE_DRAFT_RESULT=PASS",flush=True)
@@ -374,6 +469,8 @@ def main():
                     assert server.httpd.library.resume_item()["last_media_index"]==1
                     # A fresh page loses browser-side state; the DB remains authoritative.
                     page.reload()
+                    expect(page.locator("#chat-form")).to_be_hidden()
+                    page.locator("#ai-toggle").click()
                     expect(page.locator("#chat-form")).to_be_visible()
                     page.locator("#instruction").fill("前回の続きから見る")
                     with page.expect_response(lambda res:res.url==base+"/assistant") as reply:
@@ -637,9 +734,37 @@ def main():
                     assistant.catalog_perform=lambda action,payload:({"verified":True,"tags":["patrol-browser"]}
                         if action=="discovery.registered_tags" else prior_catalog(action,payload))
                     try:
-                        page.locator("#instruction").fill("登録タグを巡回して")
-                        page.locator("#send").click()
-                        results=page.locator(".discovery-results").filter(has=page.get_by_role("heading",name="#patrol-browser の巡回結果"))
+                        # Direct button dispatches typed owner operation with no AI message.
+                        page.locator("#ai-toggle").click()
+                        expect(page.locator("#chat-form")).to_be_hidden()
+                        page.locator('#admin-nav [data-admin="operations"]').click()
+                        if page.locator("#direct-patrol").get_attribute("open") is None:
+                            page.locator("#direct-patrol summary").click()
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as direct:
+                            page.locator("#direct-patrol-all").click()
+                        assert direct.value.request.post_data_json=={"catalog_action":"discovery.registered_patrol","catalog_payload":{},"dashboard":True}
+                        assert direct.value.json()["state"]=="completed",direct.value.json()
+                        direct_results=page.locator("#dashboard-results .discovery-results").filter(has=page.get_by_role("heading",name="#patrol-browser の巡回結果"))
+                        expect(direct_results.locator("tbody tr")).to_have_count(50)
+                        direct_results.get_by_role("button",name="表示中を全選択").click()
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as direct_proposal:
+                            direct_results.get_by_role("button",name="選択したブログを一括フォロー").click()
+                        assert direct_proposal.value.json()["state"]=="confirmation_required",direct_proposal.value.json()
+                        assert direct_proposal.value.request.post_data_json["dashboard"] is True
+                        assert bulk.calls==[]
+                        page.locator("#dashboard-confirm").click()
+                        expect(page.locator("#dashboard-feedback")).to_contain_text("確認済み 50/50件",timeout=30000)
+                        assert len(bulk.calls)==50,bulk.calls
+                        expect(page.locator("#dashboard-run")).to_be_enabled()
+                        print("CHROMIUM_DIRECT_DASHBOARD_PATROL_FIFTY_BULK_FOLLOW=PASS",flush=True)
+                        patrol.calls.clear();bulk.calls.clear()
+                        page.locator("#ai-toggle").click()
+                        expect(page.locator("#chat-form")).to_be_visible()
+                        page.locator("#instruction").fill("登録済みのタグすべてを巡回して")
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as ai_patrol:
+                            page.locator("#send").click()
+                        assert ai_patrol.value.json()["state"]=="completed",ai_patrol.value.json()
+                        results=page.locator("#messages .discovery-results").filter(has=page.get_by_role("heading",name="#patrol-browser の巡回結果"))
                         expect(results).to_have_count(1)
                         expect(results.locator("tbody tr")).to_have_count(50)
                         expect(page.locator("#send")).to_be_enabled()
@@ -782,6 +907,13 @@ def main():
                     mobile.goto(base+"/login")
                     mobile.locator("#token").fill(token)
                     mobile.get_by_role("button",name="ログイン").tap()
+                    expect(mobile.locator("#chat-form")).to_be_hidden()
+                    expect(mobile.locator("#dashboard-tools")).to_be_hidden()
+                    expect(mobile.locator("#mobile-nav")).to_be_visible()
+                    mobile.locator("#nav-toggle").tap()
+                    mobile.locator('#admin-nav [data-admin="operations"]').tap()
+                    expect(mobile.locator("#dashboard-tools")).to_be_visible()
+                    mobile.locator("#ai-toggle").tap()
                     expect(mobile.locator("#chat-form")).to_be_visible()
                     expect(mobile.locator("#goal-grid button")).to_have_count(5)
                     expect(mobile.locator("#owner-tools")).to_be_hidden()
