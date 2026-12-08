@@ -6,7 +6,7 @@
 <section class="workspace" aria-label="TGtumbler 管理・AIアシスタント">
 
 <div class="workspace-top">
-<header class="workspace-heading"><div class="assistant-brand"><img src="/assistant-icon.svg" alt="" width="38" height="38"><div><h1 id="selected-title">TGtumbler 操作ダッシュボード</h1><small id="brand-subtitle">Tumblr・キャンペーン管理</small></div></div><div class="header-actions"><button id="ai-toggle" type="button" aria-controls="chat-panel" aria-expanded="false">AI</button><button id="tools-toggle" type="button" aria-controls="owner-tools" aria-expanded="false" aria-label="補助メニュー">☰</button></div><span id="selected-description" hidden>AI Assistant</span><span id="revision" data-commit="__TUMBLR_COMMIT__" hidden>__TUMBLR_COMMIT__</span></header>
+<header class="workspace-heading"><button type="button" id="nav-toggle" aria-label="管理メニュー" aria-expanded="false" aria-controls="admin-nav">☰</button><div class="assistant-brand"><img src="/assistant-icon.svg" alt="" width="38" height="38"><div><h1 id="selected-title">TGtumbler 管理</h1><small id="brand-subtitle">Tumblr・キャンペーン管理</small></div></div><div class="header-actions"><button id="ai-toggle" type="button" aria-controls="chat-panel" aria-expanded="false">AI</button><button id="tools-toggle" type="button" aria-controls="owner-tools" aria-expanded="false" aria-label="補助メニュー">☰</button></div><span id="selected-description" hidden>AI Assistant</span><span id="revision" data-commit="__TUMBLR_COMMIT__" hidden>__TUMBLR_COMMIT__</span></header>
 <nav id="admin-nav" class="admin-nav" aria-label="管理メニュー">
 <button type="button" data-admin="home" aria-current="page">ホーム</button>
 <button type="button" data-admin="operations">Tumblr操作</button>
@@ -42,8 +42,8 @@
 <section id="admin-dashboard" class="admin-dashboard" aria-label="ダッシュボード">
 <div class="admin-heading"><div><h2 id="admin-title">ダッシュボード</h2><p>キャンペーンと運営の状況を確認できます。</p></div><button type="button" id="admin-refresh">更新</button></div>
 <div class="admin-select"><label for="admin-campaign">対象キャンペーン</label><select id="admin-campaign"><option value="">読み込み中</option></select><small id="admin-updated" role="status"></small></div>
-<section id="dashboard-tools" class="admin-card" aria-label="直接操作">
-<h3>直接操作</h3>
+<section id="dashboard-tools" class="admin-card" aria-label="直接操作" hidden>
+<h3>直接操作</h3><div id="dashboard-category-cards" class="dashboard-category-cards" aria-label="機能別操作"></div>
   <details id="direct-patrol" class="direct-patrol">
     <summary>巡回を直接操作（AI不要）</summary>
     <div class="direct-patrol-actions">
@@ -67,6 +67,7 @@
 </section>
 <div id="admin-content" aria-live="polite"><p>管理データを読み込み中です。</p></div>
 </section>
+<nav id="mobile-nav" class="mobile-nav" aria-label="下部ナビゲーション"><button type="button" data-admin="home" aria-current="page">ホーム</button><button type="button" data-admin="entries">応募</button><button type="button" data-admin="mail">通知</button><button type="button" data-admin="shipping">発送</button><button type="button" data-admin="settings">設定</button></nav>
 <aside id="owner-tools" class="owner-tools" aria-label="補助情報と管理"><div class="tools-heading"><h2>操作情報</h2><button id="tools-close" type="button" aria-label="補助メニューを閉じる">閉じる</button></div><span id="connection" class="visually-hidden" role="status">外部接続：未設定</span><section class="context-card"><h3>接続・管理</h3><span id="oauth-status" class="oauth-status" role="status">Tumblr：状態確認中</span><button id="show-library" type="button" title="保存した候補を閲覧">ライブラリ</button><button id="tumblr-connect" type="button" title="Tumblrアカウントを連携">Tumblr連携</button><a href="/privacy/requests" target="_blank" rel="noopener noreferrer">個人情報請求</a></section><section class="draft-workspace" aria-label="下書き管理"><div class="draft-header"><h2 class="visually-hidden">下書き</h2><div class="draft-actions"><button id="save-draft" type="button">入力を保存</button><button id="show-drafts" type="button">保存一覧を表示</button></div></div><div id="draft-list" class="draft-list" aria-live="polite"></div></section></aside>
 
 
