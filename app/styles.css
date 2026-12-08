@@ -417,3 +417,5 @@ html,body{height:100%;overflow:hidden}
  html.admin-mode:not(.ai-open) .workspace{grid-template-columns:minmax(120px,155px) minmax(0,1fr)}
  html.admin-mode:not(.ai-open) .admin-dashboard{grid-column:2;grid-row:2}
 }
+
+#dashboard-tools[hidden]{display:none!important}
