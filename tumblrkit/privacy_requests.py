@@ -23,14 +23,17 @@ KINDS={
 SCHEMA="""CREATE TABLE IF NOT EXISTS privacy_rights_requests (
  id TEXT PRIMARY KEY, receipt_digest TEXT NOT NULL UNIQUE,
  kind TEXT NOT NULL, detail TEXT NOT NULL, created_at INTEGER NOT NULL,
- response TEXT, responded_at INTEGER
+ response TEXT, responded_at INTEGER, started_at INTEGER
 )"""
 
 def _db(handler):
     db=sqlite3.connect(str(handler.server.draft_store.path),timeout=5)
     try:
         db.execute("PRAGMA secure_delete=ON")
+        db.execute("BEGIN IMMEDIATE")
         db.execute(SCHEMA)
+        if "started_at" not in {r[1] for r in db.execute("PRAGMA table_info(privacy_rights_requests)")}:
+            db.execute("ALTER TABLE privacy_rights_requests ADD COLUMN started_at INTEGER")
         db.commit()
         return db
     except BaseException:
@@ -67,13 +70,22 @@ def _form():
             '<label>受付コード<input name="receipt" required maxlength="43" autocomplete="off"></label>'
             '<button>確認する</button></form><p><a href="/privacy">プライバシーポリシー</a></p>')
 
-def _owner_page(handler,db):
-    rows=db.execute("SELECT id,kind,detail,created_at,response FROM privacy_rights_requests ORDER BY response IS NOT NULL,created_at,id").fetchall()
+def _owner_page(handler,db,selected="all"):
+    rows=db.execute("SELECT id,kind,detail,created_at,response,started_at FROM privacy_rights_requests ORDER BY response IS NOT NULL,created_at,id").fetchall()
     body='<h1>個人情報に関する法定請求・苦情</h1><p>運営者専用。受付コードだけでは本人確認になりません。本人確認が必要な開示等は適切に確認してから処理してください。AIへの入力・転記は行わないでください。</p><p><a href="/">操作画面に戻る</a></p>'
+    def state(row):
+        return "done" if row[4] is not None else "working" if row[5] is not None else "pending"
+    tabs=(("all","すべて"),("pending","未対応"),("working","対応中"),("done","対応済み"))
+    body+='<nav class="request-tabs" aria-label="請求状態">'+''.join('<a href="'+OWNER+'?state='+key+'"'+(' aria-current="page"' if selected==key else '')+'>'+label+' '+str(sum(1 for r in rows if key=="all" or state(r)==key))+'</a>' for key,label in tabs)+'</nav>'
+    rows=[row for row in rows if selected=="all" or state(row)==selected]
     if not rows:body+='<p>受付はありません。</p>'
-    for ident,kind,detail,created,response in rows:
+    for ident,kind,detail,created,response,started in rows:
         stamp=time.strftime("%Y-%m-%d %H:%M UTC",time.gmtime(created))
-        body+='<section><h2>'+_e(KINDS.get(kind,kind))+' / '+_e(stamp)+'</h2><p>管理ID：'+_e(ident)+'</p><pre>'+_e(detail)+'</pre>'
+        current="done" if response is not None else "working" if started is not None else "pending"
+        badge={"done":"対応済み","working":"対応中","pending":"未対応"}[current]
+        body+='<section class="request-card"><h2>'+_e(KINDS.get(kind,kind))+'</h2><span class="request-badge '+current+'">'+badge+'</span><p>'+_e(stamp)+'</p><p>管理ID：'+_e(ident)+'</p><pre>'+_e(detail)+'</pre>'
+        if current=="pending":
+            body+='<form method="post" action="'+OWNER+'">'+_hidden("id",ident)+_hidden("action","start")+'<button>対応を開始</button></form>'
         body+='<form method="post" action="'+OWNER+'">'+_hidden("id",ident)+_hidden("action","reply")+'<label>回答<textarea name="response" maxlength="3000" required>'+_e(response or "")+'</textarea></label><button>回答を保存</button></form>'
         if response is not None:
             body+='<form method="post" action="'+OWNER+'">'+_hidden("id",ident)+_hidden("action","delete")+'<label><input type="checkbox" name="confirm" value="yes" required>必要な対応と記録保存の判断が完了した受付を削除する</label><button>削除する</button></form>'
@@ -87,15 +99,18 @@ def handle_get(handler,parts,authorized):
     if parts.path not in (PUBLIC,OWNER):return False
     if parts.path==OWNER and not authorized(handler):
         handler._unauthorized();return True
+    selected="all"
     if parts.query:
-        _fail(handler);return True
+        if parts.path!=OWNER or parts.query not in ("state=all","state=pending","state=working","state=done"):
+            _fail(handler);return True
+        selected=parts.query.split("=",1)[1]
     if parts.path==PUBLIC:
         if approved_privacy_text() is None:
             handler._send(404,"not found\n","text/plain; charset=utf-8")
         else:_page(handler,_form())
         return True
     try:
-        with closing(_db(handler)) as db:_owner_page(handler,db)
+        with closing(_db(handler)) as db:_owner_page(handler,db,selected)
     except (OSError,sqlite3.Error):_fail(handler,503)
     return True
 
@@ -141,7 +156,9 @@ def handle_post(handler,parts,authorized,same_origin):
             ident=data.get("id","")
             if not re.fullmatch(r"[0-9a-f]{32}",ident):raise ValueError("invalid request")
             with closing(_db(handler)) as db,db:
-                if set(data)=={"id","action","response"} and data["action"]=="reply":
+                if set(data)=={"id","action"} and data["action"]=="start":
+                    result=db.execute("UPDATE privacy_rights_requests SET started_at=? WHERE id=? AND started_at IS NULL AND response IS NULL",(int(time.time()),ident))
+                elif set(data)=={"id","action","response"} and data["action"]=="reply":
                     result=db.execute("UPDATE privacy_rights_requests SET response=?,responded_at=? WHERE id=?",(_text(data["response"],3000),int(time.time()),ident))
                 elif set(data)=={"id","action","confirm"} and data["action"]=="delete" and data["confirm"]=="yes":
                     result=db.execute("DELETE FROM privacy_rights_requests WHERE id=? AND response IS NOT NULL",(ident,))
