@@ -1085,6 +1085,7 @@ class CampaignContest:
                  "shipped":retention[0] if retention else None,
                  "shipping_pending":shipping,"recent":recent,"purged":purged,
                  "activity":activity,"awaiting_claim":awaiting_claim,"telegram_notice_pending":telegram_notice_pending,
+                 "awaiting_shipping_ids":[r[0] for r in self.db.execute("SELECT applicant_id FROM campaign_shipping_claims WHERE campaign_id=? ORDER BY applicant_id",(ident,))] if not purged else [],
                  "retention_due":int(bool(retention and retention[4] is not None and retention[4]<=now and not purged)),
                  "public_link":link[0] if link and row["entry_mode"]=="channels" else None,
                  "notices":notices[0],"notices_verified":notices[1]})
