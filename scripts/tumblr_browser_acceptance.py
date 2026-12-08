@@ -77,8 +77,24 @@ def main():
                     page.locator("#token").fill(token)
                     with page.expect_response(lambda res:res.url==base+"/admin/summary"):
                         page.get_by_role("button",name="ログイン").click()
-                    expect(page.locator("#chat-form")).to_be_visible()
+                    expect(page.locator("#chat-form")).to_be_hidden()
                     expect(page.locator("#admin-dashboard")).to_be_visible()
+                    expect(page.locator("#dashboard-tools")).to_be_visible()
+                    schema=page.request.get(base+"/dashboard/operations").json()
+                    from tumblrkit.action_catalog import CATALOG
+                    assert {item.action_id for item in CATALOG}<={item["id"] for item in schema["actions"]}
+                    page.locator("#dashboard-area").select_option("publisher")
+                    page.locator("#dashboard-action").select_option("publisher.01")
+                    page.locator('#dashboard-fields [name="text"]').fill("AI未使用の直接入力試験")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as direct_saved:
+                        page.locator("#dashboard-run").click()
+                    assert direct_saved.value.request.post_data_json["dashboard"] is True
+                    assert direct_saved.value.json()["state"]=="completed",direct_saved.value.json()
+                    assert any(d["text"]=="AI未使用の直接入力試験" for d in server.httpd.draft_store.list())
+                    expect(page.locator("#chat-form")).to_be_hidden()
+                    page.locator("#ai-toggle").click()
+                    expect(page.locator("#chat-form")).to_be_visible()
+                    expect(page.locator("#dashboard-tools")).to_be_hidden()
                     expect(page.locator("#admin-content")).to_contain_text("ダッシュボード実データ")
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
                     assert page.url==base+"/"
@@ -113,9 +129,12 @@ def main():
                     for alias in ("/admin","/admin/"):
                         page.goto(base+alias)
                         expect(page.locator("#admin-content")).to_contain_text("ダッシュボード実データ")
+                        expect(page.locator("#chat-form")).to_be_hidden()
+                        page.locator("#ai-toggle").click()
                         expect(page.locator("#chat-form")).to_be_visible()
                     page.goto(base+"/")
                     expect(page.locator("#admin-content")).to_contain_text("dashboard-applicant")
+                    page.locator("#ai-toggle").click()
                     page.locator("#instruction").fill("管理メニュー操作前の入力を保持")
                     page.evaluate("window.savedChatNode=document.getElementById('messages')")
                     page.locator('[data-admin="entries"]').click()
@@ -124,19 +143,17 @@ def main():
                         page.locator('[data-admin="'+tab+'"]').click()
                         expect(page.locator("#admin-content")).to_contain_text(heading)
                     page.locator('[data-admin="campaign"]').click()
-                    with page.expect_response(lambda res:res.url==base+"/assistant") as shortcut:
-                        page.locator("#admin-content").get_by_role("button",name="新規企画を作る").click()
-                    assert shortcut.value.json()["state"]=="input_required"
-                    expect(page.locator("#messages")).to_contain_text("企画ID")
+                    page.locator("#admin-content").get_by_role("button",name="新規企画を作る").click()
+                    expect(page.locator("#chat-form")).to_be_hidden()
+                    expect(page.locator("#dashboard-action")).to_have_value("campaign.01")
+                    expect(page.locator('#dashboard-fields [name="campaign_id"]')).to_be_visible()
+                    expect(page.locator("#dashboard-feedback")).not_to_contain_text("AI応答")
                     page.locator('[data-admin="home"]').click()
                     expect(page.locator("#admin-dashboard")).to_be_visible()
+                    page.locator("#ai-toggle").click()
                     expect(page.locator("#instruction")).to_have_value("管理メニュー操作前の入力を保持")
                     assert page.evaluate("window.savedChatNode===document.getElementById('messages')")
-                    expect(page.locator("#messages")).to_contain_text("企画ID")
                     assert page.url==base+"/"
-                    with page.expect_response(lambda res:res.url==base+"/assistant") as aborted:
-                        page.locator("#abort").click()
-                    assert aborted.value.json()["state"]=="aborted"
                     expect(page.locator("#send")).to_be_enabled()
                     page.locator("#instruction").fill("")
                     for width,height in [(320,568),(390,844),(768,1024),(1280,900)]:
@@ -638,13 +655,34 @@ def main():
                         if action=="discovery.registered_tags" else prior_catalog(action,payload))
                     try:
                         # Direct button dispatches typed owner operation with no AI message.
+                        page.locator("#ai-toggle").click()
+                        expect(page.locator("#chat-form")).to_be_hidden()
                         page.locator("#direct-patrol summary").click()
                         with page.expect_response(lambda res:res.url==base+"/assistant") as direct:
                             page.locator("#direct-patrol-all").click()
-                        assert direct.value.request.post_data_json=={"catalog_action":"discovery.registered_patrol","catalog_payload":{}}
+                        assert direct.value.request.post_data_json=={"catalog_action":"discovery.registered_patrol","catalog_payload":{},"dashboard":True}
                         assert direct.value.json()["state"]=="completed",direct.value.json()
-                        page.locator("#direct-patrol summary").click()
-                        results=page.locator(".discovery-results").filter(has=page.get_by_role("heading",name="#patrol-browser の巡回結果"))
+                        direct_results=page.locator("#dashboard-results .discovery-results").filter(has=page.get_by_role("heading",name="#patrol-browser の巡回結果"))
+                        expect(direct_results.locator("tbody tr")).to_have_count(50)
+                        direct_results.get_by_role("button",name="表示中を全選択").click()
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as direct_proposal:
+                            direct_results.get_by_role("button",name="選択したブログを一括フォロー").click()
+                        assert direct_proposal.value.json()["state"]=="confirmation_required",direct_proposal.value.json()
+                        assert direct_proposal.value.request.post_data_json["dashboard"] is True
+                        assert bulk.calls==[]
+                        page.locator("#dashboard-confirm").click()
+                        expect(page.locator("#dashboard-feedback")).to_contain_text("確認済み 50/50件",timeout=30000)
+                        assert len(bulk.calls)==50,bulk.calls
+                        expect(page.locator("#dashboard-run")).to_be_enabled()
+                        print("CHROMIUM_DIRECT_DASHBOARD_PATROL_FIFTY_BULK_FOLLOW=PASS",flush=True)
+                        patrol.calls.clear();bulk.calls.clear()
+                        page.locator("#ai-toggle").click()
+                        expect(page.locator("#chat-form")).to_be_visible()
+                        page.locator("#instruction").fill("登録済みのタグすべてを巡回して")
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as ai_patrol:
+                            page.locator("#send").click()
+                        assert ai_patrol.value.json()["state"]=="completed",ai_patrol.value.json()
+                        results=page.locator("#messages .discovery-results").filter(has=page.get_by_role("heading",name="#patrol-browser の巡回結果"))
                         expect(results).to_have_count(1)
                         expect(results.locator("tbody tr")).to_have_count(50)
                         expect(page.locator("#send")).to_be_enabled()
@@ -787,6 +825,9 @@ def main():
                     mobile.goto(base+"/login")
                     mobile.locator("#token").fill(token)
                     mobile.get_by_role("button",name="ログイン").tap()
+                    expect(mobile.locator("#chat-form")).to_be_hidden()
+                    expect(mobile.locator("#dashboard-tools")).to_be_visible()
+                    mobile.locator("#ai-toggle").tap()
                     expect(mobile.locator("#chat-form")).to_be_visible()
                     expect(mobile.locator("#goal-grid button")).to_have_count(5)
                     expect(mobile.locator("#owner-tools")).to_be_hidden()
