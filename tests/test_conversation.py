@@ -787,6 +787,40 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(final["state"],"completed")
         self.assertEqual(len(probe.seen),8)
 
+    def test_natural_continuation_and_delete_during_registered_patrol(self):
+        from tumblrkit.api_safety import TumblrBudgetCooldown
+        with tempfile.TemporaryDirectory() as folder:
+            store=DiscoveryStore(Path(folder)/"discovery.sqlite3")
+            store.set_registered_tags(["tag:キメ","other"],True)
+            probe=Probe()
+            def scan(action,target,payload):
+                probe.seen.append((action,target))
+                if len(probe.seen)==1:
+                    raise TumblrBudgetCooldown(59)
+                return {"verified":True,"rows":[]}
+            probe.perform=scan
+            bot=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+                catalog_perform=lambda action,fields:perform(action,fields,{"discovery":store}))
+            first=bot.turn("登録タグを巡回して",session_id="owner")
+            self.assertEqual(first["patrol_resume_after_seconds"],59)
+            removed=bot.turn("#tag:キメ このタグは削除しろ",session_id="owner",request_id=first["request_id"])
+            self.assertEqual(removed["operation_state"],"completed",removed)
+            self.assertEqual(store.registered_tags(),["other"])
+            self.assertEqual(len(probe.seen),1)
+            done=bot.turn("つづけろ",session_id="owner",request_id=removed["request_id"])
+            self.assertEqual(done["state"],"completed",done)
+            self.assertEqual(probe.seen[-1],("tumblr.discover","refresh:tag:other"))
+            self.assertEqual(len(probe.seen),2)
+
+    def test_continuation_parser_does_not_treat_questions_as_commands(self):
+        from tumblrkit.conversation import continuation_request,tag_registration_request
+        for phrase in ("つづけろ","続けろ！","再開してくれ","続きを取得して"):
+            self.assertTrue(continuation_request(phrase),phrase)
+        for phrase in ("続ける方法を教えて","#続けろ","続けない"):
+            self.assertFalse(continuation_request(phrase),phrase)
+        self.assertEqual(tag_registration_request("#tag:キメ このタグは削除しろ"),("解除","#tag:キメ"))
+        self.assertIsNone(tag_registration_request("#tag:キメ このタグは削除しない"))
+
     def test_tag_registration_without_scan_and_removal_of_legacy_checkpoint(self):
         with tempfile.TemporaryDirectory() as folder:
             store=DiscoveryStore(Path(folder)/"discovery.sqlite3")

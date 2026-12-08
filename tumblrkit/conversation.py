@@ -574,20 +574,41 @@ def pick_waiting(dialog, text):
     return True
 
 
+def continuation_request(text):
+    """Recognize an explicit continuation, not a quoted command or tag name."""
+    if not isinstance(text, str):
+        return False
+    import unicodedata
+    value=unicodedata.normalize("NFKC",text.strip())
+    return bool(re.fullmatch(
+        r"(?:続ける|続けて|続けろ|続けなさい|つづける|つづけて|つづけろ|続行|続行して|続行しろ|続きを取得|続きを取得して|続きを実行して|再開して|再開しろ)(?:ください|くれ|よ|ね)?[。！!]*",
+        value))
+
+
 def tag_registration_request(text):
     """Explicit owner import is local data, never another action or an AI prompt."""
     if not isinstance(text,str):
         return None
     first,sep,rest=text.strip().partition("\n")
     heads={"登録タグを追加":"登録","登録タグを登録":"登録",
-           "Tumblrのフォロー中タグを登録":"登録","登録タグを解除":"解除"}
+           "Tumblrのフォロー中タグを登録":"登録","登録タグを解除":"解除","登録タグを削除":"解除"}
     mode=heads.get(first.strip())
     if mode:
         return mode,rest.strip()
     # Instruction headers are never literal tag names.
-    header=re.fullmatch(r"(?:下記|以下|次の|これらの)(?:の)?(?:ハッシュ)?タグ(?:を)?(?:登録|追加|解除)(?:して(?:ください|くれ)?|しろ|する|お願い)?[。！!：:]*",first.strip())
+    header=re.fullmatch(r"(?:下記|以下|次の|これらの)(?:の)?(?:ハッシュ)?タグ(?:を)?(?:登録|追加|解除|削除)(?:して(?:ください|くれ)?|しろ|する|お願い)?[。！!：:]*",first.strip())
     if header:
-        return ("解除" if "解除" in first else "登録"),rest.strip()
+        return ("解除" if "解除" in first or "削除" in first else "登録"),rest.strip()
+    # Explicit removal of a displayed tag. Keep the literal tag intact,
+    # including a possible "tag:" prefix in the stored tag name.
+    remove=re.fullmatch(
+        r"((?:#|tag:).+?)(?:[ \t]+(?:この|その)タグ(?:は|を)?|[ \t]*を)[ \t]*(?:削除|解除|消去)(?:して(?:ください|くれ)?|しろ|する)?[。！!]*",
+        first.strip())
+    if remove and not rest.strip():
+        return "解除",remove.group(1).strip()
+    remove=re.fullmatch(r"((?:#|tag:).+?)(?:[ \t]+(?:この|その)タグ(?:は|を)?|[ \t]*を)[ \t]*消して(?:ください|くれ)?[。！!]*",first.strip())
+    if remove and not rest.strip():
+        return "解除",remove.group(1).strip()
     # Common direct instructions, not discussion, negation, or a new tool.
     suffix=r"(?:して(?:ください|くれ)?|しろ|する|お願い)?[。！!]*"
     command=r"(?:タグ(?:を)?(?:登録|追加)|登録タグ(?:を)?追加)"
