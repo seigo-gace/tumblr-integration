@@ -2,7 +2,20 @@
 // Assistant-first screen. A module button is not required before sending.
 // Same-origin /assistant only. Replies are text, never HTML.
 (function init(){
-  const messages=document.getElementById("messages");
+  const aiMessages=document.getElementById("messages");
+  const dashboardResults=document.getElementById("dashboard-results");
+  let messages=dashboardResults;
+  let aiOpen=false;
+  const aiToggle=document.getElementById("ai-toggle");
+  aiToggle.addEventListener("click",()=>{
+    aiOpen=!aiOpen;
+    document.getElementById("chat-panel").hidden=!aiOpen;
+    document.documentElement.classList.toggle("ai-open",aiOpen);
+    aiToggle.setAttribute("aria-expanded",String(aiOpen));
+    aiToggle.textContent=aiOpen?"AIを閉じる":"AI";
+    messages=aiOpen?aiMessages:dashboardResults;
+    if(aiOpen)scrollWorkspaceTo(document.getElementById("chat-panel"));
+  });
   const form=document.getElementById("chat-form");
   const instruction=document.getElementById("instruction");
   const connection=document.getElementById("connection");
@@ -1665,7 +1678,7 @@
   }
   // The direct read UI owns its own continuation ID and timer. It can
   // operate while a separate AI conversation is waiting for input.
-  let directBusy=false,directPending=null,directTimer=null,directRetry=null,directDelayUntil=0;
+  let directBusy=false,directPending=null,directTimer=null,directRetry=null,directDelayUntil=0,directState=null,directPatrol=false,directContext=null;
   const directStatus=document.getElementById("direct-patrol-status");
   const directStop=document.getElementById("direct-patrol-stop");
   const directContinue=document.getElementById("direct-patrol-continue");
@@ -1678,7 +1691,10 @@
   function directControls(){
     directStartButtons.forEach(button=>button.disabled=directBusy||Boolean(directPending||directRetry));
     directStop.disabled=directBusy||!Boolean(directPending||directRetry);
-    directContinue.disabled=directBusy||Date.now()<directDelayUntil;
+    directContinue.disabled=directBusy||Date.now()<directDelayUntil||Boolean(directPending&&!directPatrol);
+    document.getElementById("dashboard-run").disabled=directBusy||Boolean(directPending||directRetry);
+    document.getElementById("dashboard-confirm-bar").hidden=directState!=="confirmation_required"&&!Boolean(directPending&&!directPatrol);
+    document.getElementById("dashboard-confirm").disabled=directBusy||directState!=="confirmation_required"||Date.now()<directDelayUntil;
   }
   function directRequest(action,fields={},id=null){
     const payload={catalog_action:action,catalog_payload:fields};
@@ -1686,10 +1702,8 @@
     return payload;
   }
   function directResume(){
-    if(directPending)return directRequest("discovery.continue_patrol",{},directPending);
+    if(directPending&&directPatrol)return directRequest("discovery.continue_patrol",{},directPending);
     if(directRetry)return directRetry;
-    if(patrolActive&&pendingState==="input_required"&&pending)
-      return directRequest("discovery.continue_patrol",{},pending);
     return directRequest("discovery.registered_patrol");
   }
   function directSchedule(payload,seconds){
@@ -1701,31 +1715,45 @@
     if(directBusy)return;
     if(Date.now()<directDelayUntil&&!payload.abort)return;
     directClearTimer();directBusy=true;directControls();
-    directStatus.textContent="巡回の実行結果を確認しています…";
+    directStatus.textContent="操作の実行結果を確認しています…";
+    document.getElementById("dashboard-feedback").textContent=directStatus.textContent;
     let sent=payload;
     try{
       while(true){
-        const oldChatId=patrolActive&&pendingState==="input_required"?pending:null;
         const response=await fetch("/assistant",{method:"POST",credentials:"same-origin",
-          headers:{"Content-Type":"application/json"},body:JSON.stringify(sent)});
+          headers:{"Content-Type":"application/json"},body:JSON.stringify({...sent,dashboard:true})});
         if(!response.ok)throw new Error("direct_patrol_http");
         const turn=await response.json();
-        // Only transfer a read patrol, never a separate AI approval or write.
-        if(oldChatId&&(sent.request_id===oldChatId||sent.catalog_action==="discovery.registered_patrol"&&turn.durable_patrol)){
-          cancelPatrolTimer();pending=null;pendingState=null;patrolActive=false;showAssist({recovery:false});
-        }
-        directStatus.textContent=turn.text||"巡回結果を確認できません。";
-        if(Array.isArray(turn.views)&&turn.views.length)turn.views.forEach(renderView);
-        else if(turn.view)renderView(turn.view);
-        rememberSnapshot(turn);
-        if(!pending&&typeof turn.context_id==="string")conversationContext=turn.context_id;
-        directPending=turn.state==="input_required"&&turn.patrol_active===true&&typeof turn.request_id==="string"?turn.request_id:null;
+        directStatus.textContent=turn.text||"操作結果を確認できません。";
+        document.getElementById("dashboard-feedback").textContent=directStatus.textContent;
+        const before=messages;
+        messages=dashboardResults;
+        try{
+          if(Array.isArray(turn.views)&&turn.views.length)turn.views.forEach(renderView);
+          else if(turn.view)renderView(turn.view);
+          if(Array.isArray(turn.registered_tags))renderDashboardTags(turn.registered_tags);
+          if(typeof turn.bulk_follow_finished_target==="string")removeFollowTarget(turn.bulk_follow_finished_target);
+        }finally{messages=before;}
+        directContext=typeof turn.context_id==="string"?turn.context_id:directContext;
+        directState=turn.state;
+        directPatrol=turn.patrol_active===true;
+        directPending=(turn.state==="input_required"||turn.state==="confirmation_required")&&typeof turn.request_id==="string"?turn.request_id:null;
         directRetry=null;
         const delay=turn.patrol_resume_after_seconds;
-        if(directPending&&Number.isInteger(delay)&&delay>=1&&delay<=86400){
+        if(directPending&&directPatrol&&Number.isInteger(delay)&&delay>=1&&delay<=86400){
           directSchedule(directResume(),delay);break;
         }
-        if(directPending&&turn.continue_patrol===true){sent=directResume();continue;}
+        if(directPending&&directPatrol&&turn.continue_patrol===true){sent=directResume();continue;}
+        if(directPending&&turn.state==="input_required"&&(turn.continue_follow_batch===true||turn.plan_resume_after_seconds||turn.follow_resume_after_seconds)){
+          const next=directRequest("dashboard.continue",{},directPending);
+          const wait=turn.plan_resume_after_seconds||turn.follow_resume_after_seconds;
+          if(Number.isInteger(wait)&&wait>=1&&wait<=86400){directSchedule(next,wait);break;}
+          if(turn.continue_follow_batch===true){sent=next;continue;}
+        }
+        if(directPending&&turn.state==="confirmation_required"&&Number.isInteger(turn.retry_after_seconds)&&turn.retry_after_seconds>=1){
+          directDelayUntil=Date.now()+turn.retry_after_seconds*1000;
+          directTimer=setTimeout(()=>{directTimer=null;directDelayUntil=0;directControls();},turn.retry_after_seconds*1000+150);
+        }
         if(sent.catalog_action==="discovery.direct_scan"&&turn.preflight_retry===true&&Number.isInteger(turn.retry_after_seconds)&&turn.retry_after_seconds>=1&&turn.retry_after_seconds<=86400){
           directRetry=sent;
           directStatus.textContent+="（"+turn.retry_after_seconds+"秒後に自動再開）";
@@ -1736,7 +1764,8 @@
       }
     }catch(error){
       directStatus.textContent="巡回結果を確認できません。未確認の送信は再送せず、続きから再開で保存済み巡回を確認してください。";
-      directPending=null;directRetry=null;
+      document.getElementById("dashboard-feedback").textContent=directStatus.textContent;
+      directPending=null;directRetry=null;directState=null;
     }finally{directBusy=false;directControls();}
   }
   directAll.addEventListener("click",()=>runDirect(directResume()));
@@ -1756,6 +1785,83 @@
     if(!tag){directStatus.textContent="巡回するタグ名を入力してください。";return;}
     directScan("tag:"+tag);
   });
+  document.getElementById("dashboard-confirm").addEventListener("click",()=>{if(directPending&&directState==="confirmation_required")runDirect({confirm:true,request_id:directPending});});
+  document.getElementById("dashboard-cancel").addEventListener("click",()=>{if(directPending)runDirect({abort:true,request_id:directPending});});
+  let dashboardSchema=null;
+  const areaSelect=document.getElementById("dashboard-area"),actionSelect=document.getElementById("dashboard-action"),fieldArea=document.getElementById("dashboard-fields");
+  const feedback=document.getElementById("dashboard-feedback");
+  function dashboardOption(value,name){const o=document.createElement("option");o.value=value;o.textContent=name;return o;}
+  function dashboardAction(){return dashboardSchema?.actions.find(a=>a.id===actionSelect.value);}
+  function dashboardFields(prefill={}){
+    const action=dashboardAction();fieldArea.replaceChildren();if(!action)return;
+    for(const field of action.fields){
+      const label=document.createElement("label");label.textContent=field.label+(field.required?"（必須）":"（任意）");
+      let input;
+      const choices={mode:[["登録","登録"],["解除","解除"]],period:[["today","今日"],["week","今週"],["month","今月"]],rights:[["","選択"],["承諾","保存権利を確認済み"]],entry_mode:[["","従来条件"],["existing","既存会員も対象"],["new_join","新規参加"],["channels","Tumblr・Telegramの条件別"]],result_mode:[["","既定"],["self_check","自分で結果確認"],["notify","通知"]],channel_draw_mode:[["","既定"],["exclusive","独立3区分"],["channel_bonus","2枠＋両方応募特典"]]};
+      if(choices[field.id]){
+        input=document.createElement("select");choices[field.id].forEach(([v,n])=>input.appendChild(dashboardOption(v,n)));
+      }else{
+        input=document.createElement(["text","expected_text","comment","post_spec","target","filter_values"].includes(field.id)?"textarea":"input");
+        if(input.tagName==="TEXTAREA")input.rows=field.id==="text"||field.id==="post_spec"?4:2;
+        else input.type="text";
+      }
+      input.name=field.id;input.value=prefill[field.id]??(field.id==="campaign_id"?adminSelect.value:"");
+      input.required=field.required&&!["winners","channel_counts"].includes(field.id);
+      if(field.help){const help=document.createElement("small");help.textContent=field.help;label.appendChild(help);}
+      label.appendChild(input);fieldArea.appendChild(label);
+    }
+  }
+  function dashboardActions(prefill={}){
+    actionSelect.replaceChildren();for(const a of dashboardSchema?.actions||[])if(a.domain===areaSelect.value)actionSelect.appendChild(dashboardOption(a.id,a.name));
+    dashboardFields(prefill);
+  }
+  async function loadDashboardSchema(){
+    if(dashboardSchema)return dashboardSchema;
+    const response=await fetch("/dashboard/operations",{credentials:"same-origin"});
+    if(!response.ok)throw new Error("dashboard_schema");
+    const data=await response.json();
+    if(!Array.isArray(data.areas)||!Array.isArray(data.actions))throw new Error("dashboard_schema");
+    dashboardSchema=data;
+    areaSelect.replaceChildren();data.areas.forEach(a=>areaSelect.appendChild(dashboardOption(a.id,a.name)));
+    areaSelect.value="discovery";dashboardActions();
+    return data;
+  }
+  areaSelect.addEventListener("change",()=>dashboardActions());
+  actionSelect.addEventListener("change",()=>dashboardFields());
+  async function openDashboardAction(id,fields={}){
+    try{
+      await loadDashboardSchema();
+      const action=dashboardSchema.actions.find(a=>a.id===id||a.name===id);
+      if(!action){feedback.textContent="この操作の直接入力項目を確認できません。機能一覧から選択してください。";return;}
+      areaSelect.value=action.domain;dashboardActions();actionSelect.value=action.id;dashboardFields(fields);
+      scrollWorkspaceTo(document.getElementById("dashboard-tools"));
+      if(!action.fields.length&&!directPending&&!directRetry&&action.id!=="account.02"&&action.id!=="account.03"&&action.id!=="account.06")runDirect(directRequest("dashboard.execute",{action:action.id,fields:{}}));
+    }catch(error){feedback.textContent="操作一覧を取得できません。";}
+  }
+  document.getElementById("dashboard-form").addEventListener("submit",event=>{
+    event.preventDefault();const action=dashboardAction();if(!action||directBusy||directPending||directRetry)return;
+    if(action.id==="account.02"||action.id==="account.03"){connect.click();return;}
+    if(action.id==="account.06"){disconnectTumblr();return;}
+    const fields=Object.fromEntries([...new FormData(event.currentTarget)].filter(([,v])=>v!==""));
+    runDirect(directRequest("dashboard.execute",{action:action.id,fields}));
+  });
+  function renderDashboardTags(tags){
+    const section=document.createElement("section");section.className="admin-card";
+    section.appendChild(adminElement("h3","登録タグ "+tags.length+"件"));
+    const input=document.createElement("textarea");input.rows=3;input.placeholder="1行1タグ";section.appendChild(input);
+    adminButton(section,"タグを追加",()=>{if(input.value.trim())runDirect(directRequest("dashboard.execute",{action:"discovery.06",fields:{target:input.value.trim().split(/\n/).filter(Boolean).map(x=>x.startsWith("#")?x:"#"+x).join("\n"),mode:"登録"}}));});
+    for(const tag of tags){
+      const row=document.createElement("div");row.className="library-controls";row.appendChild(adminElement("span","#"+tag));
+      adminButton(row,"削除",()=>runDirect(directRequest("dashboard.execute",{action:"discovery.06",fields:{target:"#"+tag,mode:"解除"}})));
+      section.appendChild(row);
+    }
+    dashboardResults.querySelectorAll("[data-dashboard-tags]").forEach(x=>x.remove());
+    section.dataset.dashboardTags="true";dashboardResults.appendChild(section);
+  }
+  document.getElementById("dashboard-tags").addEventListener("click",()=>runDirect(directRequest("dashboard.registered_tags")));
+  document.getElementById("dashboard-library").addEventListener("click",()=>openDashboardAction("library.01"));
+  document.getElementById("dashboard-drafts").addEventListener("click",()=>{setTools(true);refreshDrafts();});
+  loadDashboardSchema().catch(()=>{feedback.textContent="操作一覧を取得できません。";});
   function showAssist(turn){
     const open=Boolean(turn&&turn.recovery);
     assist.hidden=!open;
@@ -1985,6 +2091,18 @@
     document.getElementById("operation-status").textContent="結果未確認";
   }
   async function post(payload, fromForm=false, contextual=false){
+    if(!aiOpen){
+      // Existing result-card buttons use their explicit targets; never send
+      // a dashboard click to the free-text AI interpreter.
+      if(directBusy||directPending||directRetry){feedback.textContent="進行中の直接操作を完了または中断してください。";return;}
+      if(payload.selected_action&&payload.selected_target)return runDirect(payload);
+      if(payload.catalog_action)return runDirect(payload);
+      if(payload.message?.startsWith("一括フォロー\n"))return runDirect(directRequest("dashboard.bulk_follow",{names:payload.message.split("\n").slice(1)},directContext));
+      const single=typeof payload.message==="string"&&payload.message.match(/^([a-z0-9][a-z0-9-]{0,62})をフォローして$/);
+      if(single)return runDirect(directRequest("dashboard.execute",{action:"engagement.05",fields:{target:single[1]}}));
+      feedback.textContent="この操作は直接操作一覧から対象を指定してください。AIへの送信は行っていません。";
+      return;
+    }
     if(assistantBusy||(sending&&!fromForm)){
       display("先の操作を処理中です。今回の操作はまだ送信していません。","system");
       return;
@@ -2663,7 +2781,7 @@
   const adminSelect=document.getElementById("admin-campaign");
   const adminRefresh=document.getElementById("admin-refresh");
   const adminUpdated=document.getElementById("admin-updated");
-  const adminTitles={home:"ダッシュボード",campaign:"キャンペーン",entries:"応募管理",
+  const adminTitles={home:"ダッシュボード",operations:"Tumblr操作",campaign:"キャンペーン",entries:"応募管理",
     shipping:"当選・発送管理",mail:"メール送信",privacy:"個人情報の請求対応",settings:"運営設定",logs:"ログ・履歴"};
   const adminStates={open:"受付中",drawn:"抽選済み",closed:"終了",entered:"応募受付",
     winner:"当選",claimed:"受取手続済み",waitlisted:"補欠",expired:"失効",not_selected:"落選",
@@ -2698,14 +2816,12 @@
     workspace.scrollTop+=element.getBoundingClientRect().top-workspace.getBoundingClientRect().top-sticky;
   }
   function adminAsk(command,withCampaign=false){
-    scrollWorkspaceTo(document.getElementById("chat-panel"));
-    if(assistantBusy||sending||pending){
-      display("進行中の会話があります。回答・実行確認または中断後にこの操作を開始してください。","system");
-      return;
-    }
     const row=adminCampaign();
-    if(withCampaign&&!row){display("対象キャンペーンを選択してください。","system");return;}
-    post({message:command+(withCampaign?"\n企画ID: "+row.campaign_id:"")},false,true);
+    if(withCampaign&&!row){feedback.textContent="対象キャンペーンを選択してください。";return;}
+    if(command==="登録タグ一覧"||command==="登録タグを追加"){runDirect(directRequest("dashboard.registered_tags"));return;}
+    if(command==="結果確認の案内を送る")command="campaign.08";
+    if(command==="招待コードでコミュニティに参加したい")command="tumblr_api.community_join";
+    openDashboardAction(command,withCampaign?{campaign_id:row.campaign_id}:{});
   }
   function adminActions(parent,items){
     const grid=adminElement("div",undefined,"admin-actions");parent.append(grid);
@@ -2855,6 +2971,7 @@
   function renderAdmin(){
     const generation=++adminRender;
     adminContent.replaceChildren();
+    if(adminPage==="operations"){document.getElementById("dashboard-tools").scrollIntoView({block:"nearest"});return;}
     if(!adminData){adminContent.append(adminElement("p","管理データを取得中、または取得できません。更新してください。"));return;}
     const row=adminCampaign();
     if(adminPage==="home"){
