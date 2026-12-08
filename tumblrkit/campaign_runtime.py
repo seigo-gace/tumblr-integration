@@ -1057,6 +1057,25 @@ class CampaignContest:
                  "JOIN campaign_outcomes o ON o.event_id=n.event_id WHERE o.campaign_id=?",(ident,)).fetchone()
             starts=self.db.execute("SELECT starts_at FROM campaign_entry_modes WHERE campaign_id=?",(ident,)).fetchone()
             purged=bool(retention and retention[1] is not None)
+            activity=[]
+            awaiting_claim=[]
+            telegram_notice_pending=None
+            if not purged:
+                activity=[{"kind":"entry","applicant_id":item["applicant_id"],"label":"応募受付","at":item["entered_at"]} for item in recent]
+                activity.extend({"kind":"notice","applicant_id":r[0],"label":"通知記録確認済み" if r[1]=="verified" else "通知："+r[1],"at":r[2]} for r in self.db.execute(
+                    "SELECT o.applicant_id,n.state,n.updated_at FROM campaign_notifications n JOIN campaign_outcomes o ON o.event_id=n.event_id WHERE o.campaign_id=? ORDER BY n.updated_at DESC LIMIT 5",(ident,)))
+                activity.extend({"kind":"shipping","applicant_id":r[0],"label":"受取手続き完了","at":r[1]} for r in self.db.execute(
+                    "SELECT applicant_id,submitted_at FROM campaign_shipping_claims WHERE campaign_id=? ORDER BY submitted_at DESC LIMIT 5",(ident,)))
+                activity=sorted(activity,key=lambda e:(e["at"],e["applicant_id"]),reverse=True)[:5]
+                awaiting_claim=[{"applicant_id":r[0],"notice_verified":bool(r[1])} for r in self.db.execute(
+                    "SELECT e.applicant_id,EXISTS(SELECT 1 FROM campaign_outcomes o JOIN campaign_notifications n ON n.event_id=o.event_id WHERE o.campaign_id=e.campaign_id AND o.applicant_id=e.applicant_id AND n.state='verified') FROM campaign_entries e WHERE e.campaign_id=? AND e.status='winner' AND NOT EXISTS(SELECT 1 FROM campaign_shipping_claims s WHERE s.campaign_id=e.campaign_id AND s.applicant_id=e.applicant_id) ORDER BY e.entered_at,e.applicant_id",(ident,))]
+                from tumblrkit.campaign_contacts import for_applicant
+                if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_notice_contacts'").fetchone():
+                    telegram_notice_pending=0
+                    for (applicant,) in self.db.execute("SELECT DISTINCT o.applicant_id FROM campaign_outcomes o JOIN campaign_notifications n ON n.event_id=o.event_id WHERE o.campaign_id=? AND n.state='pending'",(ident,)):
+                        contact=for_applicant(self.db,ident,applicant)
+                        if isinstance(contact,dict) and contact.get("method")=="telegram":
+                            telegram_notice_pending+=1
             campaigns.append({"campaign_id":ident,"title":row.get("campaign_title",row["prize"]),
                  "prize":row["prize"],"starts_at":starts[0] if starts else None,"deadline":row["deadline"],"state":row["state"],
                  "accepting":row["state"]=="open" and row["deadline"]>now,
@@ -1065,6 +1084,7 @@ class CampaignContest:
                  "winners":retention[3] if purged else counts[1],
                  "shipped":retention[0] if retention else None,
                  "shipping_pending":shipping,"recent":recent,"purged":purged,
+                 "activity":activity,"awaiting_claim":awaiting_claim,"telegram_notice_pending":telegram_notice_pending,
                  "retention_due":int(bool(retention and retention[4] is not None and retention[4]<=now and not purged)),
                  "public_link":link[0] if link and row["entry_mode"]=="channels" else None,
                  "notices":notices[0],"notices_verified":notices[1]})
