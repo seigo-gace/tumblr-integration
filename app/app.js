@@ -2123,8 +2123,9 @@
       card.appendChild(button);dashboardResults.appendChild(card);
     }
   }
-  function secureInviteInput(){
-    const existing=messages.querySelector("[data-secure-invite]");
+  function secureInviteInput(direct=false){
+    const destination=direct?dashboardResults:aiMessages;
+    const existing=destination.querySelector("[data-secure-invite]");
     if(existing)existing.remove();
     const panel=document.createElement("section");panel.className="assistant-card";panel.dataset.secureInvite="true";
     const heading=document.createElement("strong");heading.textContent="招待コードでコミュニティに参加";panel.appendChild(heading);
@@ -2136,17 +2137,18 @@
     const submit=document.createElement("button");submit.type="button";submit.textContent="参加内容を確認";
     const cancel=document.createElement("button");cancel.type="button";cancel.textContent="入力を中止";
     submit.addEventListener("click",async()=>{
-      if(assistantBusy||sending||pending){display("進行中の操作を終了してから指定してください。","system");return;}
+      if(direct?(directBusy||directPending||directRetry):(assistantBusy||sending||pending)){display("進行中の操作を終了してから指定してください。","system");return;}
       const name=target.value.trim();const code=secret.value.trim();
       if(!/^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,99}|t:[A-Za-z0-9_-]{1,100})$/.test(name)||!/^[A-Za-z0-9_-]{1,200}$/.test(code)){
         display("コミュニティ名または招待コードを確認してください。","system");return;
       }
       secret.value="";panel.remove();
-      await post({catalog_action:"tumblr_api.community_join",catalog_payload:{target:name,invite_hash:code}},false,true);
+      const payload={catalog_action:"tumblr_api.community_join",catalog_payload:{target:name,invite_hash:code}};
+      if(direct)await runDirect(payload);else await post(payload,false,true);
     });
     cancel.addEventListener("click",()=>{secret.value="";panel.remove();});
-    panel.append(submit,cancel);messages.appendChild(panel);
-    messages.scrollTop=messages.scrollHeight;
+    panel.append(submit,cancel);destination.appendChild(panel);
+    destination.scrollTop=destination.scrollHeight;panel.scrollIntoView({block:"nearest"});
   }
   function apply(turn){
     rememberPlan(turn);
@@ -2946,7 +2948,7 @@
     if(aiOpen)setAiOpen(false);
     if(command==="登録タグ一覧"||command==="登録タグを追加"){adminNavigate("operations");dashboardTagRequest();return;}
     if(command==="結果確認の案内を送る")command="campaign.08";
-    if(command==="招待コードでコミュニティに参加したい")command="tumblr_api.community_join";
+    if(command==="招待コードでコミュニティに参加したい"){adminNavigate("operations");secureInviteInput(true);return;}
     openDashboardAction(command,withCampaign?{campaign_id:row.campaign_id}:{});
   }
   function adminActions(parent,items){
