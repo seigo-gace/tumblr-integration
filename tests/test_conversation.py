@@ -846,6 +846,24 @@ class ConversationTests(unittest.TestCase):
         bad=bot.turn(catalog_action="discovery.direct_scan",catalog_payload={"target":"unknown","refresh":True},session_id="owner")
         self.assertEqual(bad["state"],"invalid_tool",bad)
 
+    def test_dashboard_structured_operations_bypass_model_and_keep_ai_scope(self):
+        provider=ScriptedProvider("openrouter",{"reply":"AI must not be called"},paid=False)
+        calls=[]
+        def perform_action(action,fields):
+            calls.append((action,dict(fields)))
+            return {"verified":True,"summary":"saved","draft_id":"a"*32}
+        bot=Assistant(providers=[provider],catalog_perform=perform_action)
+        waiting=bot.turn("巡回をしろ",session_id="owner")
+        self.assertEqual(waiting["state"],"input_required")
+        result=bot.turn(catalog_action="dashboard.execute",catalog_payload={"action":"publisher.01","fields":{"text":"direct text"}},session_id="owner:dashboard")
+        self.assertEqual(result["state"],"completed",result)
+        self.assertEqual(calls,[("publisher.01",{"text":"direct text"})])
+        self.assertEqual(provider.prompts,[])
+        wrong=bot.turn(catalog_action="dashboard.execute",catalog_payload={"action":"publisher.01","fields":{}},session_id="owner:dashboard")
+        self.assertEqual(wrong["state"],"unclear",wrong)
+        self.assertEqual(wrong["missing_fields"],["text"])
+        self.assertEqual(len(calls),1)
+
     def test_continuation_parser_does_not_treat_questions_as_commands(self):
         from tumblrkit.conversation import continuation_request,tag_registration_request
         for phrase in ("つづけろ","続けろ！","再開してくれ","続きを取得して"):
