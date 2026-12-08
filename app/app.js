@@ -1526,7 +1526,7 @@
       }
       if(view.complete){
         const note=document.createElement("p");
-        note.textContent="今回の巡回範囲は確認済みです。再取得は明示操作のみです。";
+        note.textContent=view.from_cache?"保存済みの取得範囲は確認済みです。今回の新着取得は未実行です。":"この結果の取得範囲は確認済みです。全登録タグの巡回完了を示すものではありません。";
         section.appendChild(note);
         const refresh=document.createElement("button");
         refresh.type="button";
