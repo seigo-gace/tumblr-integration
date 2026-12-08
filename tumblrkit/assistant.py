@@ -572,6 +572,25 @@ class Assistant:
             if not isinstance(session_id, str) or not session_id:
                 return self._pack("failed", "会話を識別できません。実行していません。",
                                   False, recovery=True)
+            # Direct owner UI uses a structured, read-only route. Reuse an
+            # existing durable read patrol instead of creating a duplicate.
+            if (catalog_action=="discovery.registered_patrol" and request_id is None
+                    and catalog_payload=={} and not any((message,confirm,draft,abort,selected_action,selected_target,existing_buttons))
+                    and self.plan_checkpoint):
+                try:
+                    active=next((job["resume_plan"] for job in self.plan_checkpoint.patrol_summaries()
+                                 if job["status"]=="reading"),None)
+                except (ValueError,OSError,sqlite3.Error):
+                    return self._pack("failed","保存済み巡回の状態を確認できません。新しい巡回は開始していません。",False,recovery=True)
+                if active:
+                    restored=self.restore_plan(session_id,active)
+                    if restored.get("state")=="input_required":
+                        for key,record in list(self._scoped_turns.items()):
+                            if (key[0]==session_id and key[1]!=restored.get("request_id")
+                                    and record["kind"]=="input" and record["dialog"].get("plan_resume")==active
+                                    and not record["dialog"].get("suspended_patrol")):
+                                self._scoped_turns.pop(key,None)
+                    return restored
             return self._scoped_turn(session_id, args)
 
     def _save_plan(self):
@@ -747,8 +766,9 @@ class Assistant:
         # The server may have advanced this exact read while a browser timer
         # was waiting. Deliver the durable state instead of replaying a GET.
         if (record and record.get("worker_progress") and not args["confirm"]
-                and not args["draft"] and not args["selected_action"] and not args["catalog_action"]
-                and (continuation_request(args["message"]) or (args["message"] or "").strip()=="はい")):
+                and not args["draft"] and not args["selected_action"]
+                and ((not args["catalog_action"] and (continuation_request(args["message"]) or (args["message"] or "").strip()=="はい"))
+                     or (args["catalog_action"]=="discovery.continue_patrol" and args["catalog_payload"]=={} and not args["message"]))):
             self._scoped_turns.pop(key,None)
             return self.restore_plan(session_id,record["dialog"]["plan_resume"])
         if args["confirm"] and (record is None or record["kind"] != "confirm"):
@@ -925,6 +945,34 @@ class Assistant:
             return self._pack("guidance","進行中の計画を保持しました。別の作業として開始してください。",False,recovery=True)
         if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
             return self._conversation(redact((message or "").strip()),goals)
+        if catalog_action in ("discovery.registered_patrol","discovery.continue_patrol","discovery.direct_scan"):
+            # Only the authenticated UI can supply these structured read
+            # commands; they are not included in the AI tool prompt.
+            if message or selected_action or selected_target or existing_buttons:
+                return self._pack("invalid_tool","巡回操作の指定が競合しています。実行していません。",False,recovery=True)
+            if catalog_action=="discovery.continue_patrol":
+                if catalog_payload!={} or not self.dialog.get("registered_active") or not self.dialog.get("tag_queue"):
+                    return self._pack("failed","継続できる未巡回タグを確認できません。取得していません。",False,recovery=True)
+                return self._registered_batch(goals)
+            if catalog_action=="discovery.registered_patrol":
+                if catalog_payload!={} or self.dialog.get("current") or self.dialog.get("queue") or self.dialog.get("paused") or self.dialog.get("registered_active"):
+                    return self._pack("invalid_tool","既存の操作を保持しています。新しい巡回は開始していません。",False,recovery=True)
+                return self._start_registered_patrol(False,goals,allow_tag_prompt=False)
+            if (not isinstance(catalog_payload,dict) or set(catalog_payload)!={"target","refresh"}
+                    or type(catalog_payload["refresh"]) is not bool):
+                return self._pack("invalid_tool","巡回対象が不正です。取得していません。",False,recovery=True)
+            from tumblrkit.discovery import DiscoveryEngine
+            target=catalog_payload["target"]
+            try:
+                if not isinstance(target,str) or not (target in ("followers","following") or target.startswith(("tag:","related:","blog:"))):
+                    raise ValueError("discovery_target_invalid")
+                mode,term=DiscoveryEngine.source_spec(target)
+            except ValueError:
+                return self._pack("invalid_tool","巡回対象が不正です。取得していません。",False,recovery=True)
+            target=mode if mode in ("followers","following") else mode+":"+term
+            if catalog_payload["refresh"]:
+                target="refresh:"+target
+            return self._propose("tumblr.discover",target,"","","","owner_selected",ai=False)
         if catalog_action=="tumblr_api.community_join" and isinstance(catalog_payload,dict) and "invite_hash" in catalog_payload:
             # The authenticated owner-only form is the sole route for this secret.
             # It is not registered as a model field or written into a plan checkpoint.
@@ -2276,7 +2324,7 @@ class Assistant:
         response["tag_import_pending"]=True
         return response
 
-    def _start_registered_patrol(self, follow, goals, all_follow=False):
+    def _start_registered_patrol(self, follow, goals, all_follow=False, allow_tag_prompt=True):
         self.dialog = blank_dialog()
         self.dialog["last_rows"] = []
         self.dialog["result_snapshot"] = []
@@ -2305,6 +2353,8 @@ class Assistant:
                               False, recovery=True, provider="conversation")
         tags = list(dict.fromkeys(tag for tag in tags if isinstance(tag, str) and tag))
         if not tags:
+            if not allow_tag_prompt:
+                return self._pack("completed","登録済みのタグは0件です。巡回していません。",False,provider="owner_selected")
             self.dialog["current"] = "discovery.05"
             response = self._drain(goals)
             response["text"] = ("登録済みのタグは0件です。巡回もフォローもしていません。\n"
