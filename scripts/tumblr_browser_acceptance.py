@@ -306,6 +306,28 @@ def main():
                         page.locator("#abort").click()
                     assert reply.value.json()["state"]=="aborted"
                     print("CHROMIUM_SECURE_INVITE_INPUT_NO_SECRET_ECHO=PASS",flush=True)
+                    page.locator("#ai-toggle").click()
+                    page.locator('#admin-nav [data-admin="settings"]').click()
+                    page.locator("#admin-content").get_by_role("button",name="招待コードで参加",exact=True).click()
+                    invite=page.locator("#dashboard-results [data-secure-invite]")
+                    expect(invite).to_be_visible()
+                    expect(page.locator("#chat-form")).to_be_hidden()
+                    invite.get_by_label("招待先コミュニティ名").fill("example")
+                    invite.get_by_label("招待コード",exact=True).fill("PrivateDirectFixture456")
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as proposal:
+                        invite.get_by_role("button",name="参加内容を確認").click()
+                    assert proposal.value.request.post_data_json["dashboard"] is True
+                    assert proposal.value.json()["state"]=="confirmation_required"
+                    assert "PrivateDirectFixture456" not in proposal.value.text()
+                    expect(page.locator("#dashboard-results")).not_to_contain_text("PrivateDirectFixture456")
+                    expect(page.locator("#dashboard-confirm")).to_be_enabled()
+                    with page.expect_response(lambda res:res.url==base+"/assistant") as cancelled:
+                        page.locator("#dashboard-cancel").click()
+                    assert cancelled.value.json()["state"]=="aborted"
+                    expect(page.locator("#dashboard-run")).to_be_enabled()
+                    page.locator('#admin-nav [data-admin="home"]').click()
+                    page.locator("#ai-toggle").click()
+                    print("CHROMIUM_DIRECT_SECURE_INVITE_INPUT=PASS",flush=True)
                     # Validate the actual rendered schema and exact next-page payload.
                     def official_query(route):
                         import json
