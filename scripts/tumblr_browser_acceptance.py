@@ -103,7 +103,6 @@ def main():
                             if width<700:assert geometry["nt"]<=geometry["at"] and geometry["dt"]>geometry["ct"]>geometry["at"] and geometry["quickColumns"]==2 and geometry["accessColumns"]==3,geometry
                         if width in (1280,390):
                             # Synthetic authenticated fixture only; no production data.
-                            import base64
                             print("DASHBOARD_REFERENCE_SCREENSHOT_"+str(width)+"="+base64.b64encode(page.screenshot(type="jpeg",quality=55)).decode("ascii"),flush=True)
                     page.set_viewport_size({"width":1280,"height":900})
                     page.locator('#admin-nav [data-admin="operations"]').click()
