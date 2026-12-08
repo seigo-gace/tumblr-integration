@@ -21,7 +21,7 @@ from tumblrkit.bridge import ALLOWED, CONFIRM, Bridge, ActionRequest, ActionResu
 from tumblrkit.conversation import (
     BRIDGE_TARGET_FIELD, ALL_FIELDS as OPERATION_FIELDS, advance_dialog, blank_dialog, choice_prompt,
     everyday, extract, find_actions, ingest, operation_names, operation_field_schema, pick_waiting, consultation_request, _extract_fields,
-    registered_patrol, step, tag_registration_request, unlisted_management_request,
+    registered_patrol, step, tag_registration_request, unlisted_management_request, continuation_request,
     single_owner_request, numbered_engagement_sequence, explicit_blog_target, bulk_follow_request, SHORTCUT_CHOICES,
 )
 from tumblrkit.action_catalog import BRIDGE_ROUTES, resolve_bridge_action
@@ -748,7 +748,7 @@ class Assistant:
         # was waiting. Deliver the durable state instead of replaying a GET.
         if (record and record.get("worker_progress") and not args["confirm"]
                 and not args["draft"] and not args["selected_action"] and not args["catalog_action"]
-                and (args["message"] or "").strip() in ("続ける","続けて","続きを取得","続行","はい")):
+                and (continuation_request(args["message"]) or (args["message"] or "").strip()=="はい")):
             self._scoped_turns.pop(key,None)
             return self.restore_plan(session_id,record["dialog"]["plan_resume"])
         if args["confirm"] and (record is None or record["kind"] != "confirm"):
@@ -986,6 +986,15 @@ class Assistant:
                     and not self.dialog.get("registered_active") and not self.dialog.get("bulk_follow_queue")
                     and not self.dialog.get("current") and not self.dialog.get("queue") and not self.dialog.get("paused")):
                 return self._start_registered_patrol(True,goals,all_follow=True)
+            # An explicit registered patrol supersedes the unanswered patrol
+            # menu, not an existing dependent operation or approved write.
+            if (patrol and self.dialog.get("choices")=="巡回"
+                    and not self.dialog.get("registered_active") and not self.dialog.get("current")
+                    and not self.dialog.get("queue") and not self.dialog.get("paused")
+                    and not self.dialog.get("bulk_follow_queue") and not consultation_request(uttered)):
+                all_follow=patrol["follow"] and bool(re.search(r"全部|全件|すべて|全て|一括",instruction))
+                if not re.search(r"(?:フォロ[ー]?)(?:は|を)?(?:しない|するな|せず|不要|解除)|候補|リブログ|スキ|好き|すき|いいね",instruction):
+                    return self._start_registered_patrol(patrol["follow"],goals,all_follow=all_follow)
             # Only read-only candidate composition, never inferred external writes.
             # The existing pending approval/queue still owns already selected work.
             if not self.dialog.get("paused") and not self.dialog.get("bulk_follow_queue") and not self.dialog.get("current") and not self.dialog.get("registered_active"):
@@ -1008,12 +1017,12 @@ class Assistant:
                     elif self.dialog.get("result_snapshot") and re.search(r"その中|この中|今回の|直近の|さっきの|前回の|取得済み|巡回結果|絞り込|動画だけ|画像だけ",candidate_text) and ("候補" in candidate_text or "だけ" in candidate_text or "絞" in candidate_text or re.search(r"(その中|この中)から",candidate_text) and not re.search(r"[0-9]+(?:番|件目)",candidate_text)):
                         return self._append_result_candidates(self._pack("completed","取得済みの結果を使用します。",False,provider="conversation"),steps)
             if self.dialog.get("bulk_follow_queue"):
-                if uttered in ("続ける","続行","続けて"):
+                if continuation_request(uttered):
                     return self._run_bulk_follow()
                 return self._pack("guidance","一括フォローの未処理対象があります。「続ける」または中断を選択してください。",False,recovery=True,provider="conversation")
             if isinstance(message,str) and message.startswith("一括フォロー\n"):
                 return self._prepare_bulk_follow(message.splitlines()[1:])
-            if self.dialog.get("single_follow_pending") and uttered in ("続ける","続行","続けて"):
+            if self.dialog.get("single_follow_pending") and continuation_request(uttered):
                 return self._single_owner_action("follow",self.dialog["single_follow_pending"])
             bulk=bulk_follow_request(message)
             if bulk is not None:
@@ -1429,7 +1438,7 @@ class Assistant:
             self.pending.clear()
             self.dialog = blank_dialog()
         if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
-            if text.strip() in ("続ける","続けて","続行"):
+            if continuation_request(text):
                 return self._drain(goals)
             if find_actions(text):
                 return self._pack("guidance","実行中の依存計画とは別の操作です。未処理の計画を保持しています。新しい操作は別の作業として開始してください。",False,recovery=True)
@@ -1438,7 +1447,7 @@ class Assistant:
                 return self._drain(goals)
             return self._pack("guidance","残りの計画を続ける場合は「続ける」と指示してください。",False,recovery=True)
         if self.dialog.get("registered_active") and not self.dialog.get("paused"):
-            if text.strip() in ("続ける", "続けて", "続きを取得", "続行", "はい"):
+            if continuation_request(text) or text.strip()=="はい":
                 return self._registered_batch(goals)
             if not find_actions(text) and not registered_patrol(text):
                 return self._pack("guidance", "未巡回の登録タグが残っています。「続ける」で残りを取得します。",
@@ -1447,9 +1456,9 @@ class Assistant:
                 return self._pack("guidance","未巡回の登録タグを保持しています。続けるか中断を選択してください。",False,recovery=True,provider="conversation")
             self.dialog = blank_dialog()
         if (self.dialog.get("queue") and not self.dialog.get("current")
-                and text.strip() in ("続ける", "続けて", "続行")):
+                and continuation_request(text)):
             return self._drain(goals)
-        if self.dialog.get("registered_follow_active") and text.strip() in ("続ける","続けて","続行","次の候補"):
+        if self.dialog.get("registered_follow_active") and (continuation_request(text) or text.strip()=="次の候補"):
             return self._next_registered_follow(goals)
         if not self.dialog.get("paused") and text.strip() in ("登録タグ一覧","登録タグを表示","登録したタグを確認","登録済みタグ一覧"):
             if self.catalog_perform is None:
@@ -2241,6 +2250,17 @@ class Assistant:
         # Ignore only unprefixed structural list headings, never a literal #tag.
         data=re.sub(r"(?m)^[ \t]*(?:下記|以下|次の|登録する)(?:の)?(?:ハッシュ)?タグ[：:]?[ \t]*$","",data)
         parts=[p.strip() for p in re.split(r"[,、\n]",data) if p.strip()]
+        # "#tag:name" is the exact displayed label if that literal tag
+        # exists. Otherwise accept the UI's source-prefix spelling for name.
+        if mode=="解除" and any(p.startswith("#tag:") for p in parts):
+            try:
+                listed=self.catalog_perform("discovery.registered_tags",{})
+            except (ValueError,OSError,sqlite3.Error,TypeError):
+                listed=None
+            names=listed.get("tags") if isinstance(listed,dict) and listed.get("verified") is True else None
+            if not isinstance(names,list):
+                return self._pack("guidance","登録タグを確認できないため削除していません。",False,recovery=True,provider="conversation")
+            parts=[("tag:"+p[5:] if p.startswith("#tag:") and p[1:] not in names and p[5:] in names else p) for p in parts]
         target="\n".join(p if p.startswith(("#","tag:")) else "#"+p for p in parts)
         if not parts or len(target)>16000:
             response=self._pack("guidance","タグ一覧の入力が長すぎるか空です。切り捨てず、登録していません。分けて入力してください。",
@@ -2312,6 +2332,24 @@ class Assistant:
         blocked = False
         resume_delay = None
         blocked_code = None
+        # The registry is local. Re-read it before every batch so a deleted
+        # tag never gets fetched again by a suspended or restored patrol.
+        try:
+            registry=self.catalog_perform("discovery.registered_tags",{})
+        except (ValueError,OSError,sqlite3.Error,TypeError):
+            registry=None
+        tags=registry.get("tags") if isinstance(registry,dict) and registry.get("verified") is True else None
+        if not isinstance(tags,list) or any(not isinstance(t,str) for t in tags):
+            self.dialog["patrol_due_at"]=None
+            return self._pack("guidance","登録タグの現在状態を確認できません。未巡回を保持し、取得していません。",False,recovery=True,provider="conversation")
+        removed=[tag for tag in queue if tag not in tags]
+        if removed:
+            queue[:]=[tag for tag in queue if tag in tags]
+            self.dialog["registered_total"]-=len(removed)
+            for tag in removed:
+                self.dialog["registered_page_counts"].pop(tag,None)
+                self.dialog["registered_page_ids"].pop(tag,None)
+            texts.append("登録解除済みの未巡回タグ "+str(len(removed))+"件を巡回対象から除外しました。")
         # Sequential official calls share the existing durable quota.
         # No silent tag truncation, no retry of a failed request.
         for _ in range(5):
