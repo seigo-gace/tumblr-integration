@@ -637,8 +637,13 @@ def main():
                     assistant.catalog_perform=lambda action,payload:({"verified":True,"tags":["patrol-browser"]}
                         if action=="discovery.registered_tags" else prior_catalog(action,payload))
                     try:
-                        page.locator("#instruction").fill("登録タグを巡回して")
-                        page.locator("#send").click()
+                        # Direct button dispatches typed owner operation with no AI message.
+                        page.locator("#direct-patrol summary").click()
+                        with page.expect_response(lambda res:res.url==base+"/assistant") as direct:
+                            page.locator("#direct-patrol-all").click()
+                        assert direct.value.request.post_data_json=={"catalog_action":"discovery.registered_patrol","catalog_payload":{}}
+                        assert direct.value.json()["state"]=="completed",direct.value.json()
+                        page.locator("#direct-patrol summary").click()
                         results=page.locator(".discovery-results").filter(has=page.get_by_role("heading",name="#patrol-browser の巡回結果"))
                         expect(results).to_have_count(1)
                         expect(results.locator("tbody tr")).to_have_count(50)
