@@ -1534,8 +1534,8 @@
         refresh.textContent="新しく確認";
         refresh.addEventListener("click",function(){
           refresh.disabled=true;
-          const text="検索して 対象: refresh:"+view.next_target;
-          post({message:text}).finally(function(){refresh.disabled=false;});
+          directScan(view.next_target,true);
+          refresh.disabled=false;
         });
         section.appendChild(refresh);
       }else{
@@ -1546,8 +1546,8 @@
         next.setAttribute("aria-label","保存された巡回位置から次の候補を取得");
         next.addEventListener("click",function(){
           next.disabled=true;
-          const text="検索して 対象: "+view.next_target;
-          post({message:text}).finally(function(){next.disabled=false;});
+          directScan(view.next_target,false);
+          next.disabled=false;
         });
         section.appendChild(next);
       }
@@ -1663,6 +1663,99 @@
     };
     patrolTimer=setTimeout(run,seconds*1000+100);
   }
+  // The direct read UI owns its own continuation ID and timer. It can
+  // operate while a separate AI conversation is waiting for input.
+  let directBusy=false,directPending=null,directTimer=null,directRetry=null,directDelayUntil=0;
+  const directStatus=document.getElementById("direct-patrol-status");
+  const directStop=document.getElementById("direct-patrol-stop");
+  const directContinue=document.getElementById("direct-patrol-continue");
+  const directAll=document.getElementById("direct-patrol-all");
+  const directStartButtons=[directAll,document.getElementById("direct-patrol-one"),document.getElementById("direct-patrol-followers"),document.getElementById("direct-patrol-following")];
+  function directClearTimer(){
+    if(directTimer!==null){clearTimeout(directTimer);directTimer=null;}
+    directDelayUntil=0;
+  }
+  function directControls(){
+    directStartButtons.forEach(button=>button.disabled=directBusy||Boolean(directPending||directRetry));
+    directStop.disabled=directBusy||!Boolean(directPending||directRetry);
+    directContinue.disabled=directBusy||Date.now()<directDelayUntil;
+  }
+  function directRequest(action,fields={},id=null){
+    const payload={catalog_action:action,catalog_payload:fields};
+    if(id)payload.request_id=id;
+    return payload;
+  }
+  function directResume(){
+    if(directPending)return directRequest("discovery.continue_patrol",{},directPending);
+    if(directRetry)return directRetry;
+    if(patrolActive&&pendingState==="input_required"&&pending)
+      return directRequest("discovery.continue_patrol",{},pending);
+    return directRequest("discovery.registered_patrol");
+  }
+  function directSchedule(payload,seconds){
+    directClearTimer();
+    directDelayUntil=Date.now()+seconds*1000;
+    directTimer=setTimeout(()=>{directTimer=null;directDelayUntil=0;runDirect(payload);},seconds*1000+150);
+  }
+  async function runDirect(payload){
+    if(directBusy)return;
+    if(Date.now()<directDelayUntil&&!payload.abort)return;
+    directClearTimer();directBusy=true;directControls();
+    directStatus.textContent="巡回の実行結果を確認しています…";
+    let sent=payload;
+    try{
+      while(true){
+        const oldChatId=patrolActive&&pendingState==="input_required"?pending:null;
+        const response=await fetch("/assistant",{method:"POST",credentials:"same-origin",
+          headers:{"Content-Type":"application/json"},body:JSON.stringify(sent)});
+        if(!response.ok)throw new Error("direct_patrol_http");
+        const turn=await response.json();
+        // Only transfer a read patrol, never a separate AI approval or write.
+        if(oldChatId&&(sent.request_id===oldChatId||sent.catalog_action==="discovery.registered_patrol"&&turn.durable_patrol)){
+          cancelPatrolTimer();pending=null;pendingState=null;patrolActive=false;showAssist({recovery:false});
+        }
+        directStatus.textContent=turn.text||"巡回結果を確認できません。";
+        if(Array.isArray(turn.views)&&turn.views.length)turn.views.forEach(renderView);
+        else if(turn.view)renderView(turn.view);
+        rememberSnapshot(turn);
+        if(!pending&&typeof turn.context_id==="string")conversationContext=turn.context_id;
+        directPending=turn.state==="input_required"&&turn.patrol_active===true&&typeof turn.request_id==="string"?turn.request_id:null;
+        directRetry=null;
+        const delay=turn.patrol_resume_after_seconds;
+        if(directPending&&Number.isInteger(delay)&&delay>=1&&delay<=86400){
+          directSchedule(directResume(),delay);break;
+        }
+        if(directPending&&turn.continue_patrol===true){sent=directResume();continue;}
+        if(sent.catalog_action==="discovery.direct_scan"&&turn.preflight_retry===true&&Number.isInteger(turn.retry_after_seconds)&&turn.retry_after_seconds>=1&&turn.retry_after_seconds<=86400){
+          directRetry=sent;
+          directStatus.textContent+="（"+turn.retry_after_seconds+"秒後に自動再開）";
+          directSchedule(sent,turn.retry_after_seconds);
+        }
+        // Never automatically confirm or retry an uncertain remote effect.
+        break;
+      }
+    }catch(error){
+      directStatus.textContent="巡回結果を確認できません。未確認の送信は再送せず、続きから再開で保存済み巡回を確認してください。";
+      directPending=null;directRetry=null;
+    }finally{directBusy=false;directControls();}
+  }
+  directAll.addEventListener("click",()=>runDirect(directResume()));
+  directContinue.addEventListener("click",()=>runDirect(directResume()));
+  directStop.addEventListener("click",()=>{
+    if(directRetry&&!directPending){directClearTimer();directRetry=null;directStatus.textContent="未送信の巡回を中断しました。";directControls();return;}
+    if(directPending)runDirect({abort:true,request_id:directPending});
+  });
+  function directScan(target,refresh=true){
+    if(directBusy||directPending||directRetry){directStatus.textContent="直接巡回が進行中です。完了または中断後に別の対象を選択してください。";return;}
+    runDirect(directRequest("discovery.direct_scan",{target,refresh}));
+  }
+  document.getElementById("direct-patrol-followers").addEventListener("click",()=>directScan("followers"));
+  document.getElementById("direct-patrol-following").addEventListener("click",()=>directScan("following"));
+  document.getElementById("direct-patrol-one").addEventListener("click",()=>{
+    const tag=document.getElementById("direct-patrol-tag").value.trim().replace(/^#|^tag:/,"");
+    if(!tag){directStatus.textContent="巡回するタグ名を入力してください。";return;}
+    directScan("tag:"+tag);
+  });
   function showAssist(turn){
     const open=Boolean(turn&&turn.recovery);
     assist.hidden=!open;
