@@ -1,5 +1,5 @@
 "use strict";
-// Assistant-first screen. A module button is not required before sending.
+// Dashboard-first direct controls; the optional assistant has its own interaction scope.
 // Same-origin /assistant only. Replies are text, never HTML.
 (function init(){
   const aiMessages=document.getElementById("messages");
@@ -1707,6 +1707,9 @@
     document.getElementById("dashboard-run").disabled=directBusy||Boolean(directPending||directRetry);
     document.getElementById("dashboard-confirm-bar").hidden=directState!=="confirmation_required"&&!Boolean(directPending&&!directPatrol);
     document.getElementById("dashboard-confirm").disabled=directBusy||directState!=="confirmation_required"||Date.now()<directDelayUntil;
+    document.getElementById("dashboard-resume").hidden=!(directPending&&!directPatrol&&directState==="input_required");
+    document.getElementById("dashboard-resume").disabled=directBusy||Date.now()<directDelayUntil;
+    document.getElementById("dashboard-pending-link").hidden=!Boolean(directPending||directRetry);
   }
   function directRequest(action,fields={},id=null){
     const payload={catalog_action:action,catalog_payload:fields};
@@ -1792,7 +1795,7 @@
     if(directPending)runDirect({abort:true,request_id:directPending});
   });
   function directScan(target,refresh=true){
-    if(directBusy||directPending||directRetry){directStatus.textContent="直接巡回が進行中です。完了または中断後に別の対象を選択してください。";return;}
+    if(directBusy||directPending||directRetry){directStatus.textContent="直接巡回が進行中です。完了または中断後に別の対象を選択してください。";feedback.textContent=directStatus.textContent;return;}
     runDirect(directRequest("discovery.direct_scan",{target,refresh}));
   }
   document.getElementById("direct-patrol-followers").addEventListener("click",()=>directScan("followers"));
@@ -1804,6 +1807,8 @@
   });
   document.getElementById("dashboard-confirm").addEventListener("click",()=>{if(directPending&&directState==="confirmation_required")runDirect({confirm:true,request_id:directPending});});
   document.getElementById("dashboard-cancel").addEventListener("click",()=>{if(directPending)runDirect({abort:true,request_id:directPending});});
+  document.getElementById("dashboard-resume").addEventListener("click",()=>{if(directPending&&!directPatrol&&directState==="input_required")runDirect(directRequest("dashboard.continue",{},directPending));});
+  document.getElementById("dashboard-pending-link").addEventListener("click",()=>{if(aiOpen)setAiOpen(false);adminNavigate("operations");});
   let dashboardSchema=null;
   const areaSelect=document.getElementById("dashboard-area"),actionSelect=document.getElementById("dashboard-action"),fieldArea=document.getElementById("dashboard-fields");
   const feedback=document.getElementById("dashboard-feedback");
@@ -1812,7 +1817,7 @@
   function dashboardFields(prefill={}){
     const action=dashboardAction();fieldArea.replaceChildren();if(!action)return;
     for(const field of action.fields){
-      const label=document.createElement("label");label.textContent=field.label+(field.required?"（必須）":"（任意）");
+      const label=document.createElement("label");label.className="dashboard-field";label.textContent=field.label+(field.required?"（必須）":"（任意）");
       let input;
       const choices={mode:[["登録","登録"],["解除","解除"]],period:[["today","今日"],["week","今週"],["month","今月"]],rights:[["","選択"],["承諾","保存権利を確認済み"]],entry_mode:[["","従来条件"],["existing","既存会員も対象"],["new_join","新規参加"],["channels","Tumblr・Telegramの条件別"]],result_mode:[["","既定"],["self_check","自分で結果確認"],["notify","通知"]],channel_draw_mode:[["","既定"],["exclusive","独立3区分"],["channel_bonus","2枠＋両方応募特典"]]};
       if(choices[field.id]){
@@ -1820,13 +1825,21 @@
       }else{
         input=document.createElement(["text","expected_text","comment","post_spec","target","filter_values"].includes(field.id)?"textarea":"input");
         if(input.tagName==="TEXTAREA")input.rows=field.id==="text"||field.id==="post_spec"?4:2;
+        else if(["winners","claim_seconds","threshold","media_index","offset","limit","page","size","mute_seconds"].includes(field.id)){input.type="number";input.step="1";input.min=["offset","mute_seconds"].includes(field.id)?"0":"1";}
         else input.type="text";
       }
-      input.name=field.id;input.value=prefill[field.id]??(field.id==="campaign_id"?adminSelect.value:"");
+      input.name=field.id;input.value=prefill[field.id]??(field.id==="campaign_id"&&action.id!=="campaign.01"&&action.id!=="referral.04"?adminSelect.value:"");
       input.required=field.required&&!["winners","channel_counts"].includes(field.id);
       if(field.help){const help=document.createElement("small");help.textContent=field.help;label.appendChild(help);}
       label.appendChild(input);fieldArea.appendChild(label);
+      if(field.id==="draft_id"||field.id==="source_draft_id"){
+        const picker=adminButton(label,"保存済み下書きから選択",async()=>{
+          picker.disabled=true;try{const data=await draftRequest("/drafts?offset=0&limit=100","GET");if(!Array.isArray(data.drafts))throw Error("drafts");const menu=document.createElement("select");menu.setAttribute("aria-label","下書きを選択");menu.append(dashboardOption("","選択してください"));for(const d of data.drafts)menu.append(dashboardOption(d.id,(d.text||"").slice(0,75)+"（"+d.id+"）"));menu.addEventListener("change",()=>{if(menu.value){input.value=menu.value;const original=fieldArea.querySelector("[name=expected_text]"),body=fieldArea.querySelector("[name=text]");const selected=data.drafts.find(d=>d.id===menu.value);if(selected&&original){original.value=selected.text;if(body)body.value=selected.text;}}});label.append(menu);picker.remove();}catch(error){feedback.textContent="下書き一覧を取得できません。ID指定は利用できます。";}finally{picker.disabled=false;}
+        });
+      }
     }
+    const entry=fieldArea.querySelector("[name=entry_mode]");
+    if(entry){const update=()=>{const multi=entry.value==="channels";for(const key of ["channel_counts","winners"]){const el=fieldArea.querySelector("[name="+key+"]");if(el){el.required=key==="channel_counts"?multi:!multi;el.closest("label").classList.toggle("conditional-required",el.required);}}};entry.addEventListener("change",update);update();}
   }
   function dashboardActions(prefill={}){
     actionSelect.replaceChildren();for(const a of dashboardSchema?.actions||[])if(a.domain===areaSelect.value)actionSelect.appendChild(dashboardOption(a.id,a.name));
@@ -2869,7 +2882,7 @@
   const adminStates={open:"受付中",drawn:"抽選済み",closed:"終了",entered:"応募受付",
     winner:"当選",claimed:"受取手続済み",waitlisted:"補欠",expired:"失効",not_selected:"落選",
     pending:"未処理",sending:"送信中",verified:"送信記録確認済み",needs_reconcile:"結果未確認"};
-  let adminPage="home",adminData=null,adminLoad=0,adminRender=0;
+  let adminPage="home",adminData=null,adminLoad=0,adminRender=0,entrySearch="";
   document.documentElement.dataset.adminPage="home";
   function adminElement(tag,value,cls){
     const el=document.createElement(tag);
@@ -3045,7 +3058,14 @@
       if(generation!==adminRender)return;
       if(!Array.isArray(data[key]))throw Error("invalid");
       status.textContent="全 "+data[key].length+" 件";
-      adminTable(parent,columns,data[key]);
+      if(key==="entries"){
+        const controls=adminElement("div",undefined,"entry-list-controls");parent.append(controls);
+        const search=document.createElement("input");search.type="search";search.placeholder="応募者ID・ブログ名・Telegram名";search.setAttribute("aria-label","応募者検索");search.value=entrySearch;controls.append(search);
+        const tabs=adminElement("div",undefined,"entry-filter-tabs");controls.append(tabs);const list=adminElement("div",undefined,"entry-filter-list");parent.append(list);
+        let selected="all";const draw=()=>{const term=search.value.trim().toLocaleLowerCase();const rows=data[key].filter(r=>(selected==="all"||selected==="winner"&&["winner","claimed","expired"].includes(r.status)||selected==="shipping"&&r.status==="claimed"&&Boolean(row.awaiting_shipping_ids?.includes(r.applicant_id)))&&(!term||[r.applicant_id,r.tumblr_blog,r.telegram_username].some(v=>typeof v==="string"&&v.toLocaleLowerCase().includes(term))));list.replaceChildren();status.textContent=rows.length+" / "+data[key].length+" 件";adminTable(list,columns,rows,"条件に一致する応募者はいません。");};
+        for(const [id,label] of [["all","すべて"],["winner","当選"],["shipping","発送待ち"]]){const button=adminButton(tabs,label,()=>{selected=id;for(const b of tabs.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b===button));draw();});button.setAttribute("aria-pressed",String(id==="all"));}
+        search.addEventListener("input",draw);entrySearch="";draw();
+      }else adminTable(parent,columns,data[key]);
     }catch(error){if(generation===adminRender)status.textContent="取得できませんでした。更新してください。";}
   }
   async function renderShippingControls(area,campaign,onChanged=()=>{},isCurrent=()=>true){
@@ -3290,7 +3310,7 @@
         const result=await libraryRequest("/campaigns",{action:"entries",campaign_id:row.campaign_id});
         if(generation!==searchGeneration)return;
         for(const entry of (result.entries||[]).filter(e=>[e.applicant_id,e.tumblr_blog,e.telegram_username].some(v=>typeof v==="string"&&v.toLocaleLowerCase().includes(query)))){
-          adminButton(searchResults,"応募者："+entry.applicant_id,()=>{searchBox.hidden=true;adminNavigate("entries");});
+          adminButton(searchResults,"応募者："+entry.applicant_id,()=>{searchBox.hidden=true;entrySearch=entry.applicant_id;adminNavigate("entries");});
         }
       }
       if(!searchResults.children.length)searchResults.append(adminElement("p","一致する操作・応募者はありません。"));
