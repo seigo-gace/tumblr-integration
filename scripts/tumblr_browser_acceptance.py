@@ -380,7 +380,7 @@ def main():
                     page.locator("#tools-toggle").click()
                     page.locator("#save-draft").click()
                     expect(page.locator("#draft-list")).to_contain_text("実ブラウザの保存試験")
-                    page.locator("#draft-list").get_by_role("button",name="プレビュー",exact=True).click()
+                    page.locator("#draft-list .draft-item").filter(has_text="実ブラウザの保存試験").get_by_role("button",name="プレビュー",exact=True).click()
                     page.locator("#tools-close").click()
                     expect(page.locator("#messages")).to_contain_text("実ブラウザの保存試験")
                     assert any(d["text"]=="実ブラウザの保存試験" for d in server.httpd.draft_store.list())
