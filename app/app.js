@@ -1704,7 +1704,10 @@
     directStartButtons.forEach(button=>button.disabled=directBusy||Boolean(directPending||directRetry));
     directStop.disabled=directBusy||!Boolean(directPending||directRetry);
     directContinue.disabled=directBusy||Date.now()<directDelayUntil||Boolean(directPending&&!directPatrol);
-    document.getElementById("dashboard-run").disabled=directBusy||Boolean(directPending||directRetry);
+    const locked=directBusy||Boolean(directPending||directRetry);
+    document.getElementById("dashboard-run").disabled=locked;
+    for(const el of document.querySelectorAll("#dashboard-form input,#dashboard-form textarea,#dashboard-form select,#dashboard-form button:not(#dashboard-run),#dashboard-area,#dashboard-action"))el.disabled=locked;
+    document.querySelectorAll("#dashboard-category-cards button").forEach(el=>el.disabled=locked);
     document.getElementById("dashboard-confirm-bar").hidden=directState!=="confirmation_required"&&!Boolean(directPending&&!directPatrol);
     document.getElementById("dashboard-confirm").disabled=directBusy||directState!=="confirmation_required"||Date.now()<directDelayUntil;
     document.getElementById("dashboard-resume").hidden=!(directPending&&!directPatrol&&directState==="input_required");
@@ -1832,6 +1835,30 @@
       input.required=field.required&&!["winners","channel_counts"].includes(field.id);
       if(field.help){const help=document.createElement("small");help.textContent=field.help;label.appendChild(help);}
       label.appendChild(input);fieldArea.appendChild(label);
+      if(action.id==="publisher.04"&&field.id==="attachment_ids"){
+        const upload=document.createElement("input");upload.type="file";upload.multiple=true;upload.accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,audio/mpeg";upload.setAttribute("aria-label","添付ファイルを選択");label.append(upload);
+        const status=adminElement("small","最大5件。保存後、既存の添付処理で下書きへ登録します。");label.append(status);
+        const save=adminButton(label,"選択ファイルを保存",async()=>{
+          if(directBusy||directPending||directRetry)return;
+          const files=Array.from(upload.files||[]);
+          if(!files.length||files.length>5){status.textContent="1〜5件を選択してください。";return;}
+          save.disabled=true;upload.disabled=true;
+          try{
+            const ids=[];for(const file of files){const record=await uploadAttachment(file);if(!/^[0-9a-f]{32}$/.test(record.id))throw Error("attachment_unverified");ids.push(record.id);}
+            input.value=ids.join(",");const jobs=fieldArea.querySelector("[name=media_job_ids]");if(jobs&&!jobs.value)jobs.value="なし";
+            status.textContent=ids.length+"件の保存IDを確認しました。下書きへの添付はまだ実行していません。";
+          }catch(error){status.textContent="ファイル保存結果を確認できません。下書きへの添付は行っていません。";}
+          finally{save.disabled=false;upload.disabled=false;}
+        });
+      }
+      if(action.id==="publisher.04"&&field.id==="media_job_ids"){
+        const picker=adminButton(label,"保存済みメディアから選択",async()=>{
+          picker.disabled=true;try{
+            const data=await libraryRequest("/media/jobs?offset=0&limit=100");if(data.verified!==true||!Array.isArray(data.jobs))throw Error("media_jobs");
+            const menu=document.createElement("select");menu.multiple=true;menu.size=5;menu.setAttribute("aria-label","保存済みメディアを選択");for(const item of data.jobs.filter(v=>v.state==="completed"))menu.append(dashboardOption(item.id,item.output_name||item.id));menu.addEventListener("change",()=>{const ids=Array.from(menu.selectedOptions,o=>o.value);input.value=ids.length?ids.join(","):"なし";const attachments=fieldArea.querySelector("[name=attachment_ids]");if(attachments&&!attachments.value)attachments.value="なし";});label.append(menu);picker.remove();
+          }catch(error){feedback.textContent="保存メディア一覧を取得できません。ID指定は利用できます。";}finally{picker.disabled=false;}
+        });
+      }
       if(field.id==="draft_id"||field.id==="source_draft_id"){
         const picker=adminButton(label,"保存済み下書きから選択",async()=>{
           picker.disabled=true;try{const data=await draftRequest("/drafts?offset=0&limit=100","GET");if(!Array.isArray(data.drafts))throw Error("drafts");const menu=document.createElement("select");menu.setAttribute("aria-label","下書きを選択");menu.append(dashboardOption("","選択してください"));for(const d of data.drafts)menu.append(dashboardOption(d.id,(d.text||"").slice(0,75)+"（"+d.id+"）"));menu.addEventListener("change",()=>{if(menu.value){input.value=menu.value;const original=fieldArea.querySelector("[name=expected_text]"),body=fieldArea.querySelector("[name=text]");const selected=data.drafts.find(d=>d.id===menu.value);if(selected&&original){original.value=selected.text;if(body)body.value=selected.text;}}});label.append(menu);picker.remove();}catch(error){feedback.textContent="下書き一覧を取得できません。ID指定は利用できます。";}finally{picker.disabled=false;}
@@ -1869,6 +1896,7 @@
       if(!action){feedback.textContent="この操作の直接入力項目を確認できません。機能一覧から選択してください。";return;}
       areaSelect.value=action.domain;dashboardActions();actionSelect.value=action.id;dashboardFields(fields);
       scrollWorkspaceTo(document.getElementById("dashboard-tools"));
+      directControls();
       if(!action.fields.length&&!directPending&&!directRetry&&action.id!=="account.02"&&action.id!=="account.03"&&action.id!=="account.06")runDirect(directRequest("dashboard.execute",{action:action.id,fields:{}}));
     }catch(error){feedback.textContent="操作一覧を取得できません。";}
   }
