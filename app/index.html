@@ -33,7 +33,20 @@
       <button class="goal" type="button" data-goal="集計"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16M6 17v-6M12 17V4M18 17V8"/></svg><span>集計</span></button>
     <button class="goal" type="button" data-goal="メディア"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/></svg><span>メディア</span></button>
   </div>
-
+  <details id="direct-patrol" class="direct-patrol">
+    <summary>巡回を直接操作（AI不要）</summary>
+    <div class="direct-patrol-actions">
+      <button type="button" id="direct-patrol-all">全登録タグを巡回</button>
+      <button type="button" id="direct-patrol-followers">フォロワーを確認</button>
+      <button type="button" id="direct-patrol-following">フォロー先を巡回</button>
+    </div>
+    <div class="direct-patrol-input"><label for="direct-patrol-tag">タグ指定</label><input id="direct-patrol-tag" maxlength="64" placeholder="タグ名"><button type="button" id="direct-patrol-one">巡回</button></div>
+    <div class="direct-patrol-actions">
+      <button type="button" id="direct-patrol-continue">続きから再開</button>
+      <button type="button" id="direct-patrol-stop" disabled>中断</button>
+    </div>
+    <p id="direct-patrol-status" role="status">直接操作を選択してください。</p>
+  </details>
 </section>
 <div id="assist" class="assist" hidden><span>補助・復旧</span><button type="button" id="retry">再試行</button><button type="button" id="draft">下書きを残す</button><button type="button" id="abort">中断</button><button type="button" id="confirm" hidden>この内容で実行する</button></div>
 <form id="chat-form"><label class="visually-hidden" for="instruction">やりたいこと</label><div class="composer"><button type="button" id="attach-open" class="attach-button" title="画像・動画・音声・ファイルを添付" aria-label="画像・動画・音声・ファイルを添付">＋<span>添付</span></button><input id="attachments" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,audio/mpeg,video/mp4,application/pdf,text/plain,.mp3,.mp4,.txt,.pdf,.docx,.xlsx,.pptx,.zip" class="visually-hidden"><textarea id="instruction" rows="2" placeholder="メッセージを入力" required></textarea><button id="send" type="submit" aria-label="送信">送信</button></div><div id="attachment-list" class="attachment-list" aria-live="polite"></div><div id="chat-media-tools" hidden><label for="chat-media-state">添付の投稿状態</label><select id="chat-media-state"><option value="published">公開</option><option value="draft">Tumblr下書き</option><option value="private">非公開</option><option value="queue">キュー</option></select><label id="chat-media-schedule-label" hidden>予約日時（任意・端末の時刻）<input id="chat-media-schedule" type="datetime-local" disabled></label><input id="chat-media-tags" placeholder="タグ（カンマ区切り・任意）" aria-label="投稿タグ"><button type="button" id="chat-media-post">添付を投稿する</button><small>投稿ボタンの場合、入力欄は投稿本文として使用します。実行前に確認します。</small></div></form>
