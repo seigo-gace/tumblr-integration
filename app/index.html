@@ -6,7 +6,7 @@
 <section class="workspace" aria-label="TGtumbler 管理・AIアシスタント">
 
 <div class="workspace-top">
-<header class="workspace-heading"><button type="button" id="nav-toggle" aria-label="管理メニュー" aria-expanded="false" aria-controls="admin-nav">☰</button><div class="assistant-brand"><img src="/assistant-icon.svg" alt="" width="38" height="38"><div><h1 id="selected-title">TGtumbler 管理</h1><small id="brand-subtitle">Tumblr・キャンペーン管理</small></div></div><div class="header-actions"><button id="header-search" type="button" aria-label="操作を検索">検索</button><button id="ai-toggle" type="button" aria-controls="chat-panel" aria-expanded="false">AI</button><button id="tools-toggle" type="button" aria-controls="owner-tools" aria-expanded="false" aria-label="補助メニュー">☰</button></div><span id="selected-description" hidden>AI Assistant</span><span id="revision" data-commit="__TUMBLR_COMMIT__" hidden>__TUMBLR_COMMIT__</span></header>
+<header class="workspace-heading"><button type="button" id="nav-toggle" aria-label="管理メニュー" aria-expanded="false" aria-controls="admin-nav">☰</button><div class="assistant-brand"><img src="/assistant-icon.svg" alt="" width="38" height="38"><div><h1 id="selected-title">TGtumbler 管理</h1><small id="brand-subtitle">Tumblr・キャンペーン管理</small></div></div><div class="header-actions"><button id="header-search" type="button" aria-label="操作を検索">検索</button><button id="dashboard-pending-link" type="button" hidden>操作確認</button><button id="ai-toggle" type="button" aria-controls="chat-panel" aria-expanded="false">AI</button><button id="tools-toggle" type="button" aria-controls="owner-tools" aria-expanded="false" aria-label="補助メニュー">☰</button></div><span id="selected-description" hidden>AI Assistant</span><span id="revision" data-commit="__TUMBLR_COMMIT__" hidden>__TUMBLR_COMMIT__</span></header>
 <nav id="admin-nav" class="admin-nav" aria-label="管理メニュー">
 <button type="button" data-admin="home" aria-current="page">ホーム</button>
 <button type="button" data-admin="operations">Tumblr操作</button>
@@ -62,7 +62,7 @@
 <label for="dashboard-area">機能</label><select id="dashboard-area"></select>
 <label for="dashboard-action">操作</label><select id="dashboard-action"></select>
 <form id="dashboard-form"><div id="dashboard-fields"></div><button class="admin-action" type="submit" id="dashboard-run">実行</button></form>
-<div id="dashboard-confirm-bar" class="direct-patrol-actions" hidden><button id="dashboard-confirm" type="button">この内容で実行</button><button id="dashboard-cancel" type="button">中断</button></div>
+<div id="dashboard-confirm-bar" class="direct-patrol-actions" hidden><button id="dashboard-confirm" type="button">この内容で実行</button><button id="dashboard-resume" type="button" hidden>続きから再開</button><button id="dashboard-cancel" type="button">中断</button></div>
 <p id="dashboard-feedback" role="status"></p><div id="dashboard-results" aria-live="polite"></div>
 </section>
 <div id="admin-search-box" hidden><label for="admin-search-input">操作・応募者検索</label><input id="admin-search-input" type="search" placeholder="応募者・ID・操作名"><div id="admin-search-results" aria-live="polite"></div></div><div id="admin-content" aria-live="polite"><p>管理データを読み込み中です。</p></div>
