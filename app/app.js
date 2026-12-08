@@ -10,13 +10,14 @@
   function setAiOpen(open){
     if(assistantBusy||sending||directBusy)return;
     aiOpen=open;
-    document.getElementById("dashboard-tools").hidden=aiOpen;
+    document.getElementById("dashboard-tools").hidden=aiOpen||adminPage!=="operations";
     if(!aiOpen)cancelPatrolTimer();
     document.getElementById("chat-panel").hidden=!aiOpen;
     document.documentElement.classList.toggle("ai-open",aiOpen);
     aiToggle.setAttribute("aria-expanded",String(aiOpen));
     aiToggle.textContent=aiOpen?"AIを閉じる":"AI";
     messages=aiOpen?aiMessages:dashboardResults;
+    document.getElementById("selected-title").textContent=aiOpen?"Tumblr AI Assistant":"TGtumbler 管理";
     if(aiOpen)scrollWorkspaceTo(document.getElementById("chat-panel"));
   }
   aiToggle.addEventListener("click",()=>setAiOpen(!aiOpen));
@@ -1834,12 +1835,15 @@
     dashboardSchema=data;
     areaSelect.replaceChildren();data.areas.forEach(a=>areaSelect.appendChild(dashboardOption(a.id,a.name)));
     areaSelect.value="discovery";dashboardActions();
+    const cards=document.getElementById("dashboard-category-cards");cards.replaceChildren();
+    for(const area of data.areas){const b=adminButton(cards,area.name,()=>{areaSelect.value=area.id;dashboardActions();});b.prepend(adminIcon(({discovery:"search",publisher:"edit",campaign:"gift",media:"image",engagement:"users",account:"settings",library:"file",referral:"send",analytics:"chart",official:"settings"})[area.id]||"file"));}
     return data;
   }
   areaSelect.addEventListener("change",()=>dashboardActions());
   actionSelect.addEventListener("change",()=>dashboardFields());
   async function openDashboardAction(id,fields={}){
     if(aiOpen)setAiOpen(false);
+    adminNavigate("operations");
     try{
       await loadDashboardSchema();
       const action=dashboardSchema.actions.find(a=>a.id===id||a.name===id);
@@ -2892,7 +2896,7 @@
     const row=adminCampaign();
     if(withCampaign&&!row){feedback.textContent="対象キャンペーンを選択してください。";return;}
     if(aiOpen)setAiOpen(false);
-    if(command==="登録タグ一覧"||command==="登録タグを追加"){dashboardTagRequest();return;}
+    if(command==="登録タグ一覧"||command==="登録タグを追加"){adminNavigate("operations");dashboardTagRequest();return;}
     if(command==="結果確認の案内を送る")command="campaign.08";
     if(command==="招待コードでコミュニティに参加したい")command="tumblr_api.community_join";
     openDashboardAction(command,withCampaign?{campaign_id:row.campaign_id}:{});
@@ -2905,7 +2909,10 @@
   function adminNavigate(page){
     if(!Object.prototype.hasOwnProperty.call(adminTitles,page))return;
     adminPage=page;
-    for(const b of adminNav.querySelectorAll("[data-admin]")){
+    document.getElementById("dashboard-tools").hidden=aiOpen||page!=="operations";
+    document.documentElement.classList.remove("nav-open");
+    document.getElementById("nav-toggle").setAttribute("aria-expanded","false");
+    for(const b of document.querySelectorAll("#admin-nav [data-admin],#mobile-nav [data-admin]")){
       if(b.dataset.admin===page)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
     }
     document.getElementById("admin-title").textContent=adminTitles[page];
@@ -2937,15 +2944,66 @@
   }
   const entryCols=[["応募日時",r=>adminDate(r.entered_at)],["応募者ID",r=>r.applicant_id],
     ["状態",r=>adminStates[r.status]||r.status]];
+  const ADMIN_ICONS={home:"M3 10 12 3l9 7v11h-6v-7H9v7H3z",file:"M6 3h9l4 4v14H6zM9 10h7m-7 4h7m-7 4h5",bell:"M18 8a6 6 0 0 0-12 0c0 7-3 8-3 9h18c0-1-3-2-3-9m-9 12a3 3 0 0 0 6 0",box:"M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10",scale:"M12 3v18m-6 0h12M3 7h18M5 7l-3 7h6zm14 0-3 7h6z",shield:"M12 3l8 3v7c0 4-4 7-8 9-4-2-8-5-8-9V6z",settings:"M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8m0-6v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M5 19l3-3m8-8 3-3",search:"M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6",target:"M12 3a9 9 0 1 0 9 9m-9-5a5 5 0 1 0 5 5m-5 0 9-9m-4 0h4v4",send:"M2 10 22 2l-8 20-4-8zm8 4L22 2",trash:"M4 7h16m-10 0V3h4v4M6 7l1 14h10l1-14m-8 4v6m4-6v6",truck:"M2 5h13v12H2zM15 9h4l3 4v4h-7m-9 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4m12 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4",megaphone:"M3 9h5l12-5v16L8 15H3zm5 6 2 6h4l-2-4",clock:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 4v5l4 2",mail:"M3 5h18v14H3zm0 0 9 8 9-8",link:"M10 7l3-3a5 5 0 0 1 7 7l-3 3m-3 3-3 3a5 5 0 0 1-7-7l3-3m1 6 8-8",edit:"M4 20h5L21 8l-5-5L4 15zM13 6l5 5",gift:"M3 9h18v12H3zM2 6h20v3H2zm10 0v15M12 6c-9 0-6-8 0 0 6-8 9 0 0 0",image:"M3 3h18v18H3zm0 15 6-6 4 4 3-3 5 5M8 7h1",users:"M8 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8m-6 18v-3a6 6 0 0 1 12 0v3m3-17a4 4 0 0 1 0 8m2 2a5 5 0 0 1 3 4v3",chart:"M3 21V3m0 18h18M8 17v-6m5 6V6m5 11V9"};
+  function adminIcon(name){
+    const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
+    svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.setAttribute("class","admin-icon");
+    const p=document.createElementNS(ns,"path");p.setAttribute("d",ADMIN_ICONS[name]||ADMIN_ICONS.file);svg.appendChild(p);return svg;
+  }
+  function homeCard(parent,cls,title,icon){
+    const section=adminElement("section",undefined,"admin-card home-card "+cls);
+    const head=adminElement("h3",undefined,"home-card-heading");head.append(adminIcon(icon),document.createTextNode(title));section.append(head);parent.append(section);return section;
+  }
   function adminOverview(parent,row){
+    const card=homeCard(parent,"home-overview","キャンペーン状況","megaphone");
+    const head=card.querySelector("h3");
+    if(row){head.append(adminElement("span",row.accepting?"実施中":adminStates[row.state]||row.state,"admin-status"));card.append(adminElement("p",row.title,"campaign-current-title"));}
     const stats=adminElement("div",undefined,"admin-stats");
-    for(const [label,value] of [["応募数",row?.entries],["当選記録",row?.winners],
-        ["発送処理済み",row?.shipped],["未対応の請求",adminData?.privacy_pending]]){
-      const card=adminElement("div",undefined,"admin-stat");
-      card.append(adminElement("span",label),adminElement("strong",adminCount(value)));
-      stats.append(card);
+    const waiting=row&&Number.isInteger(row.notices)&&Number.isInteger(row.notices_verified)?row.notices-row.notices_verified:null;
+    for(const [label,value] of [["応募",row?.entries],["通知待ち",waiting],["発送待ち",row?.shipping_pending],["削除期限",row?.retention_due]]){
+      const stat=adminElement("div",undefined,"admin-stat");
+      stat.append(adminElement("span",label),adminElement("strong",adminCount(value)));stats.append(stat);
     }
-    parent.append(stats);
+    card.append(stats);
+  }
+  function dashboardHome(parent,row,generation){
+    const grid=adminElement("div",undefined,"home-grid");parent.append(grid);
+    adminOverview(grid,row);
+    const quick=adminElement("section",undefined,"home-quick");grid.append(quick);
+    for(const [label,icon,handler] of [
+      ["抽選実行","target",()=>adminAsk("抽選を実行",true)],["結果通知","send",()=>adminNavigate("mail")],
+      ["発送管理","box",()=>adminNavigate("shipping")],["法定請求","scale",()=>adminNavigate("privacy")],
+      ["削除期限","trash",()=>adminNavigate("shipping")]]){
+      const b=adminButton(quick,label,handler);b.prepend(adminIcon(icon));
+    }
+    const shipping=homeCard(grid,"home-shipping","当選者・発送管理","truck");
+    adminButton(shipping,"一覧を見る",()=>adminNavigate("shipping"));
+    if(row){
+      const area=adminElement("div",undefined,"shipping-controls");shipping.append(area);
+      renderShippingControls(area,row.campaign_id,()=>refreshAdmin(),()=>generation===adminRender);
+    }else shipping.append(adminElement("p","対象キャンペーンがありません。"));
+    const privacy=homeCard(grid,"home-privacy","個人情報請求","scale");
+    privacy.querySelector("h3").append(adminElement("span",adminCount(adminData.privacy_pending)+"件","home-count"));
+    privacy.append(adminElement("p","本人からの個人情報に関する請求（開示・削除等）に対応します。"));
+    const privacyActions=adminElement("div",undefined,"admin-actions");privacy.append(privacyActions);
+    adminLink(privacyActions,"回答する","/privacy/requests");adminLink(privacyActions,"受付一覧","/privacy/requests");
+    const notice=homeCard(grid,"home-notices","通知キュー","bell");
+    adminButton(notice,"メール送信："+(adminData.mail_configured?"送信設定あり":"未確認"),()=>adminNavigate("mail")).prepend(adminIcon("mail"));
+    const noticeWaiting=row&&Number.isInteger(row.notices)&&Number.isInteger(row.notices_verified)?row.notices-row.notices_verified:null;
+    adminButton(notice,"通知待ち："+adminCount(noticeWaiting)+"件（全経路）",()=>adminNavigate("mail")).prepend(adminIcon("send"));
+    const policy=homeCard(grid,"home-policy","ポリシー","shield");
+    if(adminData.privacy_published)adminLink(policy,"プライバシーポリシー","/privacy").prepend(adminIcon("file"));
+    else policy.append(adminElement("p","プライバシーポリシー未公開"));
+    adminButton(policy,"14日後削除",()=>adminNavigate("shipping")).prepend(adminIcon("clock"));
+    if(row?.public_link&&/^[A-Za-z0-9_-]{24}$/.test(row.public_link))adminLink(policy,"公開URL確認","/participate?"+new URLSearchParams({link:row.public_link})).prepend(adminIcon("link"));
+    else policy.append(adminElement("p","公開URL：未発行または未確認"));
+    const recent=homeCard(grid,"home-recent","最近の応募","clock");
+    adminTable(recent,entryCols,row?.recent||[],row?.purged?"個人情報削除済み":"応募はありません。");
+    adminButton(recent,"すべての履歴を見る",()=>adminNavigate("logs"));
+    const operations=homeCard(grid,"home-operations","Tumblr操作","search");
+    for(const [label,id,icon] of [["巡回","discovery","search"],["タグ管理","tags","file"],["フォロー","engagement","users"],["投稿","publisher","edit"],["メディア","media","image"],["集計","analytics","chart"],["紹介","referral","send"],["ライブラリ","library","file"]]){
+      adminButton(operations,label,async()=>{adminNavigate("operations");if(id==="tags"){dashboardTagRequest();return;}try{await loadDashboardSchema();areaSelect.value=id;dashboardActions();if(id==="discovery")document.getElementById("direct-patrol").open=true;}catch(error){feedback.textContent="操作一覧を取得できません。";}}).prepend(adminIcon(icon));
+    }
   }
   function adminCampaignCard(parent,row){
     const card=adminCard("現在のキャンペーン",parent);
@@ -3049,16 +3107,7 @@
     if(!adminData){adminContent.append(adminElement("p","管理データを取得中、または取得できません。更新してください。"));return;}
     const row=adminCampaign();
     if(adminPage==="home"){
-      adminOverview(adminContent,row);
-      const split=adminElement("div",undefined,"admin-two");adminContent.append(split);
-      adminCampaignCard(split,row);
-      const quick=adminCard("クイック操作",split);
-      adminActions(quick,[["応募を確認",()=>adminNavigate("entries")],["発送を処理",()=>adminNavigate("shipping")],
-        ["メール送信",()=>adminNavigate("mail")],["個人情報の請求対応",()=>adminNavigate("privacy")]]);
-      const recent=adminCard("最近の応募",adminContent);
-      adminTable(recent,entryCols,row?.recent||[],row?.purged?"個人情報削除済み":"応募はありません。");
-      adminButton(recent,"すべての応募を見る",()=>adminNavigate("entries"));
-      adminStatus(adminContent,row);
+      dashboardHome(adminContent,row,generation);
     }else if(adminPage==="campaign"){
       adminCampaignCard(adminContent,row);
       const card=adminCard("キャンペーン操作",adminContent);
@@ -3192,7 +3241,11 @@
     }catch(error){if(seq===adminLoad){adminUpdated.textContent=error.message==="library_http_401"?"セッション期限切れ。再ログインが必要です。":"取得失敗（表示済みデータは前回取得時点）";if(!adminData)renderAdmin();}}
     finally{if(seq===adminLoad)adminRefresh.disabled=false;}
   }
-  adminNav.querySelectorAll("[data-admin]").forEach(b=>b.addEventListener("click",()=>adminNavigate(b.dataset.admin)));
+  const navIcons={home:"home",operations:"search",campaign:"gift",entries:"file",shipping:"box",mail:"bell",privacy:"scale",settings:"settings",logs:"clock"};
+  document.querySelectorAll("#admin-nav [data-admin],#mobile-nav [data-admin]").forEach(b=>{
+    b.prepend(adminIcon(navIcons[b.dataset.admin]));b.addEventListener("click",()=>{if(!b.closest("#mobile-nav")&&aiOpen&&b.dataset.admin==="operations")setAiOpen(false);adminNavigate(b.dataset.admin);});
+  });
+  document.getElementById("nav-toggle").addEventListener("click",()=>{const open=document.documentElement.classList.toggle("nav-open");document.getElementById("nav-toggle").setAttribute("aria-expanded",String(open));});
   adminRefresh.addEventListener("click",refreshAdmin);
   adminSelect.addEventListener("change",renderAdmin);
   // A single owner workspace, with independent data loading.
