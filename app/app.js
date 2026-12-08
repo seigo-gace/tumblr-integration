@@ -2963,23 +2963,47 @@
     const head=card.querySelector("h3");
     if(row){head.append(adminElement("span",row.accepting?"実施中":adminStates[row.state]||row.state,"admin-status"));card.append(adminElement("p",row.title,"campaign-current-title"));}
     const stats=adminElement("div",undefined,"admin-stats");
-    const waiting=row&&Number.isInteger(row.notices)&&Number.isInteger(row.notices_verified)?row.notices-row.notices_verified:null;
-    for(const [label,value] of [["応募",row?.entries],["通知待ち",waiting],["発送待ち",row?.shipping_pending],["削除期限",row?.retention_due]]){
+    for(const [label,value,icon] of [["応募数",row?.entries,"users"],["当選数",row?.winners,"gift"],["発送待ち",row?.shipping_pending,"box"],["完了（発送済み）",row?.shipped,"target"]]){
       const stat=adminElement("div",undefined,"admin-stat");
-      stat.append(adminElement("span",label),adminElement("strong",adminCount(value)));stats.append(stat);
+      const labelNode=adminElement("span",label);labelNode.prepend(adminIcon(icon));
+      stat.append(labelNode,adminElement("strong",adminCount(value)));stats.append(stat);
     }
     card.append(stats);
   }
   function dashboardHome(parent,row,generation){
     const grid=adminElement("div",undefined,"home-grid");parent.append(grid);
     adminOverview(grid,row);
-    const quick=adminElement("section",undefined,"home-quick");grid.append(quick);
+    // The reference's main six-button card now executes without AI.
+    const quick=homeCard(grid,"home-quick","管理操作","settings");
+    const quickButtons=adminElement("div",undefined,"home-main-actions");quick.append(quickButtons);
     for(const [label,icon,handler] of [
-      ["抽選実行","target",()=>adminAsk("抽選を実行",true)],["結果通知","send",()=>adminNavigate("mail")],
-      ["発送管理","box",()=>adminNavigate("shipping")],["法定請求","scale",()=>adminNavigate("privacy")],
-      ["削除期限","trash",()=>adminNavigate("shipping")]]){
-      const b=adminButton(quick,label,handler);b.prepend(adminIcon(icon));
+      ["キャンペーンを確認","chart",()=>adminNavigate("campaign")],
+      ["応募状況を見る","users",()=>adminNavigate("entries")],
+      ["応募者を管理","file",()=>adminNavigate("entries")],
+      ["個人情報の受付確認","shield",()=>adminNavigate("privacy")],
+      ["メール設定を確認","mail",()=>adminNavigate("mail")],
+      ["運営設定を開く","settings",()=>adminNavigate("settings")]]){
+      adminButton(quickButtons,label,handler).prepend(adminIcon(icon));
     }
+    const access=homeCard(grid,"home-access","クイックアクセス","link");
+    const accessButtons=adminElement("div",undefined,"home-access-actions");access.append(accessButtons);
+    if(row?.public_link&&/^[A-Za-z0-9_-]{24}$/.test(row.public_link))adminLink(accessButtons,"応募ページを開く","/participate?"+new URLSearchParams({link:row.public_link})).prepend(adminIcon("link"));
+    else {const b=adminButton(accessButtons,"応募ページ未発行・未確認",()=>adminNavigate("campaign"));b.prepend(adminIcon("link"));}
+    if(adminData.privacy_published)adminLink(accessButtons,"プライバシーポリシー","/privacy").prepend(adminIcon("shield"));
+    else adminButton(accessButtons,"ポリシー公開状況",()=>adminNavigate("privacy")).prepend(adminIcon("shield"));
+    adminLink(accessButtons,"個人情報の請求受付","/privacy/request").prepend(adminIcon("file"));
+    adminButton(accessButtons,"管理画面",()=>adminNavigate("operations")).prepend(adminIcon("settings"));
+    adminButton(accessButtons,"メール設定",()=>adminNavigate("mail")).prepend(adminIcon("mail"));
+    adminButton(accessButtons,"操作履歴",()=>adminNavigate("logs")).prepend(adminIcon("clock"));
+    const status=homeCard(grid,"home-system","運営情報","settings");
+    status.append(adminElement("p","データ取得："+adminDate(adminData.as_of)),adminElement("p","メール設定："+(adminData.mail_configured?"構成確認済み":"未確認")),adminElement("p","プライバシーポリシー："+(adminData.privacy_published?"公開設定済み":"未公開")),adminElement("p","個人情報請求："+adminCount(adminData.privacy_pending)+"件"));
+    const activity=homeCard(grid,"home-activity","お知らせ・状態","bell");
+    activity.append(adminElement("p","キャンペーン："+(row?(row.accepting?"受付中":adminStates[row.state]||row.state):"なし")),adminElement("p","通知記録："+adminCount(row?.notices_verified)+"件確認済み"),adminElement("p","削除期限到達："+adminCount(row?.retention_due)+"件"));
+    adminButton(activity,"操作履歴を見る",()=>adminNavigate("logs"));
+    // Preserve previous operational cards and their existing handlers.
+    const campaignActions=homeCard(grid,"home-campaign-actions","キャンペーン実行操作","gift");
+    const buttons=adminElement("div",undefined,"home-main-actions");campaignActions.append(buttons);
+    for(const [label,icon,handler] of [["抽選実行","target",()=>adminAsk("抽選を実行",true)],["結果通知","send",()=>adminNavigate("mail")],["発送管理","box",()=>adminNavigate("shipping")],["法定請求","scale",()=>adminNavigate("privacy")],["削除期限","trash",()=>adminNavigate("shipping")]])adminButton(buttons,label,handler).prepend(adminIcon(icon));
     const shipping=homeCard(grid,"home-shipping","当選者・発送管理","truck");
     adminButton(shipping,"一覧を見る",()=>adminNavigate("shipping"));
     if(row){
