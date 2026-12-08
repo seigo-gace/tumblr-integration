@@ -7,15 +7,19 @@
   let messages=dashboardResults;
   let aiOpen=false;
   const aiToggle=document.getElementById("ai-toggle");
-  aiToggle.addEventListener("click",()=>{
-    aiOpen=!aiOpen;
+  function setAiOpen(open){
+    if(assistantBusy||sending||directBusy)return;
+    aiOpen=open;
+    document.getElementById("dashboard-tools").hidden=aiOpen;
+    if(!aiOpen)cancelPatrolTimer();
     document.getElementById("chat-panel").hidden=!aiOpen;
     document.documentElement.classList.toggle("ai-open",aiOpen);
     aiToggle.setAttribute("aria-expanded",String(aiOpen));
     aiToggle.textContent=aiOpen?"AIを閉じる":"AI";
     messages=aiOpen?aiMessages:dashboardResults;
     if(aiOpen)scrollWorkspaceTo(document.getElementById("chat-panel"));
-  });
+  }
+  aiToggle.addEventListener("click",()=>setAiOpen(!aiOpen));
   const form=document.getElementById("chat-form");
   const instruction=document.getElementById("instruction");
   const connection=document.getElementById("connection");
@@ -1114,6 +1118,7 @@
         });
         const edit=document.createElement("button");edit.type="button";edit.textContent="編集する";edit.disabled=data.locked===true;
         edit.addEventListener("click",async()=>{
+          if(!aiOpen){await openDashboardAction("publisher.02",{draft_id:data.draft_id,text:data.text,expected_text:data.text});return;}
           if(sending||assistantBusy||saveDraft.disabled||pendingState){display("先の操作を完了または中断してから編集してください。入力は変更していません。","system");return;}
           edit.disabled=true;
           try{
@@ -1713,17 +1718,20 @@
   }
   async function runDirect(payload){
     if(directBusy)return;
+    if(directPending&&payload.request_id!==directPending&&!payload.abort){
+      feedback.textContent="進行中の操作を確認・継続するか中断してください。";return;
+    }
     if(Date.now()<directDelayUntil&&!payload.abort)return;
     directClearTimer();directBusy=true;directControls();
     directStatus.textContent="操作の実行結果を確認しています…";
     document.getElementById("dashboard-feedback").textContent=directStatus.textContent;
-    let sent=payload;
+    let sent=payload,lastTurn=null;
     try{
       while(true){
         const response=await fetch("/assistant",{method:"POST",credentials:"same-origin",
           headers:{"Content-Type":"application/json"},body:JSON.stringify({...sent,dashboard:true})});
         if(!response.ok)throw new Error("direct_patrol_http");
-        const turn=await response.json();
+        const turn=await response.json();lastTurn=turn;
         directStatus.textContent=turn.text||"操作結果を確認できません。";
         document.getElementById("dashboard-feedback").textContent=directStatus.textContent;
         const before=messages;
@@ -1762,6 +1770,8 @@
         // Never automatically confirm or retry an uncertain remote effect.
         break;
       }
+      if(lastTurn?.state==="completed")refreshAdmin();
+      return lastTurn;
     }catch(error){
       directStatus.textContent="巡回結果を確認できません。未確認の送信は再送せず、続きから再開で保存済み巡回を確認してください。";
       document.getElementById("dashboard-feedback").textContent=directStatus.textContent;
@@ -1829,6 +1839,7 @@
   areaSelect.addEventListener("change",()=>dashboardActions());
   actionSelect.addEventListener("change",()=>dashboardFields());
   async function openDashboardAction(id,fields={}){
+    if(aiOpen)setAiOpen(false);
     try{
       await loadDashboardSchema();
       const action=dashboardSchema.actions.find(a=>a.id===id||a.name===id);
@@ -1845,22 +1856,77 @@
     const fields=Object.fromEntries([...new FormData(event.currentTarget)].filter(([,v])=>v!==""));
     runDirect(directRequest("dashboard.execute",{action:action.id,fields}));
   });
+  let tagRequestBusy=false;
+  async function dashboardTagRequest(fields=null){
+    if(tagRequestBusy)return;
+    tagRequestBusy=true;
+    const status=document.getElementById("dashboard-feedback");
+    try{
+      if(fields){
+        const changed=await fetch("/assistant",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({...directRequest("dashboard.execute",{action:"discovery.06",fields}),dashboard:true})});
+        if(!changed.ok)throw Error("tag_update");
+        const result=await changed.json();
+        if(result.state!=="completed")throw Error("tag_unverified");
+      }
+      const response=await fetch("/assistant",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({...directRequest("dashboard.registered_tags"),dashboard:true})});
+      if(!response.ok)throw Error("tag_list");
+      const data=await response.json();
+      if(data.state!=="completed"||!Array.isArray(data.registered_tags))throw Error("tag_unverified");
+      renderDashboardTags(data.registered_tags);
+      status.textContent=fields?"登録タグを更新し、一覧を再取得しました。":data.text;
+    }catch(error){status.textContent="登録タグの操作を確認できません。再取得してください。";}
+    finally{tagRequestBusy=false;}
+  }
   function renderDashboardTags(tags){
     const section=document.createElement("section");section.className="admin-card";
     section.appendChild(adminElement("h3","登録タグ "+tags.length+"件"));
     const input=document.createElement("textarea");input.rows=3;input.placeholder="1行1タグ";section.appendChild(input);
-    adminButton(section,"タグを追加",()=>{if(input.value.trim())runDirect(directRequest("dashboard.execute",{action:"discovery.06",fields:{target:input.value.trim().split(/\n/).filter(Boolean).map(x=>x.startsWith("#")?x:"#"+x).join("\n"),mode:"登録"}}));});
+    adminButton(section,"タグを追加",()=>{if(input.value.trim())dashboardTagRequest({target:input.value.trim().split(/\n/).filter(Boolean).map(x=>x.startsWith("#")?x:"#"+x).join("\n"),mode:"登録"});});
     for(const tag of tags){
       const row=document.createElement("div");row.className="library-controls";row.appendChild(adminElement("span","#"+tag));
-      adminButton(row,"削除",()=>runDirect(directRequest("dashboard.execute",{action:"discovery.06",fields:{target:"#"+tag,mode:"解除"}})));
+      adminButton(row,"削除",()=>dashboardTagRequest({target:"#"+tag,mode:"解除"}));
       section.appendChild(row);
     }
     dashboardResults.querySelectorAll("[data-dashboard-tags]").forEach(x=>x.remove());
     section.dataset.dashboardTags="true";dashboardResults.appendChild(section);
   }
-  document.getElementById("dashboard-tags").addEventListener("click",()=>runDirect(directRequest("dashboard.registered_tags")));
+  document.getElementById("dashboard-tags").addEventListener("click",()=>dashboardTagRequest());
   document.getElementById("dashboard-library").addEventListener("click",()=>openDashboardAction("library.01"));
   document.getElementById("dashboard-drafts").addEventListener("click",()=>{setTools(true);refreshDrafts();});
+  function dashboardPublishedEdit(draft){
+    dashboardResults.querySelectorAll("[data-dashboard-revision]").forEach(x=>x.remove());
+    const panel=document.createElement("section");panel.className="admin-card";panel.dataset.dashboardRevision="true";
+    panel.appendChild(adminElement("h3","公開済み投稿の修正"));
+    const area=document.createElement("textarea");area.rows=5;area.value=draft.current_text||draft.text;panel.appendChild(area);
+    const upload=document.createElement("input");upload.type="file";upload.accept="image/*";upload.multiple=true;panel.appendChild(upload);
+    const note=adminElement("p","添付を選ばなければ既存メディアを保持します。保存後に公開内容を確認します。");panel.appendChild(note);
+    let revision=null,revisionText=null;
+    adminButton(panel,"修正案を保存して確認",async()=>{
+      if(directBusy||directPending||!area.value.trim())return;
+      const btn=panel.querySelector("button");btn.disabled=true;
+      try{
+        const value=area.value.trim();
+        if(upload.files.length>5)throw Error("画像は5件までです。");
+        if(!revision){
+          const saved=await draftRequest("/drafts","POST",{text:value});
+          if(!/^[0-9a-f]{32}$/.test(saved.id))throw Error("修正案の保存を確認できません。");
+          revision=saved.id;revisionText=saved.text;
+        }else if(revisionText!==value){
+          const saved=await draftRequest("/drafts/"+revision,"PUT",{text:value,expected_text:revisionText});
+          if(saved.id!==revision)throw Error("修正案の更新を確認できません。");
+          revisionText=saved.text;
+        }
+        if(upload.files.length){
+          const ids=[];for(const file of upload.files){const record=await uploadAttachment(file);ids.push(record.id);}
+          const bound=await draftRequest("/catalog-operations","POST",{action:"publisher.04",draft_id:revision,attachment_ids:ids,media_job_ids:[]});
+          if(bound.verified!==true||bound.draft_id!==revision)throw Error("添付を確認できません。");
+        }
+        await runDirect({selected_action:"tumblr.edit_post",selected_target:draft.id+":"+revision});
+      }catch(error){note.textContent=error.message||"修正案を確認できません。";}
+      finally{btn.disabled=false;}
+    });
+    dashboardResults.appendChild(panel);panel.scrollIntoView({block:"nearest"});
+  }
   loadDashboardSchema().catch(()=>{feedback.textContent="操作一覧を取得できません。";});
   function showAssist(turn){
     const open=Boolean(turn&&turn.recovery);
@@ -1967,7 +2033,7 @@
     button.addEventListener("click",async()=>{
       if(assistantBusy||pending){display("現在の操作を終了してから読取結果を復元してください。","system");return;}
       button.disabled=true;
-      try{await post({resume_snapshot:token});}finally{card.remove();}
+      try{await runDirect({resume_snapshot:token});}finally{card.remove();}
     });
     card.appendChild(button);messages.appendChild(card);
   }
@@ -2001,9 +2067,9 @@
       button.addEventListener("click",async()=>{
         if(assistantBusy||pending){display("進行中の会話を終了してから計画を復元してください。","system");return;}
         button.disabled=true;
-        try{await post({resume_plan:ref});}finally{card.remove();}
+        try{await runDirect({resume_plan:ref});}finally{card.remove();}
       });
-      card.appendChild(button);messages.appendChild(card);
+      card.appendChild(button);dashboardResults.appendChild(card);
     }
   }
   function secureInviteInput(){
@@ -2095,6 +2161,7 @@
       // Existing result-card buttons use their explicit targets; never send
       // a dashboard click to the free-text AI interpreter.
       if(directBusy||directPending||directRetry){feedback.textContent="進行中の直接操作を完了または中断してください。";return;}
+      if(payload.resume_snapshot||payload.resume_plan)return runDirect(payload);
       if(payload.selected_action&&payload.selected_target)return runDirect(payload);
       if(payload.catalog_action)return runDirect(payload);
       if(payload.message?.startsWith("一括フォロー\n"))return runDirect(directRequest("dashboard.bulk_follow",{names:payload.message.split("\n").slice(1)},directContext));
@@ -2443,6 +2510,12 @@
         load.textContent=draft.publish_state==="published"?"投稿後編集":"編集する";
         load.disabled=draft.publish_state==="deleted"||draft.publish_state==="changing";
         load.addEventListener("click",function(){
+          if(!aiOpen&&draft.publish_state!=="published"){
+            setTools(false);
+            if(draft.locked===true){feedback.textContent="投稿処理の履歴がある下書きは変更できません。";return;}
+            openDashboardAction("publisher.02",{draft_id:draft.id,text:draft.text,expected_text:draft.text});return;
+          }
+          if(!aiOpen&&draft.publish_state==="published"){setTools(false);dashboardPublishedEdit(draft);return;}
           if(sending||assistantBusy||saveDraft.disabled||pendingState){display("先の操作を完了または中断してから編集してください。入力は変更していません。","system");return;}
           if(draft.publish_state==="published"){
             resetDraftEdit();
@@ -2818,7 +2891,8 @@
   function adminAsk(command,withCampaign=false){
     const row=adminCampaign();
     if(withCampaign&&!row){feedback.textContent="対象キャンペーンを選択してください。";return;}
-    if(command==="登録タグ一覧"||command==="登録タグを追加"){runDirect(directRequest("dashboard.registered_tags"));return;}
+    if(aiOpen)setAiOpen(false);
+    if(command==="登録タグ一覧"||command==="登録タグを追加"){dashboardTagRequest();return;}
     if(command==="結果確認の案内を送る")command="campaign.08";
     if(command==="招待コードでコミュニティに参加したい")command="tumblr_api.community_join";
     openDashboardAction(command,withCampaign?{campaign_id:row.campaign_id}:{});
