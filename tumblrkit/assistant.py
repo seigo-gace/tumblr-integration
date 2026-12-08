@@ -1676,6 +1676,11 @@ class Assistant:
             if decision["kind"] == "done":
                 break
             if decision["kind"] == "ask":
+                if self.dialog.get("dashboard_direct") and not self.dialog.get("dependent_plan"):
+                    # A rejected form has no side effect. Return it to the
+                    # editable dashboard instead of demanding a chat reply.
+                    self.dialog=blank_dialog()
+                    return self._pack("unclear",decision["text"],False,recovery=True,action=decision["action"],provider="owner_selected")
                 dependent_plan.mark(self.dialog,{},wait="NEEDS_INPUT")
                 self._save_plan()
                 response = self._pack("guidance", "\n".join(texts + [decision["text"]]), False,
