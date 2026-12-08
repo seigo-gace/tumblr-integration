@@ -957,7 +957,7 @@ class Assistant:
                     return self._pack("failed","継続対象がありません。",False)
                 return self._drain(goals)
             if catalog_action=="dashboard.bulk_follow":
-                if not isinstance(catalog_payload,dict) or set(catalog_payload)!={"names"} or not isinstance(catalog_payload["names"],list):
+                if not isinstance(catalog_payload,dict) or set(catalog_payload)!={"names"} or not isinstance(catalog_payload["names"],list) or any(not isinstance(v,str) for v in catalog_payload["names"]):
                     return self._pack("invalid_tool","フォロー対象が不正です。",False)
                 return self._prepare_bulk_follow(catalog_payload["names"])
             if catalog_action=="dashboard.registered_tags":
