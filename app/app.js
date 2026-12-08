@@ -1553,8 +1553,10 @@
         refresh.textContent="新しく確認";
         refresh.addEventListener("click",function(){
           refresh.disabled=true;
-          directScan(view.next_target,true);
-          refresh.disabled=false;
+          if(aiOpen){
+            const text="検索して 対象: refresh:"+view.next_target;
+            post({message:text}).finally(()=>{refresh.disabled=false;});
+          }else{directScan(view.next_target,true);refresh.disabled=false;}
         });
         section.appendChild(refresh);
       }else{
@@ -1565,8 +1567,10 @@
         next.setAttribute("aria-label","保存された巡回位置から次の候補を取得");
         next.addEventListener("click",function(){
           next.disabled=true;
-          directScan(view.next_target,false);
-          next.disabled=false;
+          if(aiOpen){
+            const text="検索して 対象: "+view.next_target;
+            post({message:text}).finally(()=>{next.disabled=false;});
+          }else{directScan(view.next_target,false);next.disabled=false;}
         });
         section.appendChild(next);
       }
@@ -3156,7 +3160,7 @@
       adminStatus(adminContent,row);
       const card=adminCard("接続・運営設定",adminContent);
       adminActions(card,[["Tumblr設定を確認",()=>showOAuthSettings()],["Tumblr連携",()=>connect.click()],
-        ["ライブラリ",()=>showLibrary()],["下書き一覧",()=>{setTools(true);refreshDrafts();}],
+        ["ライブラリ",()=>openDashboardAction("library.01")],["下書き一覧",()=>{adminNavigate("operations");setTools(true);refreshDrafts();}],
         ["登録タグ一覧",()=>adminAsk("登録タグ一覧")],["登録タグを追加",()=>adminAsk("登録タグを追加")],
         ["API利用上限",()=>adminAsk("TumblrのAPI利用上限を見る")],["Tumblrアカウント情報",()=>adminAsk("Tumblrのアカウント情報を見る")],
         ["Tumblr本体の下書き",()=>adminAsk("Tumblr本体の下書き一覧を見る")],["Tumblr予約一覧",()=>adminAsk("Tumblr本体の予約投稿一覧を見る")],
