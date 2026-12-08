@@ -812,6 +812,40 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(probe.seen[-1],("tumblr.discover","refresh:tag:other"))
             self.assertEqual(len(probe.seen),2)
 
+    def test_direct_patrol_bypasses_waiting_ai_dialog_and_continues_by_id(self):
+        from tumblrkit.api_safety import TumblrBudgetCooldown
+        probe=Probe()
+        def scan(action,target,payload):
+            probe.seen.append((action,target))
+            if len(probe.seen)==1:
+                raise TumblrBudgetCooldown(20)
+            return {"verified":True,"rows":[]}
+        probe.perform=scan
+        bot=Assistant(bridge=Bridge({"tumblr":probe}),providers=[],
+            catalog_perform=lambda *_:{"verified":True,"tags":["cats"]})
+        waiting=bot.turn("巡回をしろ",session_id="owner")
+        self.assertEqual(waiting["state"],"input_required")
+        first=bot.turn(catalog_action="discovery.registered_patrol",catalog_payload={},session_id="owner")
+        self.assertEqual(first["state"],"input_required",first)
+        self.assertEqual(first["patrol_resume_after_seconds"],20)
+        self.assertNotEqual(waiting["request_id"],first["request_id"])
+        done=bot.turn(catalog_action="discovery.continue_patrol",catalog_payload={},request_id=first["request_id"],session_id="owner")
+        self.assertEqual(done["state"],"completed",done)
+        self.assertEqual(probe.seen,[("tumblr.discover","refresh:tag:cats")]*2)
+        old=bot.turn("フォロワー",request_id=waiting["request_id"],session_id="owner")
+        self.assertEqual(old["state"],"completed",old)
+        self.assertEqual(probe.seen[-1],("tumblr.discover","followers"))
+
+    def test_direct_patrol_rejects_conflicts_and_empty_registry(self):
+        bot=Assistant(providers=[],catalog_perform=lambda *_:{"verified":True,"tags":[]})
+        empty=bot.turn(catalog_action="discovery.registered_patrol",catalog_payload={},session_id="owner")
+        self.assertEqual(empty["state"],"completed",empty)
+        self.assertFalse(empty["executed"])
+        bad=bot.turn(message="フォローして",catalog_action="discovery.registered_patrol",catalog_payload={},session_id="owner")
+        self.assertEqual(bad["state"],"invalid_tool",bad)
+        bad=bot.turn(catalog_action="discovery.direct_scan",catalog_payload={"target":"unknown","refresh":True},session_id="owner")
+        self.assertEqual(bad["state"],"invalid_tool",bad)
+
     def test_continuation_parser_does_not_treat_questions_as_commands(self):
         from tumblrkit.conversation import continuation_request,tag_registration_request
         for phrase in ("つづけろ","続けろ！","再開してくれ","続きを取得して"):
