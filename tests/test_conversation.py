@@ -864,6 +864,13 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(wrong["missing_fields"],["text"])
         self.assertEqual(len(calls),1)
 
+    def test_dashboard_invalid_form_is_editable_without_chat(self):
+        bot=Assistant(providers=[],catalog_perform=lambda *_:self.fail("invalid form executed"))
+        result=bot.turn(catalog_action="dashboard.execute",catalog_payload={"action":"campaign.06","fields":{"campaign_id":"fixture","deadline":"invalid-date"}},session_id="owner:dashboard")
+        self.assertEqual(result["state"],"unclear",result)
+        self.assertFalse(result["executed"],result)
+        self.assertFalse(result.get("request_id"),result)
+
     def test_continuation_parser_does_not_treat_questions_as_commands(self):
         from tumblrkit.conversation import continuation_request,tag_registration_request
         for phrase in ("つづけろ","続けろ！","再開してくれ","続きを取得して"):
