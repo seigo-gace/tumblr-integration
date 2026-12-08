@@ -2870,6 +2870,7 @@
     winner:"当選",claimed:"受取手続済み",waitlisted:"補欠",expired:"失効",not_selected:"落選",
     pending:"未処理",sending:"送信中",verified:"送信記録確認済み",needs_reconcile:"結果未確認"};
   let adminPage="home",adminData=null,adminLoad=0,adminRender=0;
+  document.documentElement.dataset.adminPage="home";
   function adminElement(tag,value,cls){
     const el=document.createElement(tag);
     if(value!==undefined)el.textContent=String(value);
@@ -2915,6 +2916,7 @@
   function adminNavigate(page){
     if(!Object.prototype.hasOwnProperty.call(adminTitles,page))return;
     adminPage=page;
+    document.documentElement.dataset.adminPage=page;
     document.getElementById("dashboard-tools").hidden=aiOpen||page!=="operations";
     document.documentElement.classList.remove("nav-open");
     document.getElementById("nav-toggle").setAttribute("aria-expanded","false");
@@ -2997,14 +2999,16 @@
     adminButton(notice,"メール送信："+(adminData.mail_configured?"送信設定あり":"未確認"),()=>adminNavigate("mail")).prepend(adminIcon("mail"));
     const noticeWaiting=row&&Number.isInteger(row.notices)&&Number.isInteger(row.notices_verified)?row.notices-row.notices_verified:null;
     adminButton(notice,"通知待ち："+adminCount(noticeWaiting)+"件（全経路）",()=>adminNavigate("mail")).prepend(adminIcon("send"));
+    adminButton(notice,"Telegram通知："+adminCount(row?.telegram_notice_pending)+"件（確認できた通知先のみ）",()=>adminNavigate("mail")).prepend(adminIcon("send"));
     const policy=homeCard(grid,"home-policy","ポリシー","shield");
     if(adminData.privacy_published)adminLink(policy,"プライバシーポリシー","/privacy").prepend(adminIcon("file"));
     else policy.append(adminElement("p","プライバシーポリシー未公開"));
     adminButton(policy,"14日後削除",()=>adminNavigate("shipping")).prepend(adminIcon("clock"));
     if(row?.public_link&&/^[A-Za-z0-9_-]{24}$/.test(row.public_link))adminLink(policy,"公開URL確認","/participate?"+new URLSearchParams({link:row.public_link})).prepend(adminIcon("link"));
     else policy.append(adminElement("p","公開URL：未発行または未確認"));
-    const recent=homeCard(grid,"home-recent","最近のアクティビティ（応募記録）","clock");
-    adminTable(recent,entryCols,row?.recent||[],row?.purged?"個人情報削除済み":"応募はありません。");
+    const recent=homeCard(grid,"home-recent","最近のアクティビティ","clock");
+    for(const event of row?.activity||[]){const item=adminElement("div",undefined,"activity-row");item.append(adminIcon(event.kind==="notice"?"mail":event.kind==="shipping"?"box":"users"),adminElement("span",event.applicant_id+"："+event.label),adminElement("time",adminDate(event.at)));recent.append(item);}
+    if(!row?.activity?.length)recent.append(adminElement("p",row?.purged?"個人情報削除済み":"記録はありません。"));
     adminButton(recent,"すべての履歴を見る",()=>adminNavigate("logs"));
     const operations=homeCard(grid,"home-operations","Tumblr操作","search");
     for(const [label,id,icon] of [["巡回","discovery","search"],["タグ管理","tags","file"],["フォロー","engagement","users"],["投稿","publisher","edit"],["メディア","media","image"],["集計","analytics","chart"],["紹介","referral","send"],["ライブラリ","library","file"]]){
@@ -3060,7 +3064,7 @@
       for(const claim of data.claims){
         const line=adminElement("div",undefined,"admin-shipment");
         const label=adminElement("span",claim.applicant_id+"／賞品："+claim.quantity+"個／登録："+adminDate(claim.submitted_at));
-        line.append(label);
+        const person=adminElement("div",undefined,"shipment-person");person.append(adminIcon("users"),label,adminElement("span","受取手続き済み","shipment-badge"));line.append(person);
         const button=adminButton(line,"発送済み・削除",async()=>{
           if(!window.confirm("発送済みですか？この応募者の氏名・郵便番号・住所を削除します。元に戻せません。"))return;
           button.disabled=true;
@@ -3073,6 +3077,8 @@
         });
         area.append(line);
       }
+      const row=adminData?.campaigns.find(x=>x.campaign_id===campaign);
+      for(const candidate of row?.awaiting_claim||[]){const line=adminElement("div",undefined,"admin-shipment");const person=adminElement("div",undefined,"shipment-person");person.append(adminIcon("users"),adminElement("span",candidate.applicant_id),adminElement("span",candidate.notice_verified?"通知記録確認済み":"通知未確認","shipment-badge notice-pending"));line.append(person);adminButton(line,"発送情報を確認",()=>{adminNavigate("shipping");});area.append(line);}
       if(data.public_result_required===true&&!data.purged_at){
         if(data.public_result_post_id)area.append(adminElement("p","Tumblr結果発表：公開確認済み"));
         else {
@@ -3117,8 +3123,22 @@
     if(adminPage==="home"){
       dashboardHome(adminContent,row,generation);
     }else if(adminPage==="campaign"){
-      adminCampaignCard(adminContent,row);
-      const card=adminCard("キャンペーン操作",adminContent);
+      const layout=adminElement("div",undefined,"campaign-reference-grid");adminContent.append(layout);
+      const stats=adminElement("section",undefined,"campaign-reference-stats");layout.append(stats);
+      for(const [name,val,icon] of [["応募数",row?.entries,"users"],["当選者数",row?.winners,"gift"],["発送済み",row?.shipped,"truck"],["未対応の請求",adminData.privacy_pending,"mail"]]){
+        const tile=adminElement("div",undefined,"admin-card campaign-reference-stat");
+        tile.append(adminIcon(icon),adminElement("span",name),adminElement("strong",adminCount(val)+"件"));stats.append(tile);
+      }
+      const current=adminCampaignCard(layout,row);current.classList.add("campaign-reference-current");
+      const shortcut=adminCard("クイック操作",layout);shortcut.classList.add("campaign-reference-quick");
+      const shortcutGrid=adminElement("div",undefined,"campaign-shortcuts");shortcut.append(shortcutGrid);
+      for(const [label,icon,page] of [["応募を確認","users","entries"],["発送を処理","truck","shipping"],["メールを送信","mail","mail"],["個人情報の請求対応","file","privacy"]]){
+        adminButton(shortcutGrid,label,()=>adminNavigate(page)).prepend(adminIcon(icon));
+      }
+      const recent=adminCard("最近の応募",layout);recent.classList.add("campaign-reference-recent");
+      adminTable(recent,entryCols,row?.recent||[],row?.purged?"個人情報削除済み":"応募はありません。");adminButton(recent,"すべての応募を見る",()=>adminNavigate("entries"));
+      const memo=adminStatus(layout,row);memo.classList.add("campaign-reference-memo");
+      const card=adminCard("キャンペーン操作",layout);card.classList.add("campaign-reference-actions");
       const actions=adminActions(card,[["新規企画を作る",()=>adminAsk("新規企画を作る")],
         ["企画文を作る",()=>adminAsk("企画文を作る",true)],
         ["応募条件を設定",()=>adminAsk("応募条件を設定",true)],
