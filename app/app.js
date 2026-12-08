@@ -3109,6 +3109,7 @@
   function renderAdmin(){
     const generation=++adminRender;
     adminContent.replaceChildren();
+    document.getElementById("mobile-draw").hidden=true;
     if(adminPage==="operations"){document.getElementById("dashboard-tools").scrollIntoView({block:"nearest"});return;}
     if(!adminData){adminContent.append(adminElement("p","管理データを取得中、または取得できません。更新してください。"));return;}
     const row=adminCampaign();
