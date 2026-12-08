@@ -1623,6 +1623,9 @@ class _Handler(BaseHTTPRequestHandler):
             if payload.pop("dashboard") is not True or payload.get("message") or payload.get("goals") or payload.get("draft") or payload.get("attachments") or payload.get("media_post"):
                 self._json(400,{"error":"dashboard_structured_action_required"})
                 return
+            if not (payload.get("catalog_action") or payload.get("selected_action") or payload.get("resume_plan") or payload.get("resume_snapshot") or payload.get("confirm") is True or payload.get("abort") is True):
+                self._json(400,{"error":"dashboard_structured_action_required"})
+                return
             session_id += ":dashboard"
         if "resume_plan" in payload:
             if set(payload)!={"resume_plan"}:
