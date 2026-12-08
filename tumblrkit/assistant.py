@@ -945,6 +945,50 @@ class Assistant:
             return self._pack("guidance","進行中の計画を保持しました。別の作業として開始してください。",False,recovery=True)
         if self.dialog.get("dependent_plan") and (self.dialog.get("current") or self.dialog.get("queue")):
             return self._conversation(redact((message or "").strip()),goals)
+        if catalog_action in ("dashboard.execute","dashboard.continue","dashboard.bulk_follow","dashboard.registered_tags"):
+            if message or selected_action or selected_target or existing_buttons:
+                return self._pack("invalid_tool","画面操作の指定が競合しています。実行していません。",False,recovery=True)
+            if catalog_action=="dashboard.continue":
+                if catalog_payload!={}:
+                    return self._pack("invalid_tool","継続指定が不正です。",False)
+                if self.dialog.get("bulk_follow_queue"):
+                    return self._run_bulk_follow()
+                if not self.dialog.get("current") and not self.dialog.get("queue"):
+                    return self._pack("failed","継続対象がありません。",False)
+                return self._drain(goals)
+            if catalog_action=="dashboard.bulk_follow":
+                if not isinstance(catalog_payload,dict) or set(catalog_payload)!={"names"} or not isinstance(catalog_payload["names"],list):
+                    return self._pack("invalid_tool","フォロー対象が不正です。",False)
+                return self._prepare_bulk_follow(catalog_payload["names"])
+            if catalog_action=="dashboard.registered_tags":
+                if catalog_payload!={} or self.catalog_perform is None:
+                    return self._pack("invalid_tool","タグ一覧の指定が不正です。",False)
+                try:
+                    listed=self.catalog_perform("discovery.registered_tags",{})
+                    tags=listed["tags"]
+                    if listed.get("verified") is not True or not isinstance(tags,list) or any(not isinstance(x,str) for x in tags):
+                        raise ValueError("registry_unverified")
+                except (ValueError,OSError,sqlite3.Error,TypeError,KeyError):
+                    return self._pack("failed","登録タグ一覧を確認できません。",False,recovery=True)
+                response=self._pack("completed","登録タグ "+str(len(tags))+"件。",False,provider="owner_selected")
+                response["registered_tags"]=tags
+                return response
+            if not isinstance(catalog_payload,dict) or set(catalog_payload)!={"action","fields"}:
+                return self._pack("invalid_tool","画面操作の入力が不正です。",False)
+            action,fields=catalog_payload["action"],catalog_payload["fields"]
+            if (not isinstance(action,str) or action not in OPERATION_FIELDS or not isinstance(fields,dict)
+                    or set(fields)-set(OPERATION_FIELDS[action])
+                    or any(not isinstance(v,str) for v in fields.values())):
+                return self._pack("invalid_tool","未登録の操作または入力項目を拒否しました。",False)
+            from tumblrkit.conversation import _required
+            missing=[k for k in _required(action,fields) if not fields.get(k)]
+            if missing:
+                result=self._pack("unclear","必要な項目が不足しています。画面で入力してください。",False,recovery=True)
+                result["missing_fields"]=missing
+                return result
+            self.dialog=blank_dialog()
+            self.dialog.update(current=action,fields=dict(fields),dashboard_direct=True)
+            return self._drain(goals)
         if catalog_action in ("discovery.registered_patrol","discovery.continue_patrol","discovery.direct_scan"):
             # Only the authenticated UI can supply these structured read
             # commands; they are not included in the AI tool prompt.
