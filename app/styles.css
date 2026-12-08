@@ -505,3 +505,44 @@ html.ai-open .assistant-brand small{color:#b5bfd5}
 html.ai-open #ai-toggle{background:#4e31ad;color:#fff;border-color:#8864e6}
 html.ai-open .chat-panel #send{background:linear-gradient(135deg,#9a68fa,#6340dc);color:white}
 html.ai-open .chat-panel .composer{border-color:#8c5bff;box-shadow:0 0 12px #8150df35}
+
+/* The third/fourth supplied images apply to the campaign management view. */
+html[data-admin-page="campaign"]:not(.ai-open){--bg:#f5f6fa;--soft:#f0edff;--accent:#6244da;--border:#e0e1eb}
+html[data-admin-page="campaign"]:not(.ai-open) .admin-icon{color:#6843df}
+html[data-admin-page="campaign"]:not(.ai-open) .admin-nav button[aria-current=page]{background:#e5ddff;color:#6341df}
+html[data-admin-page="campaign"]:not(.ai-open) .admin-action{color:#5937ca;border-color:#e0d9fa}
+.campaign-reference-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:14px;align-items:start}
+.campaign-reference-grid .admin-card{margin:0;background:#fff;box-shadow:0 2px 6px #25203b12;border-color:#e7e6ee;border-radius:12px}
+.campaign-reference-stats{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.campaign-reference-stat{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:center}
+.campaign-reference-stat .admin-icon{grid-row:1/3;background:#efebff;width:40px;height:40px;padding:9px;border-radius:50%;box-sizing:border-box}
+.campaign-reference-stat strong{font-size:clamp(19px,2vw,30px);color:#171a2b;overflow-wrap:anywhere}
+.campaign-reference-stat span{font-size:13px}
+.campaign-reference-actions{grid-column:1/-1}
+.campaign-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.campaign-shortcuts .admin-action{display:flex;flex-direction:column;align-items:center;gap:6px;min-height:66px;background:#f8f8fc;white-space:normal}
+.activity-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 9px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);font-size:13px;overflow-wrap:anywhere}
+.activity-row time{grid-column:2;color:var(--sub);font-size:11px}
+.shipment-person{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;align-items:center;flex:1;min-width:0}
+.shipment-person .admin-icon{grid-row:1/3;border-radius:50%;background:#e0edff;padding:5px;width:32px;height:32px;box-sizing:border-box}
+.shipment-badge{grid-column:2;width:fit-content;background:#e2f5e5;color:#10742d;border-radius:6px;padding:3px 6px}
+.shipment-badge.notice-pending{background:#e2edff;color:#1559ad}
+@media(max-width:699px){
+ .campaign-reference-grid{grid-template-columns:minmax(0,1fr)}
+ .campaign-reference-stats{gap:5px}
+ .campaign-reference-stat{display:flex;flex-direction:column;text-align:center;padding:6px!important;gap:4px}
+ .campaign-reference-stat .admin-icon{width:26px;height:26px;padding:4px}
+ .campaign-reference-stat span{font-size:10px}
+ .campaign-reference-stat strong{font-size:16px}
+ html[data-admin-page="home"]:not(.ai-open) .admin-heading{margin-bottom:4px}
+ html[data-admin-page="home"]:not(.ai-open) .admin-heading h2{font-size:15px}
+ html[data-admin-page="home"]:not(.ai-open) .admin-heading p{display:none}
+ html[data-admin-page="home"]:not(.ai-open) .admin-select{margin:0 0 6px;gap:4px}
+ html[data-admin-page="home"]:not(.ai-open) .admin-select select{min-height:34px}
+ html[data-admin-page="home"]:not(.ai-open) .home-grid .home-card-heading{min-height:38px;padding:7px 10px;margin-bottom:6px;font-size:14px}
+ html[data-admin-page="home"]:not(.ai-open) .home-overview .admin-stat strong{font-size:24px}
+ html[data-admin-page="home"]:not(.ai-open) .home-overview .admin-stat span{font-size:12px}
+ html[data-admin-page="home"]:not(.ai-open) .home-quick .admin-action{color:#17202f;font-size:11px;font-weight:600}
+ html.ai-open .campaign-reference-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media(min-width:1100px){html.ai-open .campaign-reference-grid{grid-template-columns:minmax(0,1fr)}html.ai-open .campaign-reference-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
