@@ -430,6 +430,9 @@ def callback_if_participant(handler,query):
     with closing(connect(str(handler.server.draft_store.path))) as db:
         row=db.execute("SELECT session_digest,expires_at FROM campaign_participant_oauth WHERE state_digest=?",(state_key,)).fetchone()
         if row is None:return False
+        consumed=False
+        session=None
+        stage="campaign_oauth_state_invalid"
         try:
             session=_session(db,handler,now)
             with db:
@@ -438,24 +441,35 @@ def callback_if_participant(handler,query):
                     raise ValueError("campaign_oauth_state_invalid")
                 if db.execute("DELETE FROM campaign_participant_oauth WHERE state_digest=? AND session_digest=?",(state_key,session[0])).rowcount!=1:
                     raise ValueError("campaign_oauth_state_invalid")
+            consumed=True
+            stage="campaign_tumblr_not_connected"
             owner=handler.server.owner_oauth
             reader=handler.server.assistant.bridge.adapters.get("tumblr")
             if not owner or not reader:raise ValueError("campaign_tumblr_not_connected")
             campaign=session[1];allocation=c.terms(db,campaign)
             if not allocation or reader.blog!=allocation["owner_blog"]:raise ValueError("campaign_tumblr_owner_changed")
+            stage="campaign_oauth_exchange_failed"
             tokens=owner._client().exchange(query,states[0])
-            # Once admission ends, existing participants only prove identity.
-            # No requalification, follow-duration dependency or extra API call
-            # for viewing a previously recorded result / claiming a prize.
+            stage="campaign_identity_lookup_failed"
+            primary=c.read_tumblr_primary(reader.transport,tokens.access_token)
+            subject=primary["uuid"]
+            # Retain the authenticated identity even if independent qualification fails.
+            with db:
+                db.execute("UPDATE campaign_participant_sessions SET tumblr_subject=? WHERE session_digest=?",(subject,session[0]))
+            stage="campaign_qualification_unavailable"
             current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
+            reverse=db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
+            existing=c.applicant_for_tumblr(db,campaign,subject)
             evidence=None
             if current and current[0]=="open" and int(time.time())<current[1]:
-                starts,_=c.open_window(db,campaign,int(time.time()))
-                evidence=c.read_tumblr_identity(reader.transport,tokens.access_token,allocation["owner_blog"],
-                    target_post_id=allocation.get("reblog_post_id"),starts_at=starts)
-                subject=evidence["subject"]
-            else:
-                subject=c.read_tumblr_subject(reader.transport,tokens.access_token)
+                if c.confirmed_flow(db,campaign) and existing and not reverse:
+                    with db:
+                        db.execute("INSERT OR REPLACE INTO campaign_participant_status VALUES(?,?)",(session[0],"already_entered"))
+                else:
+                    starts,_=c.open_window(db,campaign,int(time.time()))
+                    evidence=c.read_tumblr_identity(reader.transport,tokens.access_token,allocation["owner_blog"],
+                        target_post_id=allocation.get("reblog_post_id"),starts_at=starts,primary=primary)
+            stage="campaign_entry_save_failed"
             # Tokens are never persisted or copied to owner state.
             now=int(time.time())
             current=db.execute("SELECT state,deadline FROM campaign_contests WHERE campaign_id=?",(campaign,)).fetchone()
@@ -475,7 +489,35 @@ def callback_if_participant(handler,query):
             with db:
                 db.execute("UPDATE campaign_participant_sessions SET tumblr_subject=? WHERE session_digest=?",(subject,session[0]))
             handler._send(303,"","text/plain; charset=utf-8",[("Location","/participate?"+urlencode({"link":_public_link(db,campaign)}))])
-        except (ValueError,TypeError,OSError,PermissionError,sqlite3.Error):_error(handler)
+        except (ValueError,TypeError,OSError,PermissionError,sqlite3.Error):
+            if not consumed or not session:
+                _error(handler)
+                return True
+            try:
+                campaign=session[1]
+                link=_public_link(db,campaign)
+                with db:
+                    db.execute("INSERT OR REPLACE INTO campaign_participant_status VALUES(?,?)",(session[0],stage))
+                reverse=db.execute("SELECT COALESCE(generation_digest,token_digest) FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
+                message={"campaign_tumblr_not_connected":"現在Tumblrとの接続を確認できません。",
+                         "campaign_oauth_exchange_failed":"Tumblrのログイン処理を完了できませんでした。",
+                         "campaign_identity_lookup_failed":"Tumblrアカウントの確認を完了できませんでした。",
+                         "campaign_qualification_unavailable":"応募条件の確認処理を完了できませんでした。",
+                         "campaign_entry_save_failed":"応募結果の保存を完了できませんでした。"}[stage]
+                body="<h1>応募手続きを再確認してください</h1><p>"+_e(message)+"</p><p>成立済みの応募は取り消されません。</p>"
+                if reverse:
+                    try:c.reverse_target(db,reverse[0],int(time.time()))
+                    except ValueError:
+                        body+="<p>Telegramの元の応募案内から新しい連携案内を取得してください。</p>"
+                        url=_public_gate(db,campaign)
+                        if url:body+='<p><a href="'+_e(url)+'">Telegramの応募案内を開く</a></p>'
+                    else:
+                        body+='<form method="post" action="/participate/start">'+_hidden("link",link)+_hidden("consent","yes")+_hidden("retry_reverse","yes")+'<button>Tumblrにログインしてダブルチャンスを再確認する</button></form>'
+                else:
+                    body+='<p><a href="/participate?'+urlencode({"link":link})+'">応募ページへ戻る</a></p>'
+                _page(handler,body,400)
+            except (ValueError,TypeError,OSError,sqlite3.Error):
+                _error(handler)
     return True
 
 def handle_animation(handler,parts,head_only=False):
@@ -620,7 +662,7 @@ def handle_post(handler,parts,same_origin):
                     data=_query(raw,{"link","consent","retry_reverse"})
                     campaign,*_=_public_campaign(db,data["link"])
                     old_session=_session(db,handler,now)
-                    if data["retry_reverse"]!="yes" or not c.confirmed_flow(db,campaign) or not old_session or old_session[1]!=campaign or not old_session[2]:
+                    if data["retry_reverse"]!="yes" or not c.confirmed_flow(db,campaign) or not old_session or old_session[1]!=campaign:
                         raise ValueError("campaign_identity_unverified")
                     binding=db.execute("SELECT COALESCE(generation_digest,token_digest) FROM campaign_reverse_sessions WHERE session_digest=?",(old_session[0],)).fetchone()
                     if not binding:raise ValueError("campaign_identity_link_invalid")
