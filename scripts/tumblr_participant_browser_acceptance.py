@@ -694,6 +694,45 @@ def main():
                     expect(np.get_by_text("応募記録が確認できませんでした。",exact=False)).to_be_visible()
                     expect(np.locator("video")).to_have_count(0)
                     print("CHROMIUM_CONFIRMED_PUBLIC_RESULT_IDENTITY_REUSE=PASS",flush=True)
+                    # Owner-restored Tumblr receipt plus actual fixture GATE
+                    # entry: reverse login needs identity only, explicit confirm
+                    # still merges two legitimate receipts into one applicant.
+                    moment=int(time.time())
+                    provider.subject="t:BrowserConfirm001"
+                    with closing(connect(dbpath)) as db:
+                        owner=CampaignContest(db,clock=lambda:moment-10)
+                        owner.create("accepted-reverse-ui","検証専用賞品",deadline=moment+180,winners=2,
+                            claim_seconds=180,gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                            channel_counts={"tumblr":1,"telegram":1,"both":0},channel_draw_mode="channel_bonus",
+                            result_mode="self_check",reblog_post_id="123")
+                        public_url(db,"accepted-reverse-ui")
+                        recovered_apply=GateEntry(db,gate).prepare("accepted-reverse-ui","campaign-apply",local_only=False)["link_id"]
+                        proof={"subject":provider.subject,"blog_name":"fixture","followed":True,"earliest_follow_at":None,
+                               "observed_at":moment,"reblog_target":"123","reblog_id":"801","reblog_at":moment}
+                        assert channels.record_tumblr(db,"accepted-reverse-ui",proof,moment)["qualified"]
+                    entry("accepted-reverse-ui",recovered_apply,"63")
+                    reverse_token=secrets.token_urlsafe(32)
+                    with closing(connect(dbpath)) as db:
+                        with db:
+                            db.execute("INSERT INTO campaign_reverse_links(token_digest,campaign_id,telegram_user,expires_at,used_subject,delivery_state,checked_at,issued_at) VALUES(?,?,?, ?,NULL,'sent',0,?)",
+                                       (channels.digest(reverse_token),"accepted-reverse-ui","63",moment+180,moment))
+                        assert len(CampaignContest(db).entries("accepted-reverse-ui"))==2
+                    recovered_ctx=context();ap=recovered_ctx.new_page()
+                    provider.missing_reblog=True
+                    before=provider.calls
+                    ap.goto(base+"/participate?"+urlencode({"reverse":reverse_token}))
+                    ap.get_by_role("button",name="Tumblrにログインして応募する").click()
+                    expect(ap.get_by_role("button",name="ダブルチャンス応募を完了する")).to_be_visible()
+                    assert provider.calls==before+1
+                    with closing(connect(dbpath)) as db:
+                        assert len(CampaignContest(db).entries("accepted-reverse-ui"))==2
+                    ap.get_by_role("button",name="ダブルチャンス応募を完了する").click()
+                    expect(ap.get_by_text("ダブルチャンス応募完了！",exact=False)).to_be_visible()
+                    with closing(connect(dbpath)) as db:
+                        assert channels.cohort(db,"accepted-reverse-ui","63")=="both"
+                        assert len(CampaignContest(db).entries("accepted-reverse-ui"))==1
+                    assert provider.calls==before+1
+                    print("CHROMIUM_ACCEPTED_REVERSE_NO_REQUALIFICATION=PASS",flush=True)
                     browser.close()
                 tls.close()
 if __name__=="__main__":
