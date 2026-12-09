@@ -626,7 +626,17 @@ def main():
                     expect(rp.get_by_text("本人承認",exact=False)).to_have_count(0)
                     expect(rp.get_by_text("URL入力",exact=False)).to_have_count(0)
                     expect(rp.get_by_text("投稿URLの入力",exact=False)).to_have_count(0)
+                    # A transient missing reblog must not drop the original
+                    # recipient-bound reverse link on a second OAuth attempt.
+                    provider.missing_reblog=True
                     rp.get_by_role("button",name="Tumblrにログインして応募する").click()
+                    expect(rp.get_by_text("ダブルチャンスの応募はまだ完了していません")).to_be_visible()
+                    expect(rp.get_by_text("対象投稿のリブログを確認できません。",exact=True)).to_be_visible()
+                    with closing(connect(dbpath)) as db:
+                        assert channels.cohort(db,"confirmed-ui","62")=="telegram"
+                        assert channels.applicant_for_tumblr(db,"confirmed-ui",provider.subject) is None
+                    provider.missing_reblog=False
+                    rp.get_by_role("button",name="Tumblrにログインしてダブルチャンスを再確認する").click()
                     expect(rp.get_by_role("button",name="ダブルチャンス応募を完了する")).to_be_visible()
                     with closing(connect(dbpath)) as db:assert channels.cohort(db,"confirmed-ui","62")=="telegram"
                     rp.get_by_role("button",name="ダブルチャンス応募を完了する").click()

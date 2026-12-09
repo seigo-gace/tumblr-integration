@@ -119,7 +119,8 @@ def _reblog_field(allocation):
 
 def _public_gate(db,campaign):
     row=db.execute("SELECT g.public_url FROM gate_entry_links g JOIN campaign_links l ON l.link_id=g.link_id "
-                   "WHERE l.campaign_id=? AND l.source_post_id='campaign-entry'",(campaign,)).fetchone()
+                   "WHERE l.campaign_id=? AND l.source_post_id IN ('campaign-apply','campaign-entry') "
+                   "AND g.public_url IS NOT NULL ORDER BY CASE l.source_post_id WHEN 'campaign-apply' THEN 0 ELSE 1 END LIMIT 1",(campaign,)).fetchone()
     return row[0] if row and row[0] else None
 
 def _tumblr_guide(allocation):
@@ -326,9 +327,32 @@ def _view(handler,db,link,now,notice="",autoplay=False):
     if session and session[1]==campaign and session[2]:
         applicant=c.applicant_for_tumblr(db,campaign,session[2])
         row=_entry(db,campaign,applicant) if applicant else None
+        reverse=db.execute("SELECT COALESCE(s.generation_digest,s.token_digest),r.telegram_user "
+                           "FROM campaign_reverse_sessions s JOIN campaign_reverse_links r ON r.token_digest=s.token_digest "
+                           "WHERE s.session_digest=? AND r.campaign_id=?",(session[0],campaign)).fetchone()
         pending=confirmed and state=="open" and now<deadline and c.pending_tumblr(db,session[0])
-        if pending and (not row or db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()):
-            reverse=db.execute("SELECT 1 FROM campaign_reverse_sessions WHERE session_digest=?",(session[0],)).fetchone()
+        if confirmed and reverse and state=="open" and now<deadline and not pending and (
+                not row or applicant!=reverse[1] or c.cohort(db,campaign,applicant)!="both"):
+            reason=db.execute("SELECT reason FROM campaign_participant_status WHERE session_digest=?",(session[0],)).fetchone()
+            messages={"follow_missing":"対象ブログのフォローを確認できません。",
+                      "campaign_reblog_not_verified":"対象投稿のリブログを確認できません。",
+                      "campaign_reblog_check_unavailable":"現在リブログの確認ができません。",
+                      "existing_follower":"今回のフォロー条件を確認してください。",
+                      "follow_time_unknown":"フォロー時期を確認できませんでした。"}
+            page+="<h2>ダブルチャンスの応募はまだ完了していません</h2><p>"+_e(messages.get(reason[0] if reason else None,"応募条件を再確認してください。"))+"</p>"
+            page+="<p>成立済みのTelegram応募は有効です。Tumblrの応募条件を確認してから再試行してください。</p>"
+            page+=_reblog_field(allocation)
+            try:
+                c.reverse_target(db,reverse[0],now)
+            except ValueError:
+                url=_public_gate(db,campaign)
+                page+="<p>連携案内を更新してください。</p>"
+                if url:page+='<p><a href="'+_e(url)+'">Telegramの応募案内を開く</a></p>'
+            else:
+                page+='<form method="post" action="/participate/start">'+_hidden("link",link)+_hidden("consent","yes")+_hidden("retry_reverse","yes")+'<button>Tumblrにログインしてダブルチャンスを再確認する</button></form>'
+            _page(handler,page)
+            return
+        if pending and (not row or reverse):
             page+="<h2>応募条件を確認しました！</h2><p>✓ フォロー済み<br>✓ リブログ済み</p><p>すべての応募条件を達成しています。</p>"
             page+='<form method="post" action="/participate/complete">'+_hidden("link",link)+'<button>'+("ダブルチャンス応募を完了する" if reverse else "応募を完了する")+'</button></form>'
             if not reverse:page+=_bonus_form(db,campaign,link,allocation,current_member,confirmed=True)
@@ -592,6 +616,17 @@ def handle_post(handler,parts,same_origin):
                     data=_query(raw,{"reverse","consent"}|extra)
                     reverse_key=c.digest(data["reverse"])
                     campaign,_user=c.reverse_target(db,reverse_key,now)
+                elif "retry_reverse" in fields:
+                    data=_query(raw,{"link","consent","retry_reverse"})
+                    campaign,*_=_public_campaign(db,data["link"])
+                    old_session=_session(db,handler,now)
+                    if data["retry_reverse"]!="yes" or not c.confirmed_flow(db,campaign) or not old_session or old_session[1]!=campaign or not old_session[2]:
+                        raise ValueError("campaign_identity_unverified")
+                    binding=db.execute("SELECT COALESCE(generation_digest,token_digest) FROM campaign_reverse_sessions WHERE session_digest=?",(old_session[0],)).fetchone()
+                    if not binding:raise ValueError("campaign_identity_link_invalid")
+                    reverse_key=binding[0]
+                    if c.reverse_target(db,reverse_key,now)[0]!=campaign:
+                        raise ValueError("campaign_identity_link_invalid")
                 else:
                     data=_query(raw,{"link","consent"}|extra)
                     campaign,*_=_public_campaign(db,data["link"])

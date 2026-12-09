@@ -534,13 +534,17 @@ def complete_tumblr(db,campaign,session,subject,now):
         if not stored or stored[:2]!=(campaign,subject) or stored[2]<=now:
             raise ValueError("campaign_identity_unverified")
         open_window(db,campaign,now)
+        reverse=db.execute("SELECT COALESCE(generation_digest,token_digest) FROM campaign_reverse_sessions WHERE session_digest=?",(session,)).fetchone()
         evidence=pending_tumblr(db,session)
         if evidence is None:
             applicant=applicant_for_tumblr(db,campaign,subject)
-            if applicant:return applicant
+            if applicant and not reverse:return applicant
+            if applicant and reverse:
+                bound=db.execute("SELECT telegram_user,used_subject FROM campaign_reverse_links "
+                    "WHERE campaign_id=? AND COALESCE(active_digest,token_digest)=?",(campaign,reverse[0])).fetchone()
+                if bound==(applicant,subject) and cohort(db,campaign,applicant)=="both":return applicant
             raise ValueError("campaign_entry_confirmation_required")
         if evidence.get("subject")!=subject:raise ValueError("campaign_identity_unverified")
-        reverse=db.execute("SELECT COALESCE(generation_digest,token_digest) FROM campaign_reverse_sessions WHERE session_digest=?",(session,)).fetchone()
         db.execute("DELETE FROM campaign_pending_tumblr WHERE session_digest=?",(session,))
         result=record_tumblr(db,campaign,evidence,now,reverse_key=reverse[0] if reverse else None)
         if not result["qualified"]:raise ValueError("campaign_entry_confirmation_required")
