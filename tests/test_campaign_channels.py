@@ -362,7 +362,9 @@ class IntegratedChannelTests(unittest.TestCase):
             c.complete_tumblr(self.db,"retry-flow","retry-session",UUIDS[0],now)
         self.assertEqual(c.cohort(self.db,"retry-flow","45"),"telegram")
         self.assertEqual(c.cohort(self.db,"retry-flow","tumblr:"+UUIDS[0]),"tumblr")
-        self.assertTrue(c.stage_tumblr(self.db,"retry-flow","retry-session",evidence,now)["qualified"])
+        self.assertTrue(c.stage_accepted_tumblr(self.db,"retry-flow","retry-session",UUIDS[0],now)["qualified"])
+        self.assertEqual(c.pending_tumblr(self.db,"retry-session")["reblog_id"],"456")
+        self.assertEqual(len(self.owner.entries("retry-flow")),2)
         self.assertEqual(c.complete_tumblr(self.db,"retry-flow","retry-session",UUIDS[0],now),"45")
         self.assertEqual(c.complete_tumblr(self.db,"retry-flow","retry-session",UUIDS[0],now),"45")
         self.assertEqual(c.cohort(self.db,"retry-flow","45"),"both")
@@ -714,6 +716,32 @@ class IntegratedChannelTests(unittest.TestCase):
         self.assertEqual(self.owner.entries("late-member"),before)
         self.assertEqual(self.db.execute("SELECT state,reason FROM gate_entry_inbox WHERE link_id=?",(member,)).fetchone(),
                          ("rejected","campaign_not_accepting_entries"))
+
+    def test_revisit_recovers_old_member_rejection_only_after_current_gate_proof(self):
+        self.owner.create("recover-member","賞品",deadline=self.deadline,winners=2,claim_seconds=60,
+                          gate_topic_id="100",entry_mode="channels",owner_blog="owner",
+                          channel_counts={"tumblr":1,"telegram":1,"both":0},channel_draw_mode="channel_bonus")
+        public_url(self.db,"recover-member")
+        link=self.sync.prepare("recover-member","campaign-entry")["link_id"]
+        self.tg.supports_campaign_status=lambda topic:True
+        self.tg.campaign_status_dm=lambda *args:{"verified":True}
+        self.now+=1
+        self.events[link]=[{"seq":"1","user_id":"45","opened_at":self.now}]
+        self.join["45"]=("old",self.start-20)
+        self.sync._receive(link,"100",0)
+        self.sync._admit((link,1,"45","100",None,"recover-member"),self.now)
+        self.assertEqual(self.db.execute("SELECT state,reason FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone(),("rejected","campaign_existing_member"))
+        self.sync.prepare("recover-member","campaign-apply",local_only=False)
+        self.events[link].append({"seq":"2","user_id":"45","opened_at":self.now,"revisit":True})
+        self.sync._receive(link,"100",1)
+        self.assertEqual(self.db.execute("SELECT state FROM gate_entry_inbox WHERE link_id=?",(link,)).fetchone(),("pending",))
+        self.join.pop("45")
+        self.sync._admit((link,1,"45","100",None,"recover-member"),self.now)
+        self.assertEqual(self.owner.entries("recover-member"),[])
+        self.join["45"]=("old",self.start-20)
+        self.sync._admit((link,1,"45","100",None,"recover-member"),self.now)
+        self.assertEqual(c.cohort(self.db,"recover-member","45"),"telegram")
+        self.assertEqual(len(self.owner.entries("recover-member")),1)
 
     def test_authenticated_revisit_rotates_reverse_without_new_entry(self):
         from urllib.parse import parse_qs,urlsplit
