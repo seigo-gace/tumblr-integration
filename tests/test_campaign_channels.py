@@ -130,6 +130,10 @@ class IntegratedChannelTests(unittest.TestCase):
         url=public_url(self.db,"related")
         now=self.now
         drafts=DraftStore(Path(self.tmp.name)/"private.sqlite")
+        # Match the real owner app startup: DraftStore initializes its schema
+        # when a connection is first opened, not in its constructor.
+        with closing(drafts._connect()) as store:
+            self.assertIsNotNone(store.execute("SELECT name FROM sqlite_master WHERE name='operation_drafts'").fetchone())
         self.db.executescript(PUBLISH_SCHEMA)
         def receipt(ident,post,body,state="verified"):
             with self.db:
