@@ -128,6 +128,9 @@ class IntegratedChannelTests(unittest.TestCase):
             entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":1,"both":0},
             channel_draw_mode="channel_bonus",result_mode="self_check",reblog_post_id="123")
         url=public_url(self.db,"related")
+        # A reblog must occur after this campaign was created, not merely
+        # after the separate campaign constructed in setUp.
+        self.now+=3
         now=self.now
         drafts=DraftStore(Path(self.tmp.name)/"private.sqlite")
         # Match the real owner app startup: DraftStore initializes its schema
