@@ -34,6 +34,9 @@ class ProviderFixture:
         assert bearer == "isolated-participant-token"
         self.calls += 1
         if path == "/v2/user/info":
+            if getattr(self,"fail_identity_once",False):
+                self.fail_identity_once=False
+                raise ValueError("tumblr_unavailable")
             return {"meta":{"status":200},"response":{"user":{"blogs":[
                 {"name":"fixture","primary":True,"uuid":self.subject}]}}}
         if path.startswith("/v2/blog/owner.tumblr.com/notes?"):
@@ -591,6 +594,16 @@ def main():
                         assert len(CampaignContest(db).entries("confirmed-ui"))==1
                     sp.reload()
                     expect(sp.get_by_text("あなたの結果：応募済み")).to_be_visible()
+                    existing_ctx=context();ep=existing_ctx.new_page()
+                    provider.missing_reblog=True
+                    before=provider.calls
+                    ep.goto(confirmed_url)
+                    ep.get_by_role("button",name="Tumblrにログインして応募する",exact=True).click()
+                    expect(ep.get_by_text("あなたの結果：応募済み")).to_be_visible()
+                    expect(ep.get_by_role("button",name="🎁 ダブルチャンスに応募する")).to_be_visible()
+                    assert provider.calls==before+1
+                    provider.missing_reblog=False
+                    existing_ctx.close()
                     print("CHROMIUM_CONFIRMED_SOLO_NO_EMAIL=PASS",flush=True)
                     forward_ctx=context();fp=forward_ctx.new_page();provider.subject="t:BrowserConfirm002"
                     fp.goto(confirmed_url)
@@ -629,7 +642,10 @@ def main():
                     # A transient missing reblog must not drop the original
                     # recipient-bound reverse link on a second OAuth attempt.
                     provider.missing_reblog=True
+                    provider.fail_identity_once=True
                     rp.get_by_role("button",name="Tumblrにログインして応募する").click()
+                    expect(rp.get_by_text("Tumblrアカウントの確認を完了できませんでした。")).to_be_visible()
+                    rp.get_by_role("button",name="Tumblrにログインしてダブルチャンスを再確認する").click()
                     expect(rp.get_by_text("ダブルチャンスの応募はまだ完了していません")).to_be_visible()
                     expect(rp.get_by_text("対象投稿のリブログを確認できません。",exact=True)).to_be_visible()
                     with closing(connect(dbpath)) as db:
