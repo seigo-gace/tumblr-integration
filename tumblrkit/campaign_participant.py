@@ -462,9 +462,15 @@ def callback_if_participant(handler,query):
             existing=c.applicant_for_tumblr(db,campaign,subject)
             evidence=None
             if current and current[0]=="open" and int(time.time())<current[1]:
-                if c.confirmed_flow(db,campaign) and existing and not reverse:
+                reused=None
+                if c.confirmed_flow(db,campaign) and existing:
+                    if not reverse:
+                        reused={"reason":"already_entered"}
+                    else:
+                        reused=c.stage_accepted_tumblr(db,campaign,session[0],subject,int(time.time()))
+                if reused:
                     with db:
-                        db.execute("INSERT OR REPLACE INTO campaign_participant_status VALUES(?,?)",(session[0],"already_entered"))
+                        db.execute("INSERT OR REPLACE INTO campaign_participant_status VALUES(?,?)",(session[0],reused["reason"]))
                 else:
                     starts,_=c.open_window(db,campaign,int(time.time()))
                     evidence=c.read_tumblr_identity(reader.transport,tokens.access_token,allocation["owner_blog"],
