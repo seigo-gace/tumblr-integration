@@ -287,11 +287,27 @@ class GateEntry:
                 if not self.db.in_transaction:
                     self.db.execute("BEGIN IMMEDIATE")
                 if revisit:
-                    original=self.db.execute("SELECT opened_at FROM gate_entry_inbox WHERE link_id=? AND user_id=?",(link,user)).fetchone()
+                    original=self.db.execute("SELECT opened_at,state,reason,event_seq FROM gate_entry_inbox WHERE link_id=? AND user_id=?",(link,user)).fetchone()
                     if not original or opened<original[0]:raise ValueError("campaign_revisit_unverified")
                     self.db.execute("INSERT OR IGNORE INTO gate_entry_revisits(link_id,event_seq,user_id,opened_at) VALUES(?,?,?,?)",(link,seq,user,opened))
                     if self.db.execute("SELECT user_id,opened_at FROM gate_entry_revisits WHERE link_id=? AND event_seq=?",(link,seq)).fetchone()!=(user,opened):
                         raise ValueError("campaign_event_conflict")
+                    # A genuine new visit can recover the historical refusal
+                    # caused by the former new-member-only policy. Preserve the
+                    # original visit and require the normal fresh membership
+                    # check; never reinterpret an identity/consent refusal.
+                    if original[1:3]==("rejected","campaign_existing_member"):
+                        from tumblrkit import campaign_channels as channels
+                        route=self.db.execute("SELECT campaign_id,source_post_id FROM campaign_links WHERE link_id=?",(link,)).fetchone()
+                        if route and route[1] in ("campaign-apply","campaign-entry","campaign-member") and campaign_topic(self.db,route[0])==topic and channels.current_member_application(self.db,route[0]):
+                            moment=int(time.time())
+                            try:starts,deadline=channels.open_window(self.db,route[0],moment)
+                            except ValueError:pass
+                            else:
+                                allocation=channels.terms(self.db,route[0])
+                                if allocation.get("draw_mode")=="channel_bonus" and starts<=original[0]<=opened<=moment<deadline:
+                                    changed=self.db.execute("UPDATE gate_entry_inbox SET state='pending',checked_at=0 WHERE link_id=? AND event_seq=? AND state='rejected' AND reason='campaign_existing_member'",(link,original[3])).rowcount
+                                    if changed:self.db.execute("UPDATE gate_entry_revisits SET state='processed' WHERE link_id=? AND event_seq=?",(link,seq))
                     self.db.execute("UPDATE gate_entry_links SET cursor=MAX(cursor,?) WHERE link_id=?",(seq,link))
                     continue
                 self.db.execute("INSERT OR IGNORE INTO gate_entry_inbox(link_id,event_seq,user_id,opened_at,username) VALUES(?,?,?,?,?)",(link,seq,user,opened,username))
