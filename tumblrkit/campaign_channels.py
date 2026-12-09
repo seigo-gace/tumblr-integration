@@ -529,6 +529,37 @@ def stage_tumblr(db,campaign,session,evidence,now):
     return result
 
 
+def stage_accepted_tumblr(db,campaign,session,subject,now):
+    """Reuse an actual accepted receipt, never a guessed or browser-supplied proof.
+
+    The participant has authenticated the Tumblr subject again and presented
+    the recipient-bound Telegram reverse capability. Completion still requires
+    the explicit confirmation action and the ordinary atomic link operation.
+    """
+    if not confirmed_flow(db,campaign):return None
+    with db:
+        if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+        stored=db.execute("SELECT campaign_id,tumblr_subject,expires_at FROM campaign_participant_sessions WHERE session_digest=?",(session,)).fetchone()
+        if not stored or stored[:2]!=(campaign,subject) or stored[2]<=now:
+            raise ValueError("campaign_identity_unverified")
+        reverse=db.execute("SELECT COALESCE(generation_digest,token_digest) FROM campaign_reverse_sessions WHERE session_digest=?",(session,)).fetchone()
+        if not reverse:return None
+        bound,user=reverse_target(db,reverse[0],now)
+        if bound!=campaign:raise ValueError("campaign_identity_link_invalid")
+        row=db.execute("SELECT v.applicant_id,v.observed_at,v.evidence_at,v.blog_name FROM campaign_channel_evidence v JOIN campaign_entries e ON e.campaign_id=v.campaign_id AND e.applicant_id=v.applicant_id WHERE v.campaign_id=? AND v.channel='tumblr' AND v.subject=? AND e.status='entered'",(campaign,subject)).fetchone()
+        if not row:return None
+        applicant,observed,evidence_at,blog=row
+        if applicant not in (user,"tumblr:"+subject):raise ValueError("campaign_identity_already_linked")
+        proof={"subject":subject,"blog_name":blog,"followed":True,"earliest_follow_at":evidence_at,"observed_at":observed}
+        target=terms(db,campaign).get("reblog_post_id")
+        if target:
+            original=db.execute("SELECT target_post_id,reblog_id,reblog_at FROM campaign_reblog_evidence WHERE campaign_id=? AND subject=?",(campaign,subject)).fetchone()
+            if not original or original[0]!=target:return None
+            proof.update(reblog_target=original[0],reblog_id=original[1],reblog_at=original[2])
+        result=stage_tumblr(db,campaign,session,proof,now)
+        return result if result["qualified"] else None
+
+
 def complete_tumblr(db,campaign,session,subject,now):
     """Explicit browser action, session-bound proof, atomically consume candidate.
     A failed additional-channel link never erases a completed solo entry.
