@@ -33,6 +33,14 @@ CREATE TABLE IF NOT EXISTS campaign_reblog_terms(
  target_post_id TEXT NOT NULL,
  follow_policy TEXT NOT NULL DEFAULT 'new' CHECK(follow_policy IN ('new','current'))
 );
+CREATE TABLE IF NOT EXISTS campaign_reblog_related_posts(
+ campaign_id TEXT NOT NULL REFERENCES campaign_reblog_terms(campaign_id),
+ post_id TEXT NOT NULL UNIQUE,
+ draft_id TEXT NOT NULL UNIQUE,
+ kind TEXT NOT NULL CHECK(kind IN ('apology','application_update','campaign_notice')),
+ verified_at INTEGER NOT NULL,
+ PRIMARY KEY(campaign_id,post_id)
+);
 CREATE TABLE IF NOT EXISTS campaign_reblog_evidence(
  campaign_id TEXT NOT NULL REFERENCES campaign_channel_terms(campaign_id),
  subject TEXT NOT NULL,
@@ -298,6 +306,13 @@ def set_reblog_target(db,campaign,target):
                (campaign,reblog_target(target)))
 
 
+def eligible_reblog_targets(allocation):
+    """Keep the original target immutable; related posts are alternative evidence."""
+    primary=allocation.get("reblog_post_id")
+    if not primary or primary=="pending":return ()
+    return tuple(dict.fromkeys((primary,*allocation.get("related_reblog_post_ids",()))))
+
+
 def current_follow_allowed(allocation):
     return bool(allocation.get("reblog_post_id") and allocation.get("tumblr_follow_policy")=="current")
 
@@ -331,6 +346,9 @@ def terms(db,campaign):
                 result["tumblr_follow_policy"]=policy[0]
             else:
                 result["tumblr_follow_policy"]="new"
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_reblog_related_posts'").fetchone():
+                related=[r[0] for r in db.execute("SELECT post_id FROM campaign_reblog_related_posts WHERE campaign_id=? ORDER BY verified_at,post_id",(campaign,))]
+                if related:result["related_reblog_post_ids"]=related
     return result
 
 def open_window(db,campaign,now):
@@ -423,16 +441,22 @@ def _auto_reblog(transport,token,owner,target,subject,starts_at):
         before=cursor
 
 
-def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_post_id=None,reblog_id=None,starts_at=0,primary=None):
+def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_post_id=None,reblog_id=None,starts_at=0,primary=None,related_target_post_ids=()):
     """Official authenticated primary blog UUID and documented follow duration.
     The username/UUID are never accepted from a form. An absent optional duration
     is UNKNOWN, not proof of a new follow. No automatic follow or token retention.
     """
     owner=normalize_blog(owner_blog)
     verify_reblog=bool(target_post_id and target_post_id!="pending")
+    targets=()
     if verify_reblog:
         reblog_target(target_post_id)
+        targets=tuple(dict.fromkeys((target_post_id,*related_target_post_ids)))
+        if any(not isinstance(t,str) or not POST_ID.fullmatch(t) for t in targets):
+            raise ValueError("campaign_reblog_target_invalid")
         if reblog_id:reblog_id=reblog_input(reblog_id)
+    elif related_target_post_ids:
+        raise ValueError("campaign_reblog_target_invalid")
     if isinstance(transport,OfficialTransport):
         transport.budget.reserve_participant((3 if verify_reblog and reblog_id else 2)-(1 if primary is not None else 0))
     primary=[primary if primary is not None else _read_primary(transport,token)]
@@ -452,12 +476,20 @@ def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_pos
     evidence={"subject":primary[0]["uuid"],"blog_name":blog_name,"followed":result.get("followed") is True,
             "earliest_follow_at":earliest,"observed_at":ended}
     if verify_reblog and result.get("followed") is True and not reblog_id:
-        try:
-            match=_auto_reblog(transport,token,owner,target_post_id,evidence["subject"],starts_at)
-            if match:
-                evidence.update(reblog_target=target_post_id,reblog_id=match[0],reblog_at=match[1])
-        except (OSError,ValueError,TypeError):
-            # An unavailable/incomplete lookup is not a missing reblog.
+        unavailable=False
+        for target in targets:
+            try:
+                match=_auto_reblog(transport,token,owner,target,evidence["subject"],starts_at)
+                if match:
+                    evidence.update(reblog_target=target,reblog_id=match[0],reblog_at=match[1])
+                    break
+            except (OSError,ValueError,TypeError) as exc:
+                unavailable=True
+                # Never evade the shared provider budget/cooldown by trying
+                # another target. Other target-specific failures may recover.
+                if str(exc) in ("tumblr_budget_cooldown","tumblr_rate_limited","tumblr_budget_exhausted","tumblr_auth_expired","tumblr_permission_denied"):
+                    break
+        if unavailable and "reblog_target" not in evidence:
             evidence["reblog_check_unavailable"]=True
         evidence["observed_at"]=int(clock())
     elif verify_reblog and blog_name and result.get("followed") is True:
@@ -476,13 +508,13 @@ def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_pos
         blog=post.get("blog")
         trail=post.get("trail")
         identity_ok=(isinstance(blog,dict) and blog.get("uuid")==evidence["subject"])
-        target_ok=isinstance(trail,list) and any(
-            isinstance(x,dict) and isinstance(x.get("blog"),dict) and x["blog"].get("uuid")==owner_uuid
-            and isinstance(x.get("post"),dict) and str(x["post"].get("id",""))==target_post_id
-            for x in trail)
-        if (identity_ok and target_ok and str(post.get("id_string") or post.get("id") or "")==reblog_id
+        verified_targets={str(x["post"].get("id","")) for x in trail
+            if isinstance(x,dict) and isinstance(x.get("blog"),dict) and x["blog"].get("uuid")==owner_uuid
+            and isinstance(x.get("post"),dict)} if isinstance(trail,list) else set()
+        matched=next((t for t in targets if t in verified_targets),None)
+        if (identity_ok and matched and str(post.get("id_string") or post.get("id") or "")==reblog_id
                 and post.get("state")=="published" and type(post.get("timestamp")) is int):
-            evidence.update(reblog_target=target_post_id,reblog_id=reblog_id,reblog_at=post["timestamp"])
+            evidence.update(reblog_target=matched,reblog_id=reblog_id,reblog_at=post["timestamp"])
         evidence["observed_at"]=int(clock())
     return evidence
 
@@ -551,10 +583,10 @@ def stage_accepted_tumblr(db,campaign,session,subject,now):
         applicant,observed,evidence_at,blog=row
         if applicant not in (user,"tumblr:"+subject):raise ValueError("campaign_identity_already_linked")
         proof={"subject":subject,"blog_name":blog,"followed":True,"earliest_follow_at":evidence_at,"observed_at":observed}
-        target=terms(db,campaign).get("reblog_post_id")
-        if target:
+        allocation=terms(db,campaign)
+        if allocation.get("reblog_post_id"):
             original=db.execute("SELECT target_post_id,reblog_id,reblog_at FROM campaign_reblog_evidence WHERE campaign_id=? AND subject=?",(campaign,subject)).fetchone()
-            if not original or original[0]!=target:return None
+            if not original or original[0] not in eligible_reblog_targets(allocation):return None
             proof.update(reblog_target=original[0],reblog_id=original[1],reblog_at=original[2])
         result=stage_tumblr(db,campaign,session,proof,now)
         return result if result["qualified"] else None
@@ -612,15 +644,17 @@ def record_tumblr(db,campaign,evidence,now,*,reverse_key=None,preview=False):
             if evidence.get("reblog_check_unavailable"):
                 return {"qualified":False,"reason":"campaign_reblog_check_unavailable"}
             rid=evidence.get("reblog_id"); at=evidence.get("reblog_at")
-            if (target=="pending" or evidence.get("reblog_target")!=target or not isinstance(rid,str)
-                    or not POST_ID.fullmatch(rid) or rid==target or type(at) is not int or not starts<=at<=observed):
+            actual_target=evidence.get("reblog_target")
+            allowed=eligible_reblog_targets(allocation)
+            if (actual_target not in allowed or not isinstance(rid,str)
+                    or not POST_ID.fullmatch(rid) or rid in allowed or type(at) is not int or not starts<=at<=observed):
                 return {"qualified":False,"reason":"campaign_reblog_not_verified"}
             # The verified in-window reblog time is the admission evidence
             # for current-follow campaigns, not a fabricated follow start.
             if current_follow:evidence_at=at
             if not preview:db.execute("INSERT INTO campaign_reblog_evidence VALUES(?,?,?,?,?) "
-                       "ON CONFLICT(campaign_id,subject) DO UPDATE SET reblog_id=excluded.reblog_id,reblog_at=excluded.reblog_at",
-                       (campaign,subject,target,rid,at))
+                       "ON CONFLICT(campaign_id,subject) DO UPDATE SET target_post_id=excluded.target_post_id,reblog_id=excluded.reblog_id,reblog_at=excluded.reblog_at",
+                       (campaign,subject,actual_target,rid,at))
         if preview:
             return {"qualified":True,"reason":"current_follow_and_reblog_verified" if current_follow else ("new_follow_and_reblog_verified" if target else "new_follow_verified")}
         row=db.execute("SELECT applicant_id FROM campaign_channel_evidence WHERE campaign_id=? AND channel='tumblr' AND subject=?",

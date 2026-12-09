@@ -1085,6 +1085,10 @@ class _Handler(BaseHTTPRequestHandler):
                             winners=data["winners"],claim_seconds=data["claim_seconds"],
                             gate_topic_id=data["gate_topic_id"],entry_mode=data.get("entry_mode"),
                             channel_counts=data.get("channel_counts"),channel_quantities=data.get("channel_quantities"),reblog_post_id=data.get("reblog_post_id"),channel_draw_mode=data.get("channel_draw_mode"),campaign_title=data.get("campaign_title"),result_mode=data.get("result_mode"))
+                    elif action=="register_related_notice" and set(data)=={"action","campaign_id","draft_id","kind"}:
+                        from tumblrkit.campaign_publication import register_related_notice
+                        response=register_related_notice(db,data["campaign_id"],data["draft_id"],data["kind"],
+                            getattr(self.server.assistant.bridge.adapters.get("tumblr"),"blog",None))
                     elif action=="reschedule" and set(data)=={"action","campaign_id","deadline"}:
                         response=owner.change_deadline(data["campaign_id"],data["deadline"])
                     elif action=="entries" and set(data)=={"action","campaign_id"}:

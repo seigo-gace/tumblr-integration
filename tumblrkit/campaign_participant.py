@@ -111,7 +111,12 @@ def _reblog_field(allocation):
     target=allocation.get("reblog_post_id")
     if not target:return ""
     if target=="pending":return "<p>対象投稿の公開準備中です。</p>"
-    url="https://"+allocation["owner_blog"]+".tumblr.com/post/"+target
+    urls=["https://"+allocation["owner_blog"]+".tumblr.com/post/"+t for t in c.eligible_reblog_targets(allocation)]
+    if len(urls)>1:
+        links="・".join('<a href="'+_e(url)+'">'+("元のキャンペーン投稿" if i==0 else "関連告知投稿 "+str(i))+"</a>" for i,url in enumerate(urls))
+        condition=("対象ブログをフォロー済みの方はリブログだけで条件達成。未フォローの方は先にフォローしてください。期間内の" if c.current_follow_allowed(allocation) else "新規フォローと")
+        return '<p>'+condition+'以下のいずれか1つの投稿のリブログが必要です。</p><p>'+links+'</p><p>複数投稿をリブログしても応募は1件です。応募ボタンから自動確認します。</p>'
+    url=urls[0]
     condition=('対象ブログをフォロー済みの方はリブログだけで条件達成。未フォローの方は先にフォローしてください。期間内の'
                if c.current_follow_allowed(allocation) else '新規フォローと')
     return ('<p>'+condition+'<a href="'+_e(url)+'">対象投稿のリブログ</a>が必要です。</p>'
@@ -474,7 +479,8 @@ def callback_if_participant(handler,query):
                 else:
                     starts,_=c.open_window(db,campaign,int(time.time()))
                     evidence=c.read_tumblr_identity(reader.transport,tokens.access_token,allocation["owner_blog"],
-                        target_post_id=allocation.get("reblog_post_id"),starts_at=starts,primary=primary)
+                        target_post_id=allocation.get("reblog_post_id"),starts_at=starts,primary=primary,
+                        related_target_post_ids=allocation.get("related_reblog_post_ids",()))
             stage="campaign_entry_save_failed"
             # Tokens are never persisted or copied to owner state.
             now=int(time.time())

@@ -329,3 +329,51 @@ def publish_result_announcement(db,drafts,adapter,campaign,expected_digest):
         if db.execute("SELECT draft_id,post_id FROM campaign_result_announcements WHERE campaign_id=?",(campaign,)).fetchone()!=(ident,post):
             raise ValueError("campaign_result_announcement_conflict")
     return {"verified":True,"post_id":post,"already_published":False}
+
+
+def register_related_notice(db,campaign,draft_id,kind,owner_blog,now=None):
+    """Explicit owner operation: only a verified publication receipt that
+    contains this campaign's exact public application URL can extend admission.
+    Never infer a relationship from title, tags, or participant-submitted URLs.
+    """
+    from tumblrkit.campaign_channels import terms,open_window,eligible_reblog_targets,POST_ID
+    from tumblrkit.campaign_participant import ORIGIN
+    from tumblrkit.drafts import DraftStore
+    from urllib.parse import urlencode
+    if not isinstance(draft_id,str) or not draft_id or len(draft_id)>100 or kind not in ("apology","application_update","campaign_notice"):
+        raise ValueError("campaign_related_notice_invalid")
+    now=int(time.time()) if now is None else int(now)
+    with db:
+        if not db.in_transaction:db.execute("BEGIN IMMEDIATE")
+        open_window(db,campaign,now)
+        allocation=terms(db,campaign)
+        if allocation["owner_blog"]!=owner_blog or not eligible_reblog_targets(allocation):
+            raise ValueError("campaign_related_notice_invalid")
+        link=db.execute("SELECT link_id FROM campaign_links WHERE campaign_id=? AND source_post_id='campaign-tumblr-entry'",(campaign,)).fetchone()
+        if not link:raise ValueError("campaign_related_notice_invalid")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tumblr_publish_receipts'").fetchone():
+            raise ValueError("campaign_related_notice_unverified")
+        receipt=db.execute("SELECT d.text,d.meta,r.digest,r.post_id FROM operation_drafts d JOIN tumblr_publish_receipts r ON r.draft_id=d.id WHERE d.id=? AND r.state='verified'",(draft_id,)).fetchone()
+        if not receipt:raise ValueError("campaign_related_notice_unverified")
+        body,raw,digest,post=receipt
+        try:meta=json.loads(raw or "{}")
+        except (TypeError,ValueError):raise ValueError("campaign_related_notice_invalid")
+        if (not isinstance(meta,dict) or meta.get("campaign_id",campaign)!=campaign
+                or meta.get("destination","tumblr")!="tumblr" or meta.get("campaign_original")
+                or meta.get("campaign_result_announcement") or meta.get("revision_only")
+                or not isinstance(post,str) or not POST_ID.fullmatch(post)
+                or DraftStore.publication_digest(body,raw)!=digest):
+            raise ValueError("campaign_related_notice_invalid")
+        apply=ORIGIN+"/participate?"+urlencode({"link":link[0]})
+        # Match the whole URL token, not an attacker-controlled prefix.
+        import re
+        if apply not in re.findall(r'https://[^\s<>"\']+',body):
+            raise ValueError("campaign_related_notice_link_mismatch")
+        if db.execute("SELECT 1 FROM campaign_reblog_terms WHERE target_post_id=?",(post,)).fetchone():
+            raise ValueError("campaign_related_notice_original_conflict")
+        prior=db.execute("SELECT campaign_id,draft_id,kind FROM campaign_reblog_related_posts WHERE post_id=? OR draft_id=?",(post,draft_id)).fetchall()
+        if prior and prior!=[(campaign,draft_id,kind)]:
+            raise ValueError("campaign_related_notice_conflict")
+        db.execute("INSERT OR IGNORE INTO campaign_reblog_related_posts VALUES(?,?,?,?,?)",(campaign,post,draft_id,kind,now))
+        return {"verified":True,"campaign_id":campaign,"post_id":post,"kind":kind,
+                "related_reblog_post_ids":terms(db,campaign)["related_reblog_post_ids"]}

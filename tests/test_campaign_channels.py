@@ -119,6 +119,79 @@ class IntegratedChannelTests(unittest.TestCase):
         with self.assertRaises(ValueError):c.reblog_input("https://example.com/post/456")
         with self.assertRaises(ValueError):self.owner.configure_entry_terms("reblog",deadline=self.deadline,winners=3,claim_seconds=60,gate_topic_id="100",reblog_post_id="124")
 
+    def test_related_notice_verified_registration_and_union_admission(self):
+        from tumblrkit.campaign_publication import register_related_notice
+        from tumblrkit.publisher_runtime import PUBLISH_SCHEMA
+        from tumblrkit.drafts import DraftStore
+        from tumblrkit.campaign_participant import _reblog_field
+        self.owner.create("related","賞品",deadline=self.deadline,winners=2,gate_topic_id="100",
+            entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":1,"both":0},
+            channel_draw_mode="channel_bonus",result_mode="self_check",reblog_post_id="123")
+        url=public_url(self.db,"related")
+        # A reblog must occur after this campaign was created, not merely
+        # after the separate campaign constructed in setUp.
+        self.now+=3
+        now=self.now
+        drafts=DraftStore(Path(self.tmp.name)/"private.sqlite")
+        # Match the real owner app startup: DraftStore initializes its schema
+        # when a connection is first opened, not in its constructor.
+        with closing(drafts._connect()) as store:
+            self.assertIsNotNone(store.execute("SELECT name FROM sqlite_master WHERE name='operation_drafts'").fetchone())
+        self.db.executescript(PUBLISH_SCHEMA)
+        def receipt(ident,post,body,state="verified"):
+            with self.db:
+                self.db.execute("INSERT INTO operation_drafts(id,text,updated,meta) VALUES(?,?,?,'')",(ident,body,now))
+                self.db.execute("INSERT INTO tumblr_publish_receipts(draft_id,digest,state,post_id,updated_at) VALUES(?,?,?,?,?)",
+                    (ident,DraftStore.publication_digest(body,""),state,post,now))
+        receipt("apology","124","お詫び\n"+url)
+        receipt("update","125","再応募\n"+url)
+        receipt("unverified","126","お詫び\n"+url,"sent")
+        receipt("wrong-link","127","お詫び\n"+url+"wrong")
+        for bad in ("unverified","wrong-link"):
+            with self.assertRaises(ValueError):register_related_notice(self.db,"related",bad,"apology","owner",now)
+        with self.assertRaises(ValueError):register_related_notice(self.db,"related","apology","apology","other",now)
+        self.assertEqual(register_related_notice(self.db,"related","apology","apology","owner",now)["post_id"],"124")
+        register_related_notice(self.db,"related","update","application_update","owner",now)
+        register_related_notice(self.db,"related","apology","apology","owner",now)
+        allocation=c.terms(self.db,"related")
+        self.assertEqual(c.eligible_reblog_targets(allocation),("123","124","125"))
+        self.assertIn("/post/124",_reblog_field(allocation))
+        self.assertIn("/post/125",_reblog_field(allocation))
+        class RelatedProvider(Provider):
+            def get(inner,path,bearer):
+                if "/notes?" in path:
+                    inner.calls.append((path,bearer))
+                    target=parse_qs(urlsplit(path).query)["id"][0]
+                    if target=="123" and getattr(inner,"fail_original",False):raise ValueError("tumblr_post_unavailable")
+                    match=getattr(inner,"target","124")
+                    return {"meta":{"status":200},"response":{"notes":[{"type":"reblog","blog_uuid":inner.subject,"post_id":str(400+int(target)),"timestamp":now-1}] if target==match else []}}
+                if "/posts?" in path:
+                    inner.calls.append((path,bearer))
+                    return {"meta":{"status":200},"response":{"blog":{"uuid":inner.subject},"posts":[{"id_string":parse_qs(urlsplit(path).query)["id"][0],"state":"published"}]}}
+                return super(RelatedProvider,inner).get(path,bearer)
+        provider=RelatedProvider()
+        def proof():
+            return c.read_tumblr_identity(provider,"test","owner",clock=lambda:now,target_post_id="123",
+                related_target_post_ids=allocation["related_reblog_post_ids"],starts_at=self.start)
+        provider.fail_original=True
+        first=proof()
+        self.assertEqual(first["reblog_target"],"124")
+        self.assertTrue(c.record_tumblr(self.db,"related",first,now)["qualified"])
+        provider.fail_original=False
+        provider.target="125"
+        second=proof()
+        self.assertTrue(c.record_tumblr(self.db,"related",second,now)["qualified"])
+        self.assertEqual(len(self.owner.entries("related")),1)
+        self.assertEqual(self.db.execute("SELECT target_post_id,reblog_id FROM campaign_reblog_evidence WHERE campaign_id='related'").fetchone(),("125","525"))
+        self.assertFalse(c.record_tumblr(self.db,"related",dict(second,reblog_target="999"),now)["qualified"])
+        provider.target="999"
+        self.assertEqual(c.record_tumblr(self.db,"related",proof(),now)["reason"],"campaign_reblog_not_verified")
+        provider.target="124";provider.followed=False
+        self.assertEqual(c.record_tumblr(self.db,"related",proof(),now)["reason"],"follow_missing")
+        self.assertEqual(len(self.owner.entries("related")),1)
+        self.assertEqual(c.terms(self.db,"related")["reblog_post_id"],"123")
+        self.assertIsNone(self.db.execute("PRAGMA foreign_key_check").fetchone())
+
     def test_automatic_reblog_lookup_paginates_and_admits_only_verified_subject(self):
         self.owner.create("automatic","賞品",deadline=self.deadline,winners=3,claim_seconds=60,
                           gate_topic_id="100",entry_mode="channels",owner_blog="owner",channel_counts=ALLOC,

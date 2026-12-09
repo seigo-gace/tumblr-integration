@@ -1032,6 +1032,8 @@ class CampaignContest:
                 if "reblog_post_id" in allocation:
                     item["reblog_post_id"]=allocation["reblog_post_id"]
                     item["tumblr_follow_policy"]=allocation["tumblr_follow_policy"]
+                    if allocation.get("related_reblog_post_ids"):
+                        item["related_reblog_post_ids"]=allocation["related_reblog_post_ids"]
                 if "draw_mode" in allocation:item["channel_draw_mode"]=allocation["draw_mode"]
         return result
 
