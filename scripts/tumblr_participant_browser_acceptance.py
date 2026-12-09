@@ -41,11 +41,13 @@ class ProviderFixture:
                 {"name":"fixture","primary":True,"uuid":self.subject}]}}}
         if path.startswith("/v2/blog/owner.tumblr.com/notes?"):
             params=parse_qs(urlsplit(path).query)
-            assert params["id"]==["123"] and params["mode"]==["reblogs_with_tags"]
+            target=params["id"][0]
+            assert target in ("123","124") and params["mode"]==["reblogs_with_tags"]
+            expected_target="124" if getattr(self,"related_notice",False) and self.subject in ("t:BrowserConfirm002","t:BrowserConfirm003") else "123"
             ident={"t:BrowserFixture001":"456","t:BrowserFixture002":"789","t:BrowserFixture003":"790",
                    "t:BrowserConfirm001":"801","t:BrowserConfirm002":"802","t:BrowserConfirm003":"803",
                    "t:BrowserConfirm004":"804"}[self.subject]
-            notes=[] if getattr(self,"missing_reblog",False) else [{"type":"reblog","blog_uuid":self.subject,"post_id":ident,"timestamp":int(time.time())}]
+            notes=[] if getattr(self,"missing_reblog",False) or target!=expected_target else [{"type":"reblog","blog_uuid":self.subject,"post_id":ident,"timestamp":int(time.time())}]
             return {"meta":{"status":200},"response":{"notes":notes}}
         if path.startswith("/v2/blog/"+self.subject+"/posts?"):
             ident=parse_qs(urlsplit(path).query)["id"][0]
@@ -571,12 +573,25 @@ def main():
                         owner.create("confirmed-ui","検証用賞品",deadline=moment+180,winners=2,claim_seconds=180,gate_topic_id="100",
                             entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":1,"both":0},
                             channel_draw_mode="channel_bonus",result_mode="self_check",reblog_post_id="123")
-                        confirmed_url=local_url(base,public_url(db,"confirmed-ui"))
+                        canonical=public_url(db,"confirmed-ui")
+                        confirmed_url=local_url(base,canonical)
                         apply_link=GateEntry(db,gate).prepare("confirmed-ui","campaign-apply",local_only=False)["link_id"]
+                        from tumblrkit.campaign_publication import register_related_notice
+                        from tumblrkit.publisher_runtime import PUBLISH_SCHEMA
+                        from tumblrkit.drafts import DraftStore
+                        db.executescript(PUBLISH_SCHEMA)
+                        body="お詫びと再応募のお願い\n"+canonical
+                        with db:
+                            db.execute("INSERT INTO operation_drafts(id,text,updated,meta) VALUES(?,?,?,'')",("related-fixture-draft",body,moment))
+                            db.execute("INSERT INTO tumblr_publish_receipts(draft_id,digest,state,post_id,updated_at) VALUES(?,?,'verified',?,?)",
+                                ("related-fixture-draft",DraftStore.publication_digest(body,""),"124",moment))
+                        register_related_notice(db,"confirmed-ui","related-fixture-draft","apology","owner",moment)
+                    provider.related_notice=True
                     solo=context();sp=solo.new_page()
                     provider.subject="t:BrowserConfirm001"
                     sp.goto(confirmed_url)
                     expect(sp.get_by_text("Tumblrにログインして、フォロー・リブログを自動確認します。",exact=True)).to_be_visible()
+                    expect(sp.get_by_role("link",name="関連告知投稿 1")).to_have_attribute("href","https://owner.tumblr.com/post/124")
                     expect(sp.get_by_text("本人認証",exact=False)).to_have_count(0)
                     expect(sp.get_by_text("本人承認",exact=False)).to_have_count(0)
                     expect(sp.get_by_text("URL入力",exact=False)).to_have_count(0)
@@ -623,7 +638,9 @@ def main():
                         from tumblrkit.campaign_contacts import get
                         assert get(db,"confirmed-ui",provider.subject)["telegram_user"]=="61"
                         assert channels.cohort(db,"confirmed-ui","61")=="both"
+                        assert db.execute("SELECT target_post_id FROM campaign_reblog_evidence WHERE campaign_id='confirmed-ui' AND subject=?",(provider.subject,)).fetchone()==("124",)
                     print("CHROMIUM_CONFIRMED_FORWARD_DIRECT_TELEGRAM=PASS",flush=True)
+                    print("CHROMIUM_RELATED_NOTICE_FORWARD=PASS",flush=True)
                     # Genuine GATE fixture admission first, then the existing
                     # recipient-bound reverse capability, no duplicate applicant.
                     entry("confirmed-ui",apply_link,"62")
@@ -668,11 +685,13 @@ def main():
                     expect(rp.get_by_text("メール通知先を確認しました。",exact=True)).to_be_visible()
                     with closing(connect(dbpath)) as db:
                         assert channels.cohort(db,"confirmed-ui","62")=="both"
+                        assert db.execute("SELECT target_post_id FROM campaign_reblog_evidence WHERE campaign_id='confirmed-ui' AND subject=?",(provider.subject,)).fetchone()==("124",)
                         assert get(db,"confirmed-ui",provider.subject)["verified_at"] is not None
                         assert len(CampaignContest(db).entries("confirmed-ui"))==3
                         db.execute("UPDATE campaign_contests SET deadline=? WHERE campaign_id='confirmed-ui'",(int(time.time())-1,));db.commit()
                         draw=CampaignContest(db).draw("confirmed-ui")
                     print("CHROMIUM_CONFIRMED_REVERSE_EMAIL=PASS",flush=True)
+                    print("CHROMIUM_RELATED_NOTICE_REVERSE=PASS",flush=True)
                     # Public result link identifies existing session, then reveals
                     # the fixed outcome without another OAuth request.
                     calls=provider.calls
