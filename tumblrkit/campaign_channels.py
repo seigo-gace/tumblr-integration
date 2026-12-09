@@ -355,11 +355,16 @@ def _read_primary(transport,token):
         raise ValueError("campaign_tumblr_identity_unverified")
     return primary[0]
 
-def read_tumblr_subject(transport,token):
-    """Result/claim authentication after admission needs identity, not a new follow."""
+def read_tumblr_primary(transport,token):
+    """Read identity once, independently of campaign qualification."""
     if isinstance(transport,OfficialTransport):
         transport.budget.reserve_participant(1)
-    return _read_primary(transport,token)["uuid"]
+    return _read_primary(transport,token)
+
+
+def read_tumblr_subject(transport,token):
+    """Result/claim authentication after admission needs identity, not a new follow."""
+    return read_tumblr_primary(transport,token)["uuid"]
 
 def _auto_reblog(transport,token,owner,target,subject,starts_at):
     """Discover the applicant's reblog from the official target-specific notes.
@@ -418,7 +423,7 @@ def _auto_reblog(transport,token,owner,target,subject,starts_at):
         before=cursor
 
 
-def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_post_id=None,reblog_id=None,starts_at=0):
+def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_post_id=None,reblog_id=None,starts_at=0,primary=None):
     """Official authenticated primary blog UUID and documented follow duration.
     The username/UUID are never accepted from a form. An absent optional duration
     is UNKNOWN, not proof of a new follow. No automatic follow or token retention.
@@ -429,8 +434,8 @@ def read_tumblr_identity(transport,token,owner_blog,clock=time.time,*,target_pos
         reblog_target(target_post_id)
         if reblog_id:reblog_id=reblog_input(reblog_id)
     if isinstance(transport,OfficialTransport):
-        transport.budget.reserve_participant(3 if verify_reblog and reblog_id else 2)
-    primary=[_read_primary(transport,token)]
+        transport.budget.reserve_participant((3 if verify_reblog and reblog_id else 2)-(1 if primary is not None else 0))
+    primary=[primary if primary is not None else _read_primary(transport,token)]
     # Request start time gives a conservative lower bound on follow time.
     began=int(clock())
     result=_response(transport.get("/v2/blog/"+owner+".tumblr.com/info?"+
