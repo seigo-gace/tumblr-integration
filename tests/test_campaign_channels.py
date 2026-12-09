@@ -343,6 +343,31 @@ class IntegratedChannelTests(unittest.TestCase):
         self.now=self.deadline+1
         self.assertEqual(self.owner.draw("confirm-flow").participants,1)
 
+    def test_reverse_confirmation_without_evidence_cannot_return_solo_entry(self):
+        self.owner.create("retry-flow","賞品",deadline=self.deadline,winners=2,gate_topic_id="100",
+            entry_mode="channels",owner_blog="owner",channel_counts={"tumblr":1,"telegram":1,"both":0},
+            channel_draw_mode="channel_bonus",result_mode="self_check",reblog_post_id="123")
+        now=self.now+1
+        evidence={"subject":UUIDS[0],"blog_name":"example","followed":True,"earliest_follow_at":None,
+                  "observed_at":now,"reblog_target":"123","reblog_id":"456","reblog_at":now}
+        self.assertTrue(c.record_tumblr(self.db,"retry-flow",evidence,now)["qualified"])
+        key=c.digest("retry-reverse-test-token-0123456789")
+        with self.db:
+            self.db.execute("INSERT INTO campaign_entries(campaign_id,applicant_id,entered_at,status) VALUES(?,?,?,'entered')",("retry-flow","45",now))
+            self.db.execute("INSERT INTO campaign_channel_evidence(campaign_id,channel,subject,applicant_id,observed_at,evidence_at) VALUES(?,'telegram',?,?,?,?)",("retry-flow","45","45",now,now))
+            self.db.execute("INSERT INTO campaign_reverse_links(token_digest,campaign_id,telegram_user,expires_at,used_subject,delivery_state) VALUES(?,?,?,?,NULL,'sent')",(key,"retry-flow","45",self.deadline))
+            self.db.execute("INSERT INTO campaign_participant_sessions VALUES(?,?,?,?)",("retry-session","retry-flow",UUIDS[0],now+60))
+            c.bind_reverse_session(self.db,"retry-session",key,now)
+        with self.assertRaisesRegex(ValueError,"campaign_entry_confirmation_required"):
+            c.complete_tumblr(self.db,"retry-flow","retry-session",UUIDS[0],now)
+        self.assertEqual(c.cohort(self.db,"retry-flow","45"),"telegram")
+        self.assertEqual(c.cohort(self.db,"retry-flow","tumblr:"+UUIDS[0]),"tumblr")
+        self.assertTrue(c.stage_tumblr(self.db,"retry-flow","retry-session",evidence,now)["qualified"])
+        self.assertEqual(c.complete_tumblr(self.db,"retry-flow","retry-session",UUIDS[0],now),"45")
+        self.assertEqual(c.complete_tumblr(self.db,"retry-flow","retry-session",UUIDS[0],now),"45")
+        self.assertEqual(c.cohort(self.db,"retry-flow","45"),"both")
+        self.assertEqual(len(self.owner.entries("retry-flow")),1)
+
     def test_channel_bonus_matching_and_legacy_unchanged(self):
         ranked=[("a","both"),("b","tumblr"),("c","telegram"),("d","both")]
         self.assertEqual(c.allocate_slots(ranked,{"tumblr":1,"telegram":1}),{"a":"telegram","b":"tumblr"})
